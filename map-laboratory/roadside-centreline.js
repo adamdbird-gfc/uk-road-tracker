@@ -389,6 +389,7 @@ const RoadsideCentreline=(()=>{
  function junctionTrace(source,starts,ends,protectedPaths,corridor,bounds={}){
   const guide=measured(source),length=guide.lengths.at(-1);
   const options=[],limit=Math.min(bounds.max??(corridor?85:65),length*1.22);
+  const maxOptions=bounds.equivalentForks?5:1;
   const tolerance=bounds.tolerance??(corridor?14:9);
   let visits=0;
   function accept(pathPoints,edges,travel){
@@ -413,7 +414,7 @@ const RoadsideCentreline=(()=>{
    const labels=edges.map(edge=>edge.name);
    if(!options.some(other=>orderedSupport(coords,measured(other.coords),1.25)&&
       orderedSupport(other.coords,measured(coords),1.25)))options.push({coords,labels,
-       pedestrian:edges.some(edge=>edge.kind==='pedestrian')});
+       pedestrian:edges.some(edge=>edge.kind==='pedestrian'),travel});
   }
   const fits=(a,b)=>sampled([a,b],p=>snap(p,guide).offset<=tolerance);
   for(const start of starts){
@@ -422,7 +423,7 @@ const RoadsideCentreline=(()=>{
        direction(start.p,end.p,start.edge.a.p,start.edge.b.p)*start.sign>0)
      accept([start.p,end.p],[start.edge],metres(start.p,end.p));
     const walk=(node,travel,path,edges,seen)=>{
-     if(++visits>240||travel>limit||options.length>1)return;
+     if(++visits>240||travel>limit||options.length>maxOptions)return;
      if(node===end.node&&fits(node.p,end.p)){
       accept(path.concat([end.p]),edges.concat(end.edge),travel+metres(node.p,end.p));
       return;
@@ -440,10 +441,15 @@ const RoadsideCentreline=(()=>{
     const first=metres(start.p,start.node.p);
     if(first<=limit&&fits(start.p,start.node.p))
      walk(start.node,first,[start.p,start.node.p],[start.edge],new Set([start.node]));
-    if(visits>240||options.length>1)return null;
+    if(visits>240||options.length>maxOptions)return null;
    }
   }
-  return options[0]||null;
+  if(options.length<2)return options[0]||null;
+  options.sort((a,b)=>a.travel-b.travel);
+  const [chosen,...other]=options,path=measured(chosen.coords);
+  return other.every(candidate=>candidate.travel-chosen.travel<5&&
+   orderedSupport(candidate.coords,path,9)&&
+   orderedSupport(chosen.coords,measured(candidate.coords),9))?chosen:null;
  }
  function structure(ref){
   if(ref.bridge==='yes')return 'bridge:'+ (ref.layer||'0');
@@ -537,9 +543,13 @@ const RoadsideCentreline=(()=>{
  }
  // A pavement can leave a centreline at one side street and rejoin it at
  // the next. Both approaches must already establish the same through road.
- function closeRoadInterruptions(line,refs,recorded){
+ function closeRoadInterruptions(line,refs,recorded,acrossNames=false){
   const edges=roadGraph(refs).filter(edge=>edge.name&&!edge.structure);
-  const protectedPaths=protectedWalks(refs);
+  const walks=protectedWalks(refs);
+  const protectedPaths=acrossNames?walks.filter(path=>!path.crossing):walks;
+  const sidewalks=acrossNames?refs.filter(ref=>ref.footway==='sidewalk'&&ref.nodes&&
+   !structure(ref)).map(ref=>measured(ref.coords)):[];
+  if(acrossNames&&!sidewalks.length)return [];
   const joins=[];
   for(let i=1;i<line.length-2;i++){
    const starts=roadAnchors(line[i-1],line[i],edges,true);
@@ -552,17 +562,39 @@ const RoadsideCentreline=(()=>{
    for(let j=i+1;j<line.length-1;j++){
     length+=metres(line[j-1],line[j]);
     if(length>145)break;
-    const ends=roadAnchors(line[j],line[j+1],edges,false).filter(anchor=>same(anchor.edge));
+    const ends=roadAnchors(line[j],line[j+1],edges,false).filter(anchor=>acrossNames?
+     anchor.edge.name!==name&&anchor.edge.kind===starts[0].edge.kind&&
+     anchor.edge.kind==='primary':same(anchor.edge));
     if(!ends.length)continue;
     const source=line.slice(i,j+1),guide=measured(source);
-    const replacement=junctionTrace(source,starts,ends,[],same,{max:145,tolerance:10.5});
+    const next=ends[0].edge.name;
+    if(acrossNames){
+     const mapped=source.slice(1).reduce((sum,b,k)=>{
+      const a=source[k],size=metres(a,b),count=Math.max(1,Math.ceil(size/4));
+      let backed=0;
+      for(let sample=0;sample<count;sample++){
+       const p=interpolate(a,b,(sample+.5)/count);
+       if(sidewalks.some(path=>{
+        const hit=snap(p,path);
+        return hit.offset<=3.5&&Math.abs(direction(a,b,path.coords[hit.edge-1],path.coords[hit.edge]))>.9;
+       }))backed++;
+      }
+      return sum+size*backed/count;
+     },0);
+     if(mapped<length*.72||ends.some(end=>end.edge.name!==next)||
+        direction(line[i-1],line[i],line[j],line[j+1])<.9)continue;
+    }
+    const replacement=junctionTrace(source,starts,ends,[],acrossNames?
+     edge=>edge.kind==='primary'&&[name,next].includes(edge.name):same,{
+      max:145,tolerance:acrossNames?20:10.5,crossing:acrossNames,equivalentForks:acrossNames});
     if(!replacement)continue;
     const path=measured(replacement.coords);
     if(path.lengths.at(-1)<5||!source.some(p=>snap(p,path).offset>1.5)||
        usesIndependentPath(source,path,protectedPaths)||
        recorded.some(p=>snap(p,guide).offset<=4&&snap(p,path).offset>8))continue;
     line.splice(i,j-i+1,...replacement.coords);
-    joins.push({road:name,metres:Number(length.toFixed(1)),segments:j-i,kind:'road-interruption'});
+    joins.push({road:acrossNames?name+' / '+next:name,metres:Number(length.toFixed(1)),
+     segments:j-i,kind:'road-interruption'});
     i+=replacement.coords.length-1;
     break;
    }

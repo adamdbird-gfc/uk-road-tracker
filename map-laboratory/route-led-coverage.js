@@ -635,6 +635,8 @@ const RouteLedCoverage=(()=>{
      continue;
     }
     aligned.promoted.push(...CentrelinePromotion.closeRoadInterruptions(line,withPhysicalRoads.refs,raw));
+    if(route.sourceType==='timeline_import')
+     aligned.promoted.push(...CentrelinePromotion.closeRoadInterruptions(line,withPhysicalRoads.refs,raw,true));
     aligned.promoted.push(...CentrelinePromotion.closePedestrianStreetCorridors(line,withPhysicalRoads.refs,raw));
     if(route.sourceType==='timeline_import'){
      aligned.promoted.push(...CentrelinePromotion.closeOffsetRoadTurns(line,withPhysicalRoads.refs,raw));
@@ -941,6 +943,67 @@ const RouteLedCoverage=(()=>{
   const pieces=spans.map(({edge,from,to})=>[point(edge.a,edge.b,from),point(edge.a,edge.b,to)]);
   return pieces.reduce((sum,piece)=>sum+distance(...piece),0)<=4&&
    pieces.every(([a,b])=>!overlapsRemovedEdge(a,b,removed))?spans:null;
+ }
+ // A crossing of two already equivalent carriageways stays visible as
+ // pedestrian access without adding another travelled street.
+ function equivalentCarriagewayCrossings(line,legs,refs,omitted){
+  const tagged=pinnedEdges(refs.filter(ref=>surface(ref)&&
+   ['crossing','traffic_island'].includes(ref.footway)),true);
+  if(!tagged.length)return [];
+  const footways=pinnedEdges(refs.filter(ref=>surface(ref)&&ref.kind==='footway'),true);
+  const links=[];
+  for(let start=1;start<legs.length-1;start++){
+   const entry=legs[start-1]?.spans.at(-1)?.edge.ref;
+   if(!entry?.name||!road.test(entry.kind))continue;
+   let length=0,crossing=0;
+   for(let end=start;end<legs.length-1;end++){
+    const a=line[end],b=line[end+1],metres=distance(a,b);
+    length+=metres;
+    if(!legs[end]||length>28)break;
+    const backed=network=>roadSpans(a,b,network).reduce((sum,s)=>sum+s.end-s.start,0);
+    if(metres>.3&&backed(footways)<.95)break;
+    crossing+=metres*backed(tagged);
+    const exit=legs[end+1]?.spans[0]?.edge.ref;
+    if(exit?.name!==entry.name||crossing<6||crossing<length*.65||
+       !(entry.walkingCarriageway?.includes(exit.id)||exit.walkingCarriageway?.includes(entry.id)))continue;
+    // Keep the saved path from an adjoining mapped footway when
+    // attribution has moved the short roadside approach away from it.
+    let head=start,approachMetres=0;
+    while(head>0&&legs[head-1]?.spans.length&&
+      legs[head-1].spans.every(span=>span.edge.ref.id===entry.id)){
+     approachMetres+=distance(line[head-1],line[head]);
+     if(approachMetres>23)break;
+     head--;
+    }
+    const joinsPath=head>0&&!legs[head-1]?.spans.length&&
+     roadSpans(line[head-1],line[head],footways)
+      .reduce((sum,span)=>sum+span.end-span.start,0)>.95;
+    for(let i=start;i<=end;i++)omitted.add(i);
+    links.push(line.slice(joinsPath?head:start,end+2));
+    start=end;
+    break;
+   }
+  }
+  return links;
+ }
+ // An endpoint interpolated just short of a mapped crossing is an
+ // approach to the crossing. The sparse final fix cannot establish
+ // travel along the intersecting road.
+ function terminalCrossingApproach(line,legs,refs,raw,omitted){
+  const end=legs.length-1,prior=legs[end-1]?.spans.at(-1),tail=legs[end]?.spans;
+  if(!prior||tail?.length!==1||raw.length<2)return null;
+  const [{edge,from,to,start,end:finish}]=tail;
+  if(!edge.ref.name||edge.ref.name===prior.edge.ref.name||edge.ref.kind!=='primary'||
+     !surface(edge.ref)||start>.02||finish<.98)return null;
+  const a=line[end],b=line[end+1],walked=distance(a,b);
+  const fix=raw.at(-1);
+  if(walked<4||walked>12||distance(raw.at(-2),fix)<35||distance(b,fix)>6||
+     cosine(a,b,prior.edge.a,prior.edge.b)>.55||Math.abs(from-Math.round(from))>.001)return null;
+  const next=to>from?edge.b:edge.a,node=to>from?edge.to:edge.from;
+  if(distance(b,next)>5||!refs.some(ref=>ref.footway==='crossing'&&surface(ref)&&
+    ref.nodes?.includes(node)&&nearest(fix,segments([ref],foot))<=6))return null;
+  omitted.add(end);
+  return [a,b];
  }
  function surface(ref){
   return (!ref.layer||ref.layer==='0')&&ref.bridge!=='yes'&&ref.tunnel!=='yes'&&ref.indoor!=='yes';
@@ -1260,6 +1323,38 @@ const RouteLedCoverage=(()=>{
   }
   return links;
  }
+ // A short pavement between two actual crossings can be the link that
+ // makes the crossings usable. Keep it on the mapped pavement when road
+ // attribution would move its joins away from the crossing endpoints.
+ function keepPavementBetweenCrossings(line,legs,refs){
+  if(!legs.some(leg=>leg?.pavement))return;
+  const crossings=pinnedEdges(refs.filter(ref=>ref.footway==='crossing'&&surface(ref)),true);
+  if(!crossings.length)return;
+  const sidewalk=pinnedEdges(refs.filter(ref=>ref.footway==='sidewalk'&&surface(ref)),true);
+  const covering=(i,network)=>{
+   if(i<0||i>=legs.length)return [];
+   const spans=roadSpans(line[i],line[i+1],network);
+   return spans.reduce((sum,span)=>sum+span.end-span.start,0)>.97?spans:[];
+  };
+  for(let start=1;start<legs.length-1;start++){
+   if(!legs[start]?.pavement)continue;
+   const entry=covering(start-1,crossings);
+   if(!entry.length)continue;
+   let end=start,walked=0;
+   while(end<legs.length&&legs[end]?.pavement&&covering(end,sidewalk).length){
+    walked+=distance(line[end],line[end+1]);
+    end++;
+   }
+   if(!walked||walked>22)continue;
+   const exit=covering(end,crossings);
+   if(!exit.length||entry.some(a=>exit.some(b=>a.edge.ref===b.edge.ref)))continue;
+   const first=legs[start].spans[0],last=legs[end-1].spans.at(-1);
+   if(distance(line[start],point(first.edge.a,first.edge.b,first.from))<3.5||
+      distance(line[end],point(last.edge.a,last.edge.b,last.to))<3.5)continue;
+   for(let i=start;i<end;i++)legs[i]={spans:roadSpans(line[i],line[i+1],sidewalk)};
+   start=end-1;
+  }
+ }
  function shortRoadsideTransitions(line,legs,edges,trace,removed){
   const replacements=new Map();
   const endPoint=(span,t)=>point(span.edge.a,span.edge.b,span[t]);
@@ -1517,6 +1612,7 @@ const RouteLedCoverage=(()=>{
      legs[end]={spans,pavement:true,endcap:true};
     }
    }
+   if(route.onFoot&&pavements.length)keepPavementBetweenCrossings(line,legs,route.independentRoadReferences);
    // Preserve the original pedestrian approach when its neighbouring
    // frontage pavement credits a street that is temporarily closed.
    const seamLegs=displayEdges.length?legs.map(leg=>leg?.pavement&&
@@ -1526,6 +1622,12 @@ const RouteLedCoverage=(()=>{
    if(seams){
     links.push(...seams.links,...pavementCrossings(line,legs,route.independentRoadReferences,seams.omitted));
     if(!route.corrected)links.push(...pavementAccessLinks(line,legs,pavements,footways,seams.omitted));
+   }
+   if(seams&&useEditedCarriageway)
+    links.push(...equivalentCarriagewayCrossings(line,legs,route.independentRoadReferences,seams.omitted));
+   if(seams&&route.sourceType==='timeline_import'){
+    const approach=terminalCrossingApproach(line,legs,route.independentRoadReferences,raw,seams.omitted);
+    if(approach)links.push(approach);
    }
    const transitions=trace?shortRoadsideTransitions(line,legs,edges,trace,route.removedEdges):new Map();
    if(junctionTrace)junctionCrossings(line,legs,edges,route.independentRoadReferences,junctionTrace,transitions,links);

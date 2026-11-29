@@ -442,6 +442,14 @@ test('redrawn ZIP journey retains Roadprints road edits and reuses Strand walkin
   assert(crossConnector.length);
   assert.equal(coveredMetres([...coverage.novel,...coverage.repeat].map(({a,b})=>[a,b]),
    crossConnector,'Adam Street'),0,'a carriageway change must not add an Adam Street spur');
+  const all=[...coverage.novel,...coverage.repeat].map(({a,b})=>[a,b]);
+  assert.equal(coveredMetres(all,route.independentRoadReferences,'Aldwych'),0);
+  assert(coverage.accessLinks.some(line=>line.length===2&&
+   coveredMetres([line],route.independentRoadReferences,'Aldwych')>8));
+  const villiersCrossing=route.independentRoadReferences.find(ref=>ref.id===1421494067);
+  assert(coverage.accessLinks.some(line=>villiersCrossing.coords.every(p=>
+   line.some(q=>metres(p,q)<.5))),
+   'the real crossing remains visible as pedestrian access');
   assert(coverage.novel.some(edge=>edge.id.startsWith('footway:')),'keep the independent station approach');
   for(const ref of route.independentRoadReferences.filter(ref=>RouteFirst.isRemovedRoad(ref,route.removedRoadIds)))
    assert.equal(coveredMetres(coverage.novel.map(({a,b})=>[a,b]),[ref],ref.name),0);
@@ -454,7 +462,7 @@ test('batch replay keeps directed driving, station exit and park path evidence',
  const network=Network.create(request);
  const driving=Network.create(request,'./reference-network/driving-v1/',Date.now,true);
  const rail=RailTransition.create(request);
- for(const ordinal of [138,150,152,158]){
+ for(const ordinal of [132,133,134,138,150,152,158]){
   const index=zip.journeys.findIndex(row=>row.archiveOrdinal===ordinal),row=zip.journeys[index];
   assert(index>=0);
   const {journey}=await zip.read(index);
@@ -465,6 +473,27 @@ test('batch replay keeps directed driving, station exit and park path evidence',
    drivingReferences:directed?.refs,displayRoadReferences:pinned.displayRoads,forkContext:pinned.forkContext},row);
   const surface=result.surfaceParts?{...result,parts:result.surfaceParts}:result;
   const cleaned=RouteLed.cleanup(surface);
+  if(ordinal===132){
+   assert(cleaned.centrelinePromotions.some(run=>run.kind==='road-interruption'&&
+    run.road==='Strand / Fleet Street'&&run.metres>=74));
+   assert.deepEqual(cleaned.parts[0][0],route.parts[0][0],'keep the first approach to the street');
+  }
+  if(ordinal===133){
+   const coverage=RouteLed.accumulate(RouteLed.createLedger(),surface);
+   const shown=[...coverage.novel,...coverage.repeat].map(({a,b})=>[a,b]);
+   assert.equal(coveredMetres(shown,pinned.refs,'Queen Victoria Street'),0);
+   const sidewalk=pinned.refs.find(ref=>ref.id===929467197);
+   for(let i=1;i<sidewalk.coords.length;i++){
+    const a=sidewalk.coords[i-1],b=sidewalk.coords[i];
+    const mid=a.map((value,k)=>(value+b[k])/2);
+    assert(shown.some(([u,v])=>projection(mid,u,v)<.35),'the physical pavement stays connected');
+   }
+  }
+  if(ordinal===134){
+   const steps=pinned.refs.find(ref=>ref.id===317643025);
+   assert(containsLine(cleaned.parts,steps.coords)||containsLine(cleaned.parts,steps.coords.toReversed()),
+    'retain the independently mapped steps on the way to Bride Lane');
+  }
   if(ordinal===138){
    assert(directed.refs.some(ref=>ref.name==='St Clements Way'&&ref.oneway==='yes'));
    assert.equal(route.parts.length,2);
