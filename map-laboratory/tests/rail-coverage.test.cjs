@@ -173,3 +173,24 @@ test('sparse Timeline evidence selects one connected corridor across long observ
  assert.equal(Rail.reconstruct(branches,observed,{...timeline,duration:49*3600}).spans.length,0);
  assert.equal(Rail.reconstruct(branches,observed,metadata).counts.wholeRouteComponents,undefined);
 });
+
+test('a spur that requires a reversal cannot withhold a continuous railway through a junction', () => {
+ const junctions = Rail.index({
+  revision:'synthetic',
+  nodes:[point(0),point(600),point(1000),point(6000),point(9000),point(12000),
+   point(4400,220),point(4550,220),point(6080,100)],
+  nodeIds:[1,2,3,4,5,6,7,8,9], stations:[], axes:{},
+  ways:{1:['Through railway','T','rail',[],false],2:['Reversing spur','S','rail',[],false]},
+  edges:[[1,1,0,1,0,null],[2,1,1,2,0,null],[3,1,2,3,0,null],[4,1,3,4,0,null],[5,1,4,5,0,null],
+   [6,2,2,6,0,null],[7,2,6,7,0,null],[8,2,7,8,0,null],[9,2,8,3,0,null]]
+ });
+ const timeline = {...metadata,duration:1000,sourceType:'timeline_import'};
+ for (const line of [[point(100),point(600),point(9000),point(11900)],
+  [point(11900),point(9000),point(600),point(100)]]) {
+  const match = Rail.reconstruct(junctions,source(line),timeline);
+  assert.equal(match.counts.wholeRouteComponents,1);
+  assert.equal(match.parts.length,1);
+  assert.equal(match.ambiguous.length,0);
+  assert(match.spans.every(({edge})=>edge.ref==='T'));
+ }
+});

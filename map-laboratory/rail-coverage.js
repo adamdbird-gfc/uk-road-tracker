@@ -249,11 +249,35 @@ const RailCoverage = (() => {
    return distances.get(node)[next];
   }
 
+  function incident(node) {
+   if (!adjacency.has(node)) adjacency.set(node,graph.adjacency.get(node)||[]);
+   return adjacency.get(node);
+  }
+
+  // Shared rail nodes can join the trailing ends of two tracks. A graph
+  // walk can switch between them only by reversing at the points.
+  function canContinue(incoming, outgoing, junction) {
+   if (!incoming) return true;
+   if (incoming===outgoing) return false;
+   const before = incoming.u===junction?incoming.b:incoming.a;
+   const after = outgoing.u===junction?outgoing.b:outgoing.a;
+   const here = incoming.u===junction?incoming.a:incoming.b;
+   const exit = outgoing.u===junction?outgoing.a:outgoing.b;
+   const scale = Math.cos(here[1]*Math.PI/180);
+   const dx = (here[0]-before[0])*scale, dy = here[1]-before[1];
+   const ex = (after[0]-exit[0])*scale, ey = after[1]-exit[1];
+   // Leave room for curvature and reference noise. A heading change
+   // above 120 degrees is a reversal, regardless of the route score.
+   return dx*ex+dy*ey>=-.5*Math.hypot(dx,dy)*Math.hypot(ex,ey);
+  }
+
   function search(ceiling, deviates) {
    const queue = new Queue(), best = new Map();
    let winner, work = 0;
    const push = state => {
-    const id = `${state.node}:${state.next}:${state.diverged}`;
+    // Arrivals on different branches permit different exits.
+    const approach = state.last?.physical ?? '';
+    const id = `${state.node}:${state.next}:${state.diverged}:${approach}`;
     if (state.length+remaining(state.node,witnesses.length)>limit || state.cost>=(best.get(id)??Infinity)) return;
     const priority = state.cost+remaining(state.node,state.next);
     if (priority>ceiling) return;
@@ -264,7 +288,7 @@ const RailCoverage = (() => {
     for (const [node,to] of [[start.edge.u,0],[start.edge.v,1]]) {
      const length = start.edge.length*Math.abs(start.t-to);
      push({node,length,cost:length+4*start.offset,next:0,diverged:false,
-      chain:{leg:[start.edge,start.t,to],previous:null},last:start.edge});
+      chain:{leg:[start.edge,start.t,to],previous:null},last:length>.2?start.edge:null});
     }
    }
    while (queue.items.length) {
@@ -276,7 +300,7 @@ const RailCoverage = (() => {
      const length = end.edge.length*Math.abs(from-end.t);
      const score = state.cost+length+4*end.offset+skipCost*(witnesses.length-state.next);
      if (state.length+length>limit || score>ceiling || deviates && !state.diverged ||
-         winner && winner.score<=score || end.edge===state.last && length>.2) continue;
+         winner && winner.score<=score || length>.2 && !canContinue(state.last,end.edge,state.node)) continue;
      winner = {score,path:trace({leg:[end.edge,from,end.t],previous:state.chain})};
     }
     const next = state.next+1;
@@ -285,10 +309,9 @@ const RailCoverage = (() => {
      if (offset<=950) push({...state,next,cost:state.cost+offset*3});
      push({...state,next,cost:state.cost+skipCost});
     }
-    if (!adjacency.has(state.node)) adjacency.set(state.node,graph.adjacency.get(state.node)||[]);
-    for (const leg of adjacency.get(state.node)) {
+    for (const leg of incident(state.node)) {
      const [edge,from,to,node] = leg;
-     if (edge===state.last) continue;
+     if (!canContinue(state.last,edge,state.node)) continue;
      const length = state.length+edge.length;
      push({node,length,cost:state.cost+edge.length*(edge.crossover?1.25:1),next:state.next,
       diverged:state.diverged || !!deviates?.(edge),chain:{leg:[edge,from,to],previous:state.chain},last:edge});
