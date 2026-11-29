@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {reconstruct} = require('../route-first.js');
+const {reconstruct, reviewedLine} = require('../route-first.js');
 
 const at = (x,y=0) => [x/111320,y/111320];
 const line = coordinates => ({type:'LineString',coordinates});
@@ -69,4 +69,18 @@ test('a branch that was independently traversed remains an ordered out-and-back'
     feature([a,b,d],'residential'),feature([b,c],'steps')
   ]);
   assert.deepEqual(reconstruct(input).parts,[walked]);
+});
+test('reviewed walking geometry validates identity, route bounds and existing edits',()=>{
+ const journey={journey_id:'example',started_at:'2026-01-17T08:30:00Z',mode:'walking'};
+ const original=[[0,0],[.0004,0],[.0006,0]];
+ const replacement=[[0,0],[.0003,.0002],[.0006,0]];
+ const route={onFoot:true,parts:[original]};
+ const review={format:'roadprints_lab_route_review_v1',journey_id:'example',started_at:journey.started_at,
+  geometry:{type:'LineString',coordinates:replacement}};
+ assert.deepEqual(reviewedLine(review,journey,route),replacement);
+ assert.deepEqual(route.parts,[original]);
+ assert.throws(()=>reviewedLine({...review,journey_id:'other'},journey,route),/different journey/);
+ assert.throws(()=>reviewedLine(review,journey,{...route,corrected:true}),/Roadprints edits/);
+ assert.throws(()=>reviewedLine({...review,geometry:{...review.geometry,coordinates:[[0,0],[1,0]]}},
+  journey,route),/disconnected/);
 });
