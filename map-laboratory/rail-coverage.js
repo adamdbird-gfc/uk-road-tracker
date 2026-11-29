@@ -204,6 +204,173 @@ const RailCoverage = (() => {
    {reason: 'competing-track'} : winner;
  }
 
+ // Fit sparse observations in order along a connected railway path. Offset
+ // and skip costs let imprecise fixes inform the path without forcing a detour.
+ function fitSparseRoute(graph, line, duration) {
+  const origin = line[0], destination = line.at(-1);
+  const direct = metres(origin,destination);
+  if (direct < 1500 || duration <= 0 || !Number.isFinite(duration)) return null;
+  const witnesses = [];
+  let sourceLength = 0;
+  for (let i=1; i<line.length; i++) {
+   sourceLength += metres(line[i-1],line[i]);
+   if (i<line.length-1 && metres(witnesses.at(-1)||origin,line[i])>=300 &&
+       metres(destination,line[i])>=300) witnesses.push(line[i]);
+  }
+  if (!witnesses.length || sourceLength<2500 || sourceLength/(line.length-1)<500) return null;
+  const starts = nearby(graph,origin,300).slice(0,24), ends = nearby(graph,destination,300).slice(0,24);
+  if (!starts.length || !ends.length) return null;
+  const limit = Math.min(sourceLength*1.35+800,duration*95);
+  const goals = new Map(), adjacency = new Map(), distances = new Map();
+  const skipCost = 2400;
+  for (const end of ends) {
+   for (const [node, from] of [[end.edge.u,0],[end.edge.v,1]]) {
+    if (!goals.has(node)) goals.set(node,[]);
+    goals.get(node).push([end,from]);
+   }
+  }
+  // Straight-line distances through the remaining fixes give a lower bound:
+  // the offset charge can cover a jump to a fix and back to the track.
+  const suffix = Array(witnesses.length);
+  for (let i=witnesses.length-1; i>=0; i--) {
+   suffix[i] = metres(witnesses[i],destination)+skipCost*(witnesses.length-1-i);
+   for (let j=i+1;j<witnesses.length;j++)
+    suffix[i] = Math.min(suffix[i],metres(witnesses[i],witnesses[j])+suffix[j]+skipCost*(j-i-1));
+  }
+  function remaining(node,next) {
+   if (!distances.has(node)) {
+    const location = graph.nodes.get(node);
+    const direct = Math.max(0,metres(location,destination)-300);
+    const bound = [direct];
+    for (let i=witnesses.length-1;i>=0;i--)
+     bound.unshift(Math.min(metres(location,witnesses[i])+suffix[i]-300,skipCost+bound[0]));
+    distances.set(node,bound);
+   }
+   return distances.get(node)[next];
+  }
+
+  function search(ceiling, deviates) {
+   const queue = new Queue(), best = new Map();
+   let winner, work = 0;
+   const push = state => {
+    const id = `${state.node}:${state.next}:${state.diverged}`;
+    if (state.length+remaining(state.node,witnesses.length)>limit || state.cost>=(best.get(id)??Infinity)) return;
+    const priority = state.cost+remaining(state.node,state.next);
+    if (priority>ceiling) return;
+    best.set(id,state.cost);
+    queue.push({...state,id,priority});
+   };
+   for (const start of starts) {
+    for (const [node,to] of [[start.edge.u,0],[start.edge.v,1]]) {
+     const length = start.edge.length*Math.abs(start.t-to);
+     push({node,length,cost:length+4*start.offset,next:0,diverged:false,
+      chain:{leg:[start.edge,start.t,to],previous:null},last:start.edge});
+    }
+   }
+   while (queue.items.length) {
+    const state = queue.pop();
+    if (state.priority>ceiling || winner && state.priority>winner.score) break;
+    if (state.cost!==best.get(state.id)) continue;
+    if (++work>40000) return {limited:true};
+    for (const [end,from] of goals.get(state.node)||[]) {
+     const length = end.edge.length*Math.abs(from-end.t);
+     const score = state.cost+length+4*end.offset+skipCost*(witnesses.length-state.next);
+     if (state.length+length>limit || score>ceiling || deviates && !state.diverged ||
+         winner && winner.score<=score || end.edge===state.last && length>.2) continue;
+     winner = {score,path:trace({leg:[end.edge,from,end.t],previous:state.chain})};
+    }
+    const next = state.next+1;
+    if (state.next<witnesses.length) {
+     const offset = metres(graph.nodes.get(state.node),witnesses[state.next]);
+     if (offset<=950) push({...state,next,cost:state.cost+offset*3});
+     push({...state,next,cost:state.cost+skipCost});
+    }
+    if (!adjacency.has(state.node)) adjacency.set(state.node,graph.adjacency.get(state.node)||[]);
+    for (const leg of adjacency.get(state.node)) {
+     const [edge,from,to,node] = leg;
+     if (edge===state.last) continue;
+     const length = state.length+edge.length;
+     push({node,length,cost:state.cost+edge.length*(edge.crossover?1.25:1),next:state.next,
+      diverged:state.diverged || !!deviates?.(edge),chain:{leg:[edge,from,to],previous:state.chain},last:edge});
+    }
+   }
+   return winner;
+  }
+
+  const winner = search(limit+skipCost*(witnesses.length+1));
+  if (!winner?.path?.length) return null;
+  const path = winner.path;
+  const pathEdges = new Set(path.map(([edge])=>edge.trackKey));
+  if (pathEdges.size!==path.length) return null;
+  const segments = path.map(([edge,from,to])=>[point(edge.a,edge.b,from),point(edge.a,edge.b,to)]);
+  const offsets = [0];
+  for (const segment of segments) offsets.push(offsets.at(-1)+metres(...segment));
+  let segmentIndex = 0, previousOffset = 0, supported = 0;
+  for (const witness of witnesses) {
+   let bestOffset = 800, bestSegment = -1, bestPosition;
+   for (let i=segmentIndex; i<segments.length; i++) {
+    const {offset,t} = projection(witness,...segments[i]);
+    const position = offsets[i]+t*(offsets[i+1]-offsets[i]);
+    if (position>=previousOffset && offset<bestOffset) {
+     bestOffset = offset;
+     bestSegment = i;
+     bestPosition = position;
+    }
+   }
+   if (bestSegment<0) continue;
+   if (bestPosition-previousOffset>24000) return null;
+   supported++;
+   segmentIndex = bestSegment;
+   previousOffset = bestPosition;
+  }
+  if (supported<Math.ceil(witnesses.length*.65) || offsets.at(-1)-previousOffset>24000) return null;
+
+  // Search again for a credible route outside the winning corridor. Parallel
+  // tracks in the same corridor are interchangeable for this confidence check.
+  function corridorIndex(legs) {
+   const grid = new Map();
+   for (const [edge,from,to] of legs) {
+    const segment = [point(edge.a,edge.b,from),point(edge.a,edge.b,to)];
+    cells(...segment,id=>{
+     if (!grid.has(id)) grid.set(id,[]);
+     grid.get(id).push(segment);
+    });
+   }
+   return (p,radius) => {
+    const dy = radius/111320, dx = dy/Math.max(.1,Math.cos(p[1]*Math.PI/180));
+    let found = false;
+    cells([p[0]-dx,p[1]-dy],[p[0]+dx,p[1]+dy],id=>{
+     if (!found) found = (grid.get(id)||[]).some(segment=>projection(p,...segment).offset<=radius);
+    });
+    return found;
+   };
+  }
+  const corridors = [corridorIndex(path)], holds = new Set();
+  const ceiling = winner.score+Math.max(360,sourceLength*.008);
+  for (let challenge=0; challenge<3; challenge++) {
+   const deviation = new Map();
+   const competitor = search(ceiling,edge=>{
+    if (pathEdges.has(edge.trackKey)) return false;
+    if (!deviation.has(edge.trackKey)) {
+     const midpoint = point(edge.a,edge.b,.5);
+     deviation.set(edge.trackKey,!corridors.some(near=>near(midpoint,180)));
+    }
+    return deviation.get(edge.trackKey);
+   });
+   if (!competitor) return {path,holds};
+   if (competitor.limited) return null;
+   const near = corridorIndex(competitor.path);
+   const tracks = new Set(competitor.path.map(([edge])=>edge.trackKey));
+   for (const leg of path) {
+    const [edge,from,to] = leg;
+    if (!tracks.has(edge.trackKey) &&
+        [from,(from+to)/2,to].some(t=>!near(point(edge.a,edge.b,t),55))) holds.add(leg);
+   }
+   corridors.push(near);
+  }
+  return null;
+ }
+
  function evidence(journey) {
   const stationEvidence = Array.isArray(journey.station_evidence) ? journey.station_evidence :
    [journey.station_evidence];
@@ -225,7 +392,7 @@ const RailCoverage = (() => {
      endpointSamples.set(key(lon,lat), {time,speed});
    }
   }
-  return {stations, duration, endpointSamples,
+  return {stations, duration, endpointSamples, sourceType:journey.source?.type,
    pathReceipt: journey.railway_distance?.network_path_sha256 || null};
  }
 
@@ -237,7 +404,7 @@ const RailCoverage = (() => {
  }
 
  function reconstruct(graph, route, metadata) {
-  const spans = [], corrected = [], unresolved = [], stations = [...metadata.stations];
+  const spans = [], corrected = [], unresolved = [], ambiguous = [], stations = [...metadata.stations];
   const passed = new Set();
   const counts = {sourceMetres: 0, supportedSourceMetres: 0, unresolvedMetres: 0,
    excludedMetres: 0, sourceSections: 0, supportedSections: 0, unresolvedSections: 0,
@@ -264,6 +431,56 @@ const RailCoverage = (() => {
    let previous, part, previousLeg, pendingGap = false;
    const radius = route.source === 'saved match' ? 24 : 50;
    let candidates = [];
+   function addPath(path,inferred,holds) {
+    let uncertain;
+    for (const leg of path) {
+     const [edge, from, to] = leg;
+     const p = point(edge.a, edge.b, from), q = point(edge.a, edge.b, to);
+     if (holds?.has(leg)) {
+      if (!uncertain) {
+       uncertain = [p];
+       ambiguous.push(uncertain);
+      }
+      uncertain.push(q);
+      counts.ambiguousTrackMetres = (counts.ambiguousTrackMetres||0)+metres(p,q);
+      previousLeg = null;
+      part = null;
+      continue;
+     }
+     uncertain = null;
+     if (!part || metres(part.at(-1), p) > .2) {
+      if (part) counts.newGaps++;
+      part = [p];
+      corrected.push(part);
+      previousLeg = null;
+     }
+     part.push(q);
+     const span = canonical(graph, leg);
+     spans.push({...span, confidence: inferred || edge.tunnel ? 'inferred' : 'observed-alignment',
+      trackId: edge.id});
+     const start = from===0?edge.u:from===1?edge.v:null;
+     const end = to===0?edge.u:to===1?edge.v:null;
+     if(start!==null && previousLeg?.end===start && previousLeg.edge!==edge)
+      for(const code of graph.stops.get(start) || []) passed.add(code);
+     previousLeg = {edge,end};
+    }
+   }
+   const whole = graph && !graph.incomplete && !untrustworthy && metadata.sourceType==='timeline_import' &&
+    route.source==='recorded' && line.length>=3 && line.length<=80 ?
+    fitSparseRoute(graph,line,duration) : null;
+   if (whole) {
+    for (let i=1;i<line.length;i++) {
+     const length = metres(line[i-1],line[i]);
+     if (length<.2) continue;
+     counts.sourceMetres += length;
+     counts.supportedSourceMetres += length;
+     counts.sourceSections++;
+     counts.supportedSections++;
+    }
+    counts.wholeRouteComponents = (counts.wholeRouteComponents||0)+1;
+    addPath(whole.path,true,whole.holds);
+    continue;
+   }
    for (let i = 1; i < line.length; i++) {
     const a = line[i-1], b = line[i], length = metres(a, b);
     if (length < .2) continue;
@@ -299,29 +516,11 @@ const RailCoverage = (() => {
     counts.supportedSourceMetres += length;
     counts.supportedSections++;
     previous = result.end;
-    for (const leg of result.path) {
-     const [edge, from, to] = leg;
-     const p = point(edge.a, edge.b, from), q = point(edge.a, edge.b, to);
-     if (!part || metres(part.at(-1), p) > .2) {
-      if (part) counts.newGaps++;
-      part = [p];
-      corrected.push(part);
-      previousLeg = null;
-     }
-     part.push(q);
-     const span = canonical(graph, leg);
-     spans.push({...span, confidence: length > 400 || edge.tunnel ? 'inferred' : 'observed-alignment',
-      trackId: edge.id});
-     const start = from===0?edge.u:from===1?edge.v:null;
-     const end = to===0?edge.u:to===1?edge.v:null;
-     if(start!==null && previousLeg?.end===start && previousLeg.edge!==edge)
-      for(const code of graph.stops.get(start) || []) passed.add(code);
-     previousLeg = {edge,end};
-    }
+    addPath(result.path,length>400);
    }
   }
   for (const stationId of passed) stations.push({stationId, event: 'traversed', status: 'inferred'});
-  return {parts: corrected, spans, unresolved, counts, stations, referenceRevision: graph?.revision,
+  return {parts: corrected, spans, unresolved, ambiguous, counts, stations, referenceRevision: graph?.revision,
    pathReceipt: metadata.pathReceipt};
  }
 
@@ -412,8 +611,9 @@ const RailCoverage = (() => {
      }
    }
    const national = await Promise.all([...selected].map(tile));
-   return {graph:combined(regional,national.filter(Boolean)), limited,
-    unavailable:!regional||!available||national.some(value=>!value)};
+   const unavailable = !regional||!available||national.some(value=>!value);
+   const graph = combined(regional,national.filter(Boolean));
+   return {graph:graph && {...graph,incomplete:limited||unavailable}, limited, unavailable};
   };
  }
 

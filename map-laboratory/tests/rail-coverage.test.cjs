@@ -144,3 +144,32 @@ test('loads pinned national cells on demand and shares them across journeys', as
  assert.equal(requests.length,count);
  assert.equal(requests.filter(x=>x.includes('rail-uk-v1')&&x.endsWith('.gz')).length,1);
 });
+
+test('sparse Timeline evidence selects one connected corridor across long observation gaps', () => {
+ const junctions = [point(0),point(1000),point(8000,650),point(8000,-650),point(16000),point(17000)];
+ const branches = Rail.index({
+  revision:'synthetic', nodes:junctions, nodeIds:[1,2,3,4,5,6], stations:[], axes:{},
+  ways:{1:['Common','C','rail',[],false],2:['North','N','rail',[],false],3:['South','S','rail',[],false]},
+  edges:[[1,1,0,1,0,null],[2,2,1,2,0,null],[3,2,2,4,0,null],
+   [4,3,1,3,0,null],[5,3,3,4,0,null],[6,1,4,5,0,null]]
+ });
+ const timeline = {...metadata,duration:1000,sourceType:'timeline_import'};
+ const observed = source([point(100),point(8000,850),point(16900)]);
+ const resolved = Rail.reconstruct(branches,observed,timeline);
+ assert.equal(resolved.counts.wholeRouteComponents,1);
+ assert.equal(resolved.parts.length,1);
+ assert.equal(resolved.counts.unresolvedMetres,0);
+ assert.equal(resolved.ambiguous.length,0);
+ assert(resolved.spans.some(({edge})=>edge.ref==='N'));
+ assert(resolved.spans.every(span=>span.edge.ref!=='S' && span.confidence==='inferred'));
+ assert.deepEqual(observed.parts,[[point(100),point(8000,850),point(16900)]]);
+
+ const tied = Rail.reconstruct(branches,source([point(100),point(8000),point(16900)]),timeline);
+ assert.equal(tied.ambiguous.length,1);
+ assert(tied.counts.ambiguousTrackMetres>10000);
+ assert.equal(tied.parts.length,2);
+ assert(tied.spans.length>0 && tied.spans.every(({edge})=>edge.ref==='C'));
+ assert.equal(Rail.reconstruct(branches,source([point(100),point(16900)]),timeline).spans.length,0);
+ assert.equal(Rail.reconstruct(branches,observed,{...timeline,duration:49*3600}).spans.length,0);
+ assert.equal(Rail.reconstruct(branches,observed,metadata).counts.wholeRouteComponents,undefined);
+});
