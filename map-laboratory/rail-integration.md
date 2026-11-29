@@ -86,6 +86,8 @@ before combining station namespaces or comparing different reference revisions.
 
 The shared route-led interval union produces new and repeated coverage from
 these rail spans. Reversals within one journey do not earn repeated credit.
+The cumulative map draws the physical track selected by the matcher, with
+new and repeated colours assigned using its canonical intervals.
 Use the union of canonical intervals for unique railway distance. A future
 line-completion denominator must come from the same catalogue revision.
 Station events carry separate evidence for graph traversal and capture
