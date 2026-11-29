@@ -1207,9 +1207,8 @@ const RouteLedCoverage=(()=>{
   }
   return result;
  }
- function attributeRoad({edge,from,to},previous,next,novel,repeat){
+ function splitCoverage(from,to,travelled){
   const lo=Math.min(from,to),hi=Math.max(from,to),epsilon=1e-7;
-  const travelled=previous.get(edge.id)||[];
   const parts=[];
   let start=lo;
   for(const [a,b] of travelled){
@@ -1221,7 +1220,11 @@ const RouteLedCoverage=(()=>{
    start=Math.max(start,end);
   }
   if(start<hi-epsilon)parts.push([start,hi,false]);
-  for(const [a,b,seen] of from<to?parts:parts.toReversed()){
+  return from<to?parts:parts.toReversed();
+ }
+ function attributeRoad({edge,from,to},previous,next,novel,repeat){
+  const lo=Math.min(from,to),hi=Math.max(from,to),epsilon=1e-7;
+  for(const [a,b,seen] of splitCoverage(from,to,previous.get(edge.id)||[])){
    const id=edge.id+':'+a.toFixed(7)+':'+b.toFixed(7);
    const p=point(edge.a,edge.b,from<to?a:b),q=point(edge.a,edge.b,from<to?b:a);
    // A journey can double back without promoting itself to repeated coverage.
@@ -1528,8 +1531,22 @@ const RouteLedCoverage=(()=>{
    }
    for (const [from,to] of merged) attributeRoad({edge,from,to},previous,ledger.roads,novel,repeat);
   }
+  // Alias fractions deduplicate coverage, while the physical match supplies
+  // the visible route. Project novelty boundaries back onto the traversed track.
+  let railDisplay;
+  if (rail.spans.some(span=>span.track)) {
+   railDisplay = {novel:[],repeat:[]};
+   for (const {edge, from, to, track} of rail.spans) {
+    if (from===to) continue;
+    const at = t => track ? point(track[0],track[1],(t-from)/(to-from)) : point(edge.a,edge.b,t);
+    for (const [lo,hi,seen] of splitCoverage(from,to,previous.get(edge.id)||[])) {
+     const display = seen ? railDisplay.repeat : railDisplay.novel;
+     display.push({a:at(from<to?lo:hi),b:at(from<to?hi:lo)});
+    }
+   }
+  }
   return {next:ledger, novel:[...novel.values()], repeat:[...repeat.values()], held:[],
-   reconciliation:rail.counts, referenceRevision:rail.referenceRevision};
+   railDisplay, reconciliation:rail.counts, referenceRevision:rail.referenceRevision};
  }
 
  function accumulate(history,route){

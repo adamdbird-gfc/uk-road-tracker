@@ -480,7 +480,7 @@ const RailCoverage = (() => {
      part.push(q);
      const span = canonical(graph, leg);
      spans.push({...span, confidence: inferred || edge.tunnel ? 'inferred' : 'observed-alignment',
-      trackId: edge.id});
+      trackId: edge.id, track: edge.id===span.edge.id ? null : [p,q]});
      const start = from===0?edge.u:from===1?edge.v:null;
      const end = to===0?edge.u:to===1?edge.v:null;
      if(start!==null && previousLeg?.end===start && previousLeg.edge!==edge)

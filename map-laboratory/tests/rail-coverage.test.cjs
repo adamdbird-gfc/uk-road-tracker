@@ -194,3 +194,23 @@ test('a spur that requires a reversal cannot withhold a continuous railway throu
   assert(match.spans.every(({edge})=>edge.ref==='T'));
  }
 });
+
+test('cumulative railway rendering keeps mixed alias sections joined and coverage canonical', () => {
+ const approach = {id:'rail:approach',a:point(0),b:point(100)};
+ const axis = {id:'rail:axis',a:point(200,12),b:point(100,12)};
+ const exit = {id:'rail:exit',a:point(200),b:point(300)};
+ const history = Led.accumulate(Led.createLedger(),{rail:{spans:[{edge:axis,from:.5,to:1}]}}).next;
+ const rail = {spans:[
+  {edge:approach,from:0,to:1},
+  {edge:axis,from:1,to:0,track:[point(100),point(200)]},
+  {edge:exit,from:0,to:1}
+ ]};
+ const result = Led.accumulate(history,{rail});
+ assert.deepEqual(result.railDisplay.repeat,[{a:point(100),b:point(150)}]);
+ assert.deepEqual(result.railDisplay.novel,[
+  {a:point(0),b:point(100)},{a:point(150),b:point(200)},{a:point(200),b:point(300)}
+ ]);
+ assert.equal(result.repeat[0].networkId,axis.id);
+ assert.equal(result.repeat[0].a[1],axis.a[1]);
+ assert.deepEqual(result.next.roads.get(axis.id),[[0,1]]);
+});
