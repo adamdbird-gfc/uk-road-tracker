@@ -125,16 +125,17 @@ const BulkDiagnostics = (() => {
   }
 
   // Preserve the original replay ordinal for screenshots and direct jumps.
-  function roadReplay(archive) {
-    const rail = mode => /^(train|rail|railway|subway|metro|tram)$/i.test(mode?.trim() || '');
+  const rail = mode => /^(train|rail|railway|subway|metro|tram)$/i.test(mode?.trim() || '');
+
+  function replay(archive, includeRail = true) {
     const adjacent = (from,to) => {
       const gap = Date.parse(to) - Date.parse(from);
       return gap >= 0 && gap <= 120000;
     };
     const entries = archive.journeys.flatMap((journey,index,all) => {
-      if(rail(journey.mode))return [];
+      if(!includeRail && rail(journey.mode))return [];
       const before=all[index-1],after=all[index+1];
-      return [{...journey,archiveOrdinal:index+1,
+      return [{...journey,archiveOrdinal:index+1,isRail:rail(journey.mode),
         railBefore:rail(before?.mode)&&adjacent(before.ended_at,journey.started_at),
         railAfter:rail(after?.mode)&&adjacent(journey.ended_at,after.started_at)}];
     });
@@ -150,6 +151,6 @@ const BulkDiagnostics = (() => {
     };
   }
 
-  return {open, roadReplay};
+  return {open, replay, roadReplay: archive => replay(archive, false)};
 })();
 if (typeof module !== 'undefined') module.exports = BulkDiagnostics;

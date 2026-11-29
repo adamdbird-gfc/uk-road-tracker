@@ -4,6 +4,7 @@
 // contains counts and ZIP ordinals, so it can be used without exporting traces.
 const fs = require('node:fs');
 const path = require('node:path');
+const {createHash} = require('node:crypto');
 const {performance} = require('node:perf_hooks');
 
 const radians = Math.PI / 180;
@@ -150,7 +151,39 @@ function assess(route, coverage, history) {
  };
 }
 
-async function run(archive, labRoot = path.resolve(__dirname, '..')) {
+function reconcile(route, coverage) {
+ const rendered = [...coverage.novel, ...coverage.repeat, ...segments(coverage.links),
+  ...segments(coverage.accessLinks)];
+ const index = new SegmentIndex();
+ for (const edge of rendered) index.add(edge);
+ let sourceMetres = 0, unexplainedMetres = 0, breaks = 0;
+ for (const line of route.parts) {
+  let seen = false, gap = false;
+  for (const {a,b} of segments([line])) {
+   const size = distance(a,b), count = Math.min(512,Math.ceil(size/10));
+   sourceMetres += size;
+   for (let i=0; i<count; i++) {
+    if (index.near(point(a,b,(i+.5)/count),18).size) {
+     if (gap) breaks++;
+     seen = true;
+     gap = false;
+    } else {
+     unexplainedMetres += size/count;
+     gap = seen;
+    }
+   }
+  }
+ }
+ return {sourceMetres, outOfToleranceMetres: unexplainedMetres, interiorGaps: breaks,
+  unsupportedLegs: coverage.reconciliation?.sections || 0,
+  unsupportedLegMetres: coverage.reconciliation?.metres || 0,
+  held: (coverage.held||[]).reduce((counts,row) => {
+   counts[row.reason] = (counts[row.reason] || 0)+1;
+   return counts;
+  }, {})};
+}
+
+async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOnly = false) {
  const local = file => require(path.join(labRoot, file + '.js'));
  const [bulk, routeFirst, network, rail, routeLed] =
   ['bulk-diagnostics', 'route-first', 'independent-road-network', 'rail-transition', 'route-led-coverage'].map(local);
@@ -165,14 +198,25 @@ async function run(archive, labRoot = path.resolve(__dirname, '..')) {
  const roads = network.create(request);
  const driving = network.create(request, './reference-network/driving-v1/', Date.now, true);
  const transitions = rail.create(request);
- const zip = bulk.roadReplay(await bulk.open(new Blob([await fs.promises.readFile(archive)])));
+ const hasRail = reconcileOnly && fs.existsSync(path.join(labRoot,'rail-coverage.js'));
+ const railCoverage = hasRail ? local('rail-coverage') : null;
+ const railNetwork = railCoverage?.createNetwork(request);
+ const opened = await bulk.open(new Blob([await fs.promises.readFile(archive)]));
+ const zip = hasRail ? bulk.replay(opened) : bulk.roadReplay(opened);
  const started = performance.now();
  let ledger = routeLed.createLedger();
  const history = new Map(), rows = [], groups = new Map();
+ const hashes = new Map();
  const surface = route => route.surfaceParts ? {...route, parts: route.surfaceParts} : route;
  async function load(index) {
   const {journey} = await zip.read(index);
   const route = routeFirst.reconstruct(journey);
+  if (zip.journeys[index].isRail && railCoverage) {
+   const evidence = railCoverage.evidence(journey);
+   const {graph,unavailable,limited} = await railNetwork(route,evidence);
+   return {...route,sourceType:journey.source?.type,networkUnavailable:unavailable,referenceLimited:!!limited,
+    rail:railCoverage.reconstruct(graph,route,evidence)};
+  }
   const pinned = route.onFoot && route.source === 'saved match' ? await roads.lookup(route) : {refs: []};
   const drive = route.roadSteps?.length && route.sourceType === 'timeline_import' ?
    await driving.lookup(route) : null;
@@ -182,12 +226,26 @@ async function run(archive, labRoot = path.resolve(__dirname, '..')) {
  }
  for(const [index, metadata] of zip.journeys.entries()) {
   if(process.env.ROADPRINTS_AUDIT_PROGRESS && index % 100 === 0)
-   process.stderr.write(`Audited ${index} / ${zip.journeys.length} surface journeys\n`);
+   process.stderr.write(`Audited ${index} / ${zip.journeys.length} journeys\n`);
   const source = await load(index);
   const route = pair ? await pair.forReplay(index, surface(source), zip.journeys, load) : surface(source);
   const coverage = routeLed.accumulate(ledger, route);
   ledger = coverage.next;
   const mode = metadata.mode || 'unknown';
+  if (reconcileOnly) {
+   if (!hashes.has(mode)) hashes.set(mode,createHash('sha256'));
+   hashes.get(mode).update(JSON.stringify([metadata.archiveOrdinal,source.parts,
+    coverage.novel,coverage.repeat,coverage.links,coverage.accessLinks,coverage.held]));
+   rows.push({zip:metadata.archiveOrdinal,mode,source:source.source,sourceType:source.sourceType,networkUnavailable:!!route.networkUnavailable,
+    novel:metres(length(coverage.novel)),repeat:metres(length(coverage.repeat)),
+    rendered:metres(length(coverage.novel)+length(coverage.repeat)),
+    sourceComponents:source.parts.length,referenceRevision:route.rail?.referenceRevision,
+    ...(route.rail?{referenceLimited:route.referenceLimited}:{}),
+    reconciliation:route.rail ? {...route.rail.counts,
+     correctedComponents:route.rail.parts.length, canonicalComponents:topology(coverage).components} :
+     reconcile(source,coverage)});
+   continue;
+  }
   if(!history.has(mode))history.set(mode, new SegmentIndex());
   const spatial = history.get(mode);
   const metrics = assess(route, coverage, spatial);
@@ -205,7 +263,10 @@ async function run(archive, labRoot = path.resolve(__dirname, '..')) {
    ...metrics});
  }
  return {archiveRecords: zip.archiveCount, hiddenRail: zip.railHidden,
-  elapsedSeconds: Math.round((performance.now() - started) / 1000), rows};
+  elapsedSeconds: Math.round((performance.now() - started) / 1000),
+  ...(reconcileOnly ? {peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024),
+   fingerprints:Object.fromEntries([...hashes].map(([mode,hash])=>[mode,hash.digest('hex')]))} : {}),
+  rows};
 }
 // A group already used to tune a rule cannot serve as a holdout. Keep one
 // candidate per failure type and group, plus geographically separate controls.
@@ -232,7 +293,11 @@ if(require.main === module) {
  if(!archive) {
   process.stderr.write('Usage: node archive-audit.cjs PRIVATE_ARCHIVE.zip [LAB_DIRECTORY] [KNOWN_ZIP_ORDINAL ...]\n');
   process.exitCode = 2;
- } else run(path.resolve(archive), labRoot && path.resolve(labRoot)).then(report => {
+ } else run(path.resolve(archive), labRoot && path.resolve(labRoot),process.env.ROADPRINTS_RECONCILE==='1').then(report => {
+  if (process.env.ROADPRINTS_RECONCILE==='1') {
+   process.stdout.write(JSON.stringify(report)+'\n');
+   return;
+  }
   const review = reviewQueue(report.rows, known.map(Number));
   process.stdout.write(JSON.stringify({...report, review}) + '\n');
  }).catch(error => {
@@ -240,4 +305,4 @@ if(require.main === module) {
    process.exitCode = 1;
   });
 }
-module.exports = {assess, SegmentIndex, run, reviewQueue};
+module.exports = {assess, SegmentIndex, reconcile, run, reviewQueue};

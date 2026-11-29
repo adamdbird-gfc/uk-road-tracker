@@ -15,6 +15,28 @@ develop or check rules. Omit it to get an unfiltered review queue. To compare
 revisions, use the same audit script and archive, passing each checkout's own
 `map-laboratory` directory so the replay uses its pinned reference data.
 
+## Coverage reconciliation
+
+Run the same script with `ROADPRINTS_RECONCILE=1` to reconcile all
+transport modes supported by the checkout, including rail. This pass
+reports per-journey source and display metrics, reasons for holds,
+fitness of the reference lookup and geometry fingerprints by mode.
+For a baseline/candidate comparison, use the candidate script with each
+checkout as the Lab directory. Treat the report as private.
+
+```sh
+ROADPRINTS_RECONCILE=1 node map-laboratory/tools/archive-audit.cjs /path/to/archive.zip map-laboratory
+```
+
+Surface comparison samples source geometry every 10 m, up to 512 samples
+per edge, against the journey's solid and dashed display geometry. A sample
+farther than 18 m is flagged, including intentionally corrected or excluded
+geometry. Rail adjudication instead uses source sections and explicit
+support, unresolved or excluded decisions. A rail break is counted when
+supported sections resume after an unresolved or excluded section within
+one source component. Component counts remain available for both aligned
+and canonical geometry.
+
 ## Review signals
 
 | Signal | What is measured |

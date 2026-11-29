@@ -1,0 +1,146 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {test} = require('node:test');
+const Rail = require('../rail-coverage.js');
+const Led = require('../route-led-coverage.js');
+const Bulk = require('../bulk-diagnostics.js');
+const {reconcile} = require('../tools/archive-audit.cjs');
+
+const point = (x, y=0) => [x/111320,y/111320];
+const source = (...parts) => ({parts, source:'recorded'});
+const metadata = {duration:200, stations:[]};
+const graph = Rail.index({
+ revision:'synthetic', nodes:[point(0),point(100),point(200),point(300),
+  point(0,15),point(100,15),point(200,15),point(300,15),point(260,-70),point(320,-130),
+  point(140,70),point(70,110),point(150,110),point(50,110)],
+ nodeIds:Array.from({length:14},(_,i)=>i+101),
+ ways:{1:['Shared','EX','rail',[123],false],2:['Shared','EX','rail',[123],false],
+  3:['Branch','BR','rail',[456],false],4:['Gap','GP','subway',[],false]},
+ axes:{1:'ex:a',2:'ex:b',3:'ex:c'},
+ edges:[[1,1,0,1,0,null],[2,1,1,2,0,null],[3,1,2,3,1,null],
+  [4,2,4,5,0,[1,0,1]],[5,2,5,6,0,[2,0,1]],[6,2,6,7,1,[3,0,1]],
+  [7,3,2,8,0,null],[8,3,8,9,0,null],[9,4,10,11,1,null],[10,4,12,13,1,null]],
+ stations:[['ABC',123,2]]
+});
+
+test('rail appears in chronological order using the existing ZIP entries and transfer metadata', async () => {
+ const rows = [
+  {mode:'walking',ended_at:'2026-11-23T08:01:00Z'},
+  {mode:'train',started_at:'2026-11-23T08:02:00Z',ended_at:'2026-11-23T08:30:00Z'},
+  {mode:'walking',started_at:'2026-11-23T08:30:10Z'}
+ ];
+ const replay = Bulk.replay({journeys:rows,read:async i=>rows[i]});
+ assert.deepEqual(replay.journeys.map(x=>[x.archiveOrdinal,x.isRail]),[[1,false],[2,true],[3,false]]);
+ assert.equal((await replay.read(1)).mode,'train');
+ assert.equal(replay.journeys[0].railAfter,true);
+ assert.equal(replay.journeys[2].railBefore,true);
+});
+
+test('reversed use of an evidenced parallel track shares canonical intervals and keeps physical geometry continuous', () => {
+ const first = Rail.reconstruct(graph,source([point(10),point(100),point(200),point(295)]),metadata);
+ const second = Rail.reconstruct(graph,source([point(290,15),point(200,15),point(100,15),point(15,15)]),metadata);
+ assert.equal(first.counts.unresolvedSections,0);
+ assert.equal(second.counts.unresolvedSections,0);
+ assert.equal(first.parts.length,1);
+ assert.equal(second.parts.length,1);
+ assert(first.parts[0].every(p=>p[1]===0));
+ assert(second.parts[0].every(p=>Math.abs(p[1]-point(0,15)[1])<1e-10));
+ const baseline = Led.accumulate(Led.createLedger(),{rail:first});
+ const repeat = Led.accumulate(baseline.next,{rail:second});
+ assert.equal(repeat.novel.length,0);
+ assert.equal(repeat.repeat.length,3);
+ assert(repeat.repeat.every(({type,networkId,routeRelations})=>
+  type==='rail' && networkId.startsWith('rail:ex:') && routeRelations.includes(123)));
+});
+
+test('an observed diverging route stays distinct and traversing a station does not record a visit', () => {
+ const through = Rail.reconstruct(graph,source([point(10),point(100),point(200),point(295)]),metadata);
+ const branchRoute = source([point(10),point(100),point(200),point(260,-70),point(318,-128)]);
+ const receipt = Rail.evidence({station_evidence:{station_code:'ABC',
+  reason:'station_gps_alighting',classification:'suggested'}});
+ const branch = Rail.reconstruct(graph,branchRoute,{...metadata,stations:receipt.stations});
+ const first = Led.accumulate(Led.createLedger(),{rail:through});
+ const result = Led.accumulate(first.next,{rail:branch});
+ assert.equal(branch.parts.length,1);
+ assert.equal(result.repeat.length,2);
+ assert.equal(result.novel.length,2);
+ assert(result.novel.every(x=>x.lineRef==='BR'));
+ assert.deepEqual(branch.stations.map(({event,status})=>[event,status]),
+  [['alighting-or-transfer-candidate','suggested'],['traversed','inferred']]);
+});
+
+test('holds unsupported straight lines, phantom timings and unobserved joins', () => {
+ const two = source([point(10),point(295)]);
+ for (const [route,evidence,reason] of [
+  [two,metadata,'insufficient-observations'],
+  [source([point(10),point(100),point(295)]),{...metadata,duration:49*3600},'implausible-journey-timing'],
+ ]) {
+  const result = Rail.reconstruct(graph,route,evidence);
+  assert.equal(result.spans.length,0);
+  assert(result.counts.reasons[reason]>0);
+  assert.equal(result.counts.excludedMetres,result.counts.sourceMetres);
+ }
+ const route = source([point(10),point(100),point(110,110),point(140,70)]);
+ const result = Rail.reconstruct(graph,route,metadata);
+ assert(result.counts.unresolvedSections>0);
+ assert.equal(result.counts.sourceSections,
+  result.counts.supportedSections+result.counts.unresolvedSections+result.counts.excludedSections);
+});
+
+test('a reference outage stays unresolved and concurrent successful lookups reuse the pinned graph', async () => {
+ const route=source([point(10),point(100),point(295)]);
+ assert.equal(Rail.reconstruct(null,route,metadata).counts.reasons['reference-unavailable'],2);
+ let requests = 0;
+ const load = Rail.create(async () => {
+  if (++requests===1) return new Response(null,{status:503});
+  return new Response(await fs.readFile(path.join(__dirname,'../reference-network/rail-v1/network.json.gz')));
+ });
+ assert.equal(await load(),null);
+ const [first,second] = await Promise.all([load(),load()]);
+ assert.equal(first,second);
+ assert.equal(requests,2);
+ assert(first.edges.size>10000);
+});
+
+test('surface reconciliation detects an interior cumulative gap and honors displayed links', () => {
+ const route = source([point(0),point(150)]);
+ const novel = [{a:point(0),b:point(40)},{a:point(110),b:point(150)}];
+ const broken = reconcile(route,{novel,repeat:[]});
+ assert.equal(broken.interiorGaps,1);
+ assert(broken.outOfToleranceMetres>25);
+ const joined = reconcile(route,{novel,repeat:[],accessLinks:[[point(40),point(110)]]});
+ assert.equal(joined.interiorGaps,0);
+ assert.equal(joined.outOfToleranceMetres,0);
+});
+
+test('slow, timestamped station-endpoint observations are held separately from rail travel', () => {
+ const line=[point(10),point(20),point(100),point(200),point(295)];
+ const start=Date.parse('2026-11-23T09:00:00Z');
+ const receipt=Rail.evidence({
+  started_at:'2026-11-23T09:00:00Z', ended_at:'2026-11-23T09:04:00Z',
+  station_evidence:{station_code:'ABC',reason:'station_departure_train_suggestion',classification:'suggested'},
+  capture_route_samples:[[...line[0],5,start,1],[...line[1],5,start+10000,1]]
+ });
+ const result=Rail.reconstruct(graph,source(line),receipt);
+ assert.equal(result.counts.reasons['slow-station-endpoint'],1);
+ assert.equal(result.counts.excludedSections,1);
+ assert(result.counts.supportedSections>=2);
+ assert.equal(result.stations[0].event,'boarding-candidate');
+});
+
+test('loads pinned national cells on demand and shares them across journeys', async () => {
+ const requests=[];
+ const load=Rail.createNetwork(async filename=>{
+  requests.push(filename);
+  return new Response(await fs.readFile(path.join(__dirname,'..',filename)));
+ });
+ const route=source([[-2.24,53.47],[-2.23,53.47],[-2.22,53.48]]);
+ const result=await load(route,metadata);
+ assert.equal(result.unavailable,false);
+ assert.match(result.graph.revision,/uk-osm-20261112-r2-lab1/);
+ const count=requests.length;
+ await load(route,metadata);
+ assert.equal(requests.length,count);
+ assert.equal(requests.filter(x=>x.includes('rail-uk-v1')&&x.endsWith('.gz')).length,1);
+});
