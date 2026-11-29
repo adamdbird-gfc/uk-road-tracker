@@ -11,7 +11,7 @@ assert(page.includes('if(diagnosticsZip){')&&page.includes("if(mode==='canonical
 assert(/function clearZipReplay\(\)\{[^}]*zipRouteCache\.clear\(\)[^}]*zipRouteLedLedger\.clear\(\)/.test(page)&&
  /function configureZip\(zip\)\s*\{[^]*?clearZipReplay\(\)/.test(page),
  'changing input resets previously replayed route history');
-assert(page.includes('LAB r497')&&page.includes('>PR #497</a>'));
+assert(page.includes('LAB r498')&&page.includes('>PR #498</a>'));
 const seen=[];
 const zip={journeys:Array.from({length:4},()=>({mode:"walking"})),read:async index=>{seen.push(index);return {journey:{index}};}};
 const reconstruct=journey=>({

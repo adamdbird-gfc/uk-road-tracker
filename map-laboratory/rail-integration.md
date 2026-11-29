@@ -60,6 +60,8 @@ whole-route fit. The Lab falls back to matching local sections in those
 cases, and for other rail evidence.
 
 The Lab looks for plausible competing corridors before awarding coverage.
+Both searches reject junction movements that would require the train to
+reverse. This filters out false alternatives at shared track nodes.
 It shows disputed stretches with purple dashes and leaves them out of the
 coverage ledger. The original import stays available in the source view.
 Slow movement at suggested captured station endpoints stays separate from
