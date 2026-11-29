@@ -8,9 +8,10 @@ assert(page.includes('drawParts(0,Math.max(0,step-1),i=>zipRouteCache.get(i)'),
  'previously played ZIP routes must be rendered cumulatively');
 assert(page.includes('if(diagnosticsZip){')&&page.includes("if(mode==='canonical'||mode==='routeLed')")&&page.includes('Route-first displays raw matched history'),
  'ZIP source replay stays distinct from provisional canonical coverage');
-assert(page.includes("zipRouteCache.clear();zipCoverageCache.clear();zipCoverageLedger.clear();zipRouteLedCache.clear();zipRouteLedLedger.clear();currentCoverageAudit=null;$('coverageAuditSummary').textContent='';$('downloadCoverageAudit').disabled=true;mode=zip?'routeLed':'center'"),
+assert(/function clearZipReplay\(\)\{[^}]*zipRouteCache\.clear\(\)[^}]*zipRouteLedLedger\.clear\(\)/.test(page)&&
+ /function configureZip\(zip\)\s*\{[^]*?clearZipReplay\(\)/.test(page),
  'changing input resets previously replayed route history');
-assert(page.includes('LAB r494')&&page.includes('>PR #494</a>'));
+assert(page.includes('LAB r495')&&page.includes('>PR #495</a>'));
 const seen=[];
 const zip={read:async index=>{seen.push(index);return {journey:{index}};}};
 const reconstruct=journey=>({
@@ -19,7 +20,7 @@ const reconstruct=journey=>({
  onFoot:true,refs:[],source:'saved match',projected:0,joins:0
 });
 const createHarness=new Function('zip','reconstruct','outage','PairedWalk',`
- let diagnosticsZip=zip,diagnosticRoute=null,zipRouteCache=new Map(),busy=false,step=0,isolated=false,mode='routeLed';
+ let diagnosticsZip=zip,diagnosticRoute=null,activeRouteReview=null,zipRouteCache=new Map(),busy=false,step=0,isolated=false,mode='routeLed';
  let data={journeys:Array.from({length:4},(_,i)=>['date'+i,'walk','walking',[],null])};
  let roads=[],roadIds=new Map(),cache=new Map(),messages=[];
  const RouteFirst={reconstruct};

@@ -521,6 +521,7 @@ const RouteLedCoverage=(()=>{
  }
 
  function cleanup(route,footways=publicFootways(route),edges=pinnedEdges(route.independentRoadReferences)){
+  if(route.reviewedRoute)return {parts:route.parts,held:[],centrelinePromotions:[],links:[]};
   if(route.pairedWalk)return {parts:[route.pairedWalk.line],held:[],centrelinePromotions:[],links:[]};
   const roads=segments(route?.refs,road),feet=segments(route?.refs,foot);
   // Static road geometry comes only from this journey's own references
@@ -1531,10 +1532,10 @@ const RouteLedCoverage=(()=>{
   const prepared=cleanup(route,footways,edges);
   const displayEdges=!paired&&route.onFoot&&route.source==='saved match'?
    pinnedEdges(route.displayRoadReferences):[];
-  const legacy=!paired&&footways.length?segments((route.refs||[]).filter(ref=>ref.name&&surface(ref)),road):[];
-  const forks=!paired&&route.onFoot&&!route.corrected?shortStreetForks(
+  const legacy=!paired&&!route.reviewedRoute&&footways.length?segments((route.refs||[]).filter(ref=>ref.name&&surface(ref)),road):[];
+  const forks=!paired&&route.onFoot&&!route.corrected&&!route.reviewedRoute?shortStreetForks(
    route.forkContext?.length?[...edges,...pinnedEdges(route.forkContext)]:edges):null;
-  const pavements=!paired&&route.onFoot&&route.source==='saved match'?
+  const pavements=!paired&&route.onFoot&&!route.reviewedRoute&&route.source==='saved match'?
    pavementEdges(route.independentRoadReferences||[]):[];
   const names=new Set(pavements.map(ref=>ref.name));
   // A named pedestrian street also has a centreline. Resolve verified

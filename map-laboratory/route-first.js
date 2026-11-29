@@ -236,6 +236,25 @@ const RouteFirst = (() => {
       sourceType: journey.source?.type, roadSteps, projected, joins, ...(removedEdges.length ? {removedEdges} : {})};
   }
 
-  return {reconstruct, lines, isRemovedRoad};
+  function reviewedLine(review, journey, route) {
+    if (review?.format !== 'roadprints_lab_route_review_v1' ||
+        review.journey_id !== journey.journey_id ||
+        Date.parse(review.started_at) !== Date.parse(journey.started_at))
+      throw Error('This route correction belongs to a different journey');
+    if (!route.onFoot || route.corrected || route.removedRoadIds?.size || !route.parts.length)
+      throw Error('A reviewed route requires an on-foot journey without Roadprints edits');
+    const line = review.geometry?.coordinates;
+    if (review.geometry?.type !== 'LineString' || !Array.isArray(line) ||
+        line.length < 2 || line.length > 5000 ||
+        !line.every(p => valid(p) && p.length === 2) ||
+        line.some((point, i) => i && distance(point, line[i - 1]) > 200))
+      throw Error('Invalid or disconnected reviewed route geometry');
+    const ends = [route.parts[0][0], route.parts.at(-1).at(-1)];
+    if (distance(line[0], ends[0]) > 200 || distance(line.at(-1), ends[1]) > 200)
+      throw Error('The reviewed route endpoints are outside the original journey');
+    return line;
+  }
+
+  return {reconstruct, lines, isRemovedRoad, reviewedLine};
 })();
 if (typeof module !== 'undefined') module.exports = RouteFirst;

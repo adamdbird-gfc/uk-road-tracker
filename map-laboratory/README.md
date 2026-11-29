@@ -4,6 +4,13 @@ A mobile-first, static GitHub Pages-compatible laboratory for replaying accepted
 
 ## Bulk Android diagnostics ZIP
 
+With a diagnostics ZIP open, use **Choose another file** to load a
+`.route-review.json` correction. The Lab checks the journey ID, start time
+and existing Roadprints edits, then uses the reviewed line in **Cumulative
+map**. The archive, **Saved route** and **Recorded GPS** remain available as
+original evidence. The browser remembers the correction locally. Use **Remove
+reviewed route** under **Compare other views** to undo it.
+
 Use **Utilities → Export all journey diagnostics** in Roadprints. In the Lab, choose the ZIP to browse private, chronologically ordered journeys and switch between **Route-first**, **Existing interval engine**, and **Recorded lines**. The interval comparison uses the selected journey’s ZIP references. The cumulative route display can also use the pinned public network. **Next, Back, Play, the slider and direct journey selection** progressively display accumulated journey routes from the ZIP in chronological order. Earlier reconstructed routes remain dark; the selected journey is highlighted. A forward jump reads intervening journeys in sequence, so large jumps may require substantial processing. Existing interval engine and Recorded lines are A/B comparisons for the current journey only; earlier journeys remain route-first geometry. **These are displayed route lines, not automatic road-coverage credits.** The browser retains reconstructed geometry while this ZIP is loaded but does not retain previously decoded diagnostic records. The street basemap is visible by default in both ZIP and legacy modes; OpenStreetMap tile requests reveal the viewed area to the tile provider, but the private ZIP and journey records stay local.
 
 See the [format and acceptance procedure](../docs/bulk-journey-diagnostics-format.md).
