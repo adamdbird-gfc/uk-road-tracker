@@ -2,6 +2,13 @@
 
 A mobile-first, static GitHub Pages-compatible laboratory for replaying accepted Roadprints journey geometry **without publishing the owner's private location history**.
 
+## Rail replay
+
+Use the transport filter to replay rail journeys alone or alongside other
+modes in the same archive. **Aligned rail route** shows the inferred track
+path for the selected journey. See the [rail evidence, reference and
+coverage contract](rail-integration.md).
+
 ## Bulk Android diagnostics ZIP
 
 With a diagnostics ZIP open, use **Choose another file** to load a

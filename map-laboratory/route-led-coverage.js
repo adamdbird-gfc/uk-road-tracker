@@ -766,8 +766,9 @@ const RouteLedCoverage=(()=>{
   }
   return [...result.values()];
  }
- function createLedger(history){
-  const sources=new Set(history?.sources||history),roads=new Map(history?.roads);
+ function createLedger(history,shareSurface=false){
+  const sources=shareSurface&&history?.sources?history.sources:new Set(history?.sources||history);
+  const roads=new Map(history?.roads);
   return {sources,roads,get size(){return sources.size+roads.size;},
    clear(){sources.clear();roads.clear();}};
  }
@@ -1225,7 +1226,9 @@ const RouteLedCoverage=(()=>{
    const p=point(edge.a,edge.b,from<to?a:b),q=point(edge.a,edge.b,from<to?b:a);
    // A journey can double back without promoting itself to repeated coverage.
    const target=seen?repeat:novel;
-   target.set(id,{id,a:p,b:q,type:'source',source:'saved-match'});
+   target.set(id,edge.id.startsWith('rail:')?
+    {id,a:p,b:q,type:'rail',networkId:edge.id,from:a,to:b,lineRef:edge.ref,routeRelations:edge.relations}:
+    {id,a:p,b:q,type:'source',source:'saved-match'});
   }
   const united=[];
   for(const interval of [...(next.get(edge.id)||[]),[lo,hi]].sort((a,b)=>a[0]-b[0])){
@@ -1508,7 +1511,29 @@ const RouteLedCoverage=(()=>{
    return link;
   });
  }
+ function accumulateRail(history, rail) {
+  const ledger = createLedger(history,true);
+  const previous = history?.roads || new Map(), travelled = new Map();
+  const novel = new Map(), repeat = new Map();
+  for (const {edge, from, to} of rail.spans) {
+   if (!travelled.has(edge.id)) travelled.set(edge.id, {edge, intervals: []});
+   travelled.get(edge.id).intervals.push([Math.min(from,to), Math.max(from,to)]);
+  }
+  for (const {edge, intervals} of travelled.values()) {
+   const merged = [];
+   for (const [from, to] of intervals.sort((a,b)=>a[0]-b[0])) {
+    const last = merged.at(-1);
+    if (last && from <= last[1]+1e-7) last[1] = Math.max(last[1],to);
+    else merged.push([from,to]);
+   }
+   for (const [from,to] of merged) attributeRoad({edge,from,to},previous,ledger.roads,novel,repeat);
+  }
+  return {next:ledger, novel:[...novel.values()], repeat:[...repeat.values()], held:[],
+   reconciliation:rail.counts, referenceRevision:rail.referenceRevision};
+ }
+
  function accumulate(history,route){
+  if (route.rail) return accumulateRail(history, route.rail);
   const removed=ref=>RouteEdits.isRemovedRoad(ref,route.removedRoadIds);
   const denied=[];
   if(route.removedRoadIds?.size){
@@ -1571,6 +1596,7 @@ const RouteLedCoverage=(()=>{
    }
   };
   const accessLinks=[];
+  const unresolved={sections:0,metres:0};
   const raw=route.onFoot&&route.source==='saved match'?(route.recorded||[]).flat().filter(valid):[];
   const trace=raw.length&&pavements.length?
    CentrelinePromotion.roadsideTransition(route.independentRoadReferences,raw):null;
@@ -1579,7 +1605,11 @@ const RouteLedCoverage=(()=>{
   for(const line of prepared.parts||[]){
    const legs=line.slice(1).map((b,i)=>{
     const a=line[i];
-    if(!supportedLeg(route,a,b))return null;
+    if(!supportedLeg(route,a,b)){
+     unresolved.sections++;
+     unresolved.metres+=distance(a,b);
+     return null;
+    }
     const seam=forks&&forkSeamSpans(a,b,forks.merges);
     const exact=seam||roadSpans(a,b,edges);
     if(!exact.length&&displayEdges.length){
@@ -1668,6 +1698,7 @@ const RouteLedCoverage=(()=>{
   }
   return {novel:[...novel.values()],repeat:[...repeat.values()],next,held:prepared.held,
    centrelinePromotions:prepared.centrelinePromotions,roadEvidence:prepared.roadEvidence,links:prepared.links,accessLinks,
+   reconciliation:{...unresolved,reason:"unsupported-surface-leg"},
    sourceSegments:(route?.parts||[]).reduce((sum,line)=>sum+Math.max(0,(line?.length||0)-1),0)};
  }
  function evidence(route){

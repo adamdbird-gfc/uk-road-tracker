@@ -4,16 +4,16 @@ const page=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 const start=page.indexOf('async function loadZipRoute(index){');
 const end=page.indexOf('\nfunction updateZip(){',start);
 assert(start>=0&&end>start,'ZIP progressive navigation must exist');
-assert(page.includes('drawParts(0,Math.max(0,step-1),i=>zipRouteCache.get(i)'),
+assert(page.includes('drawParts(0,Math.max(0,step-1),i=>showsZipMode(i)?zipRouteCache.get(i):null'),
  'previously played ZIP routes must be rendered cumulatively');
 assert(page.includes('if(diagnosticsZip){')&&page.includes("if(mode==='canonical'||mode==='routeLed')")&&page.includes('Route-first displays raw matched history'),
  'ZIP source replay stays distinct from provisional canonical coverage');
 assert(/function clearZipReplay\(\)\{[^}]*zipRouteCache\.clear\(\)[^}]*zipRouteLedLedger\.clear\(\)/.test(page)&&
  /function configureZip\(zip\)\s*\{[^]*?clearZipReplay\(\)/.test(page),
  'changing input resets previously replayed route history');
-assert(page.includes('LAB r495')&&page.includes('>PR #495</a>'));
+assert(page.includes('LAB r496')&&page.includes('>PR #496</a>'));
 const seen=[];
-const zip={read:async index=>{seen.push(index);return {journey:{index}};}};
+const zip={journeys:Array.from({length:4},()=>({mode:"walking"})),read:async index=>{seen.push(index);return {journey:{index}};}};
 const reconstruct=journey=>({
  parts:[[[journey.index,0],[journey.index+0.5,0]]],
  recorded:[[[journey.index,0],[journey.index+0.5,0]]],
@@ -34,7 +34,7 @@ const createHarness=new Function('zip','reconstruct','outage','PairedWalk',`
   if(index===outage.index)return {refs:[],status:'Pinned network tile unavailable',unavailable:true};
   return {refs:[index],status:'Pinned network fixture'};
  }};
- const controlsById={};const $=id=>(controlsById[id]??={textContent:'',disabled:false});
+ const controlsById={};const $=id=>(controlsById[id]??={textContent:'',disabled:false,value:'all'});
  const tell=s=>messages.push(s),clearError=()=>{},controls=()=>{},focus=()=>{},update=()=>{},stop=()=>{};
  const problem=s=>{throw Error(s)},addWays=()=>{},match=()=>{throw Error('unexpected rematch')};
  ${page.slice(start,end)}
