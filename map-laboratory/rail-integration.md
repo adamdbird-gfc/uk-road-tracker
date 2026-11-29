@@ -132,10 +132,10 @@ validation gates independently of the rail pilot.
 
 Rail is the shared coverage family. The Lab recognises explicit heavy rail,
 metro or underground, tram, light rail and heritage subtypes. Older train
-records remain generic when the archived activity label is absent. Current
-Timeline source preservation carries the literal activity label alongside
-the normalized subtype. The stored train mode and historical identity
-algorithm remain compatible with the APK's existing format. The original
+records remain generic when the archived activity label is absent. The Timeline evidence envelope
+carries the literal activity label when available. The Lab can read
+an explicit normalized subtype from future native imports while the
+stored train mode and historical journey IDs remain compatible. The original
 bulk diagnostics writer copies the saved journey record, so this metadata
 can travel in the existing ZIP schema.
 

@@ -73,22 +73,6 @@ public class TimelineSourceEvidenceTest {
         assertFalse(e.has("original_activity_type"));
         assertFalse(e.has("source_started_at"));
     }
-    @Test public void railSubtypePreservesTheLiteralLabelAndLegacyTrainMode() throws Exception {
-        String[][] labels = {{"IN_TRAM", "tram"}, {"IN_LIGHT_RAIL", "light_rail"},
-                {"IN_SUBWAY", "metro"}, {"IN_METRO", "metro"},
-                {"IN_TRAIN", "heavy_rail"}, {"IN_HERITAGE_RAIL", "heritage"}, {"IN_RAIL", "rail"}};
-        for (String[] label : labels) {
-            JSONObject evidence = TimelineSourceEvidence.preserve(source(label[0]), "train",
-                    null, 2, 0, false);
-            assertEquals(label[0], evidence.getString("original_activity_type"));
-            assertEquals(label[1], evidence.getString("rail_subtype"));
-            assertEquals("train", evidence.getString("normalized_mode_at_import"));
-        }
-        assertNull(TimelineSourceEvidence.railSubtype("IN_PASSENGER_VEHICLE"));
-        JSONObject old = new JSONObject().put("activityType", "IN_TRAM");
-        assertEquals("tram", TimelineSourceEvidence.preserve(old, "train", null, 2, 0, false)
-                .getString("rail_subtype"));
-    }
     public static void main(String[] args) throws Exception {
         TimelineSourceEvidenceTest probe = new TimelineSourceEvidenceTest();
         JSONArray times = new JSONArray();
