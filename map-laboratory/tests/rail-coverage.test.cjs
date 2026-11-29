@@ -206,10 +206,12 @@ test('cumulative railway rendering keeps mixed alias sections joined and coverag
   {edge:exit,from:0,to:1}
  ]};
  const result = Led.accumulate(history,{rail});
- assert.deepEqual(result.railDisplay.repeat,[{a:point(100),b:point(150)}]);
- assert.deepEqual(result.railDisplay.novel,[
-  {a:point(0),b:point(100)},{a:point(150),b:point(200)},{a:point(200),b:point(300)}
+ const metres = segments => segments.map(({a,b})=>[a,b].map(p=>p.map(x=>Math.round(x*111320))));
+ assert.deepEqual(metres(result.railDisplay.repeat),[[[100,0],[150,0]]]);
+ assert.deepEqual(metres(result.railDisplay.novel),[
+  [[0,0],[100,0]],[[150,0],[200,0]],[[200,0],[300,0]]
  ]);
+ assert.deepEqual(result.railDisplay.repeat[0].b,result.railDisplay.novel[1].a);
  assert.equal(result.repeat[0].networkId,axis.id);
  assert.equal(result.repeat[0].a[1],axis.a[1]);
  assert.deepEqual(result.next.roads.get(axis.id),[[0,1]]);
