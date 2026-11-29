@@ -201,6 +201,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
  const hasRail = reconcileOnly && fs.existsSync(path.join(labRoot,'rail-coverage.js'));
  const railCoverage = hasRail ? local('rail-coverage') : null;
  const railNetwork = railCoverage?.createNetwork(request);
+ const railMatcher = railCoverage?.createMatcher?.(request);
  const opened = await bulk.open(new Blob([await fs.promises.readFile(archive)]));
  const zip = hasRail ? bulk.replay(opened) : bulk.roadReplay(opened);
  const started = performance.now();
@@ -213,9 +214,9 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   const route = routeFirst.reconstruct(journey);
   if (zip.journeys[index].isRail && railCoverage) {
    const evidence = railCoverage.evidence(journey);
-   const {graph,unavailable,limited} = await railNetwork(route,evidence);
+   const {graph,rail,unavailable,limited} = await (railMatcher||railNetwork)(route,evidence);
    return {...route,sourceType:journey.source?.type,networkUnavailable:unavailable,referenceLimited:!!limited,
-    rail:railCoverage.reconstruct(graph,route,evidence)};
+    rail:rail||railCoverage.reconstruct(graph,route,evidence)};
   }
   const pinned = route.onFoot && route.source === 'saved match' ? await roads.lookup(route) : {refs: []};
   const drive = route.roadSteps?.length && route.sourceType === 'timeline_import' ?
@@ -240,7 +241,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
     novel:metres(length(coverage.novel)),repeat:metres(length(coverage.repeat)),
     rendered:metres(length(coverage.novel)+length(coverage.repeat)),
     sourceComponents:source.parts.length,referenceRevision:route.rail?.referenceRevision,
-    ...(route.rail?{referenceLimited:route.referenceLimited}:{}),
+    ...(route.rail?{referenceLimited:route.referenceLimited,transport:route.rail.transport}:{}),
     reconciliation:route.rail ? {...route.rail.counts,
      correctedComponents:route.rail.parts.length, canonicalComponents:topology(coverage).components} :
      reconcile(source,coverage)});

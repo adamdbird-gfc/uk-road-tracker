@@ -216,3 +216,85 @@ test('cumulative railway rendering keeps mixed alias sections joined and coverag
  assert.equal(result.repeat[0].a[1],axis.a[1]);
  assert.deepEqual(result.next.roads.get(axis.id),[[0,1]]);
 });
+
+test('preserved Timeline rail labels retain their subtype and native corrections take priority', () => {
+ const Transport = require('../rail-transport.js');
+ const examples = {IN_TRAIN:'heavy_rail',IN_SUBWAY:'metro',IN_TRAM:'tram',
+  IN_LIGHT_RAIL:'light_rail',IN_HERITAGE_RAIL:'heritage',IN_RAIL:'rail'};
+ for (const [original_activity_type, subtype] of Object.entries(examples)) {
+  const source = {original_activity_type};
+  assert.equal(Transport.classify({mode:'train',timeline_source_evidence:source}).subtype,subtype);
+ }
+ const tram = {original_activity_type:'IN_TRAM'};
+ assert.equal(Transport.classify({mode:'train'}).basis,'unspecified');
+ assert.equal(Transport.classify({mode:'light_rail',timeline_source_evidence:tram}).subtype,'light_rail');
+ assert.equal(Transport.classify({mode:'walking',timeline_source_evidence:tram}),null);
+ const archive = {journeys:[{mode:'walking'},{mode:'light_rail'},{mode:'heritage'},{mode:'underground'}]};
+ assert.equal(Bulk.replay(archive).journeys.filter(row=>row.isRail).length,3);
+ assert.equal(Bulk.roadReplay(archive).journeys.length,1);
+});
+
+test('a specific rail subtype can infer a unique connected stop-to-stop route from endpoints', () => {
+ const short = Rail.index({
+  revision:'synthetic',nodes:[point(0),point(500),point(1000)],nodeIds:[1,2,3],
+  ways:{1:['Street tram','TR','tram',[],false]},axes:{},
+  edges:[[1,1,0,1,0,null],[2,1,1,2,0,null]],
+  stations:[['S',1,0,'Start Stop'],['E',3,2,'End Stop']]
+ });
+ const tram={...metadata,duration:240,sourceType:'timeline_import',transport:{subtype:'tram'}};
+ const route=source([point(0),point(1000)]);
+ assert.equal(Rail.reconstruct(short,route,tram).parts.length,1);
+ assert.equal(Rail.reconstruct(short,route,{...tram,transport:{subtype:'rail'}}).spans.length,0);
+ assert.equal(Rail.reconstruct({...short,stops:new Map()},route,tram).spans.length,0);
+});
+
+test('rail subtypes share physical coverage and report unique distance within each subtype', () => {
+ const Transport = require('../rail-transport.js');
+ const edge={id:'rail:shared',a:point(0),b:point(1000)};
+ const rail=(subtype,from,to)=>({spans:[{edge,from,to}],transport:{subtype}});
+ const light=Led.accumulate(Led.createLedger(),{rail:rail('light_rail',0,.7)});
+ const tram=Led.accumulate(light.next,{rail:rail('tram',.1,1)});
+ const repeated=Led.accumulate(tram.next,{rail:rail('tram',.1,1)});
+ assert.deepEqual(tram.next.roads.get(edge.id),[[0,1]]);
+ assert.equal(repeated.novel.length,0);
+ const stats=Transport.statistics([light,tram,repeated]);
+ assert.equal(stats.light_rail.metres,700);
+ assert.equal(stats.tram.metres,900);
+ assert.deepEqual([...tram.next.roads.keys()],['rail:shared'],'street running never awards a road');
+});
+
+test('endpoint-only metro evidence leaves plausible diverging networks unresolved', () => {
+ const stationGraph = Rail.index({
+  revision:'synthetic',nodes:[
+   point(0),point(600,320),point(1200,320),point(1800),
+   point(600,-320),point(1200,-320)
+  ],nodeIds:[1,2,3,4,5,6],axes:{},
+  ways:{1:['North','N','subway',[],false],2:['South','S','subway',[],false]},
+  edges:[[1,1,0,1,0,null],[2,1,1,2,0,null],[3,1,2,3,0,null],
+   [4,2,0,4,0,null],[5,2,4,5,0,null],[6,2,5,3,0,null]],
+  stations:[['Start',1,0],['Finish',4,3]]
+ });
+ const metro={...metadata,duration:240,sourceType:'timeline_import',transport:{subtype:'metro'}};
+ const result=Rail.reconstruct(stationGraph,source([point(0),point(1800)]),metro);
+ assert.equal(result.spans.length,0);
+ assert.equal(result.counts.excludedSections,1);
+});
+
+test('same OSM track referenced by different graphs maps to its existing physical ledger identity', () => {
+ const common={
+  revision:'synthetic',nodes:[point(0),point(500),point(1000)],nodeIds:[100,101,102],
+  ways:{12:['Shared viaduct',null,'rail',[],false]},stations:[]
+ };
+ const reference=Rail.index({...common,axes:{1:'running:a',2:'running:b'},
+  edges:[[1,12,0,1,0,null],[2,12,1,2,0,null]]});
+ const extension=Rail.index({...common,axes:{},
+  edges:[[-100,12,1,0,0,null],[-101,12,2,1,0,null]]});
+ const stored = {parts:[[point(0),point(500),point(1000)]],source:'saved match'};
+ const conventional=Rail.reconstruct(reference,stored,metadata);
+ const local=Rail.reconstruct({...extension,canonicalReference:reference},stored,metadata);
+ const heavy=Led.accumulate(Led.createLedger(),{rail:conventional});
+ const shared=Led.accumulate(heavy.next,{rail:local});
+ assert.equal(shared.novel.length,0);
+ assert.equal(shared.repeat.length,2);
+ assert.deepEqual(shared.next.roads,heavy.next.roads);
+});

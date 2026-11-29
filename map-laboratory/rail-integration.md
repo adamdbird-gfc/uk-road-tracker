@@ -127,3 +127,65 @@ collection credit. APK readiness requires parity checks for geometry,
 stable identities and archive preservation, plus cold/warm timings and
 device heap measurements. Surface migration can proceed against its existing
 validation gates independently of the rail pilot.
+
+## Multimodal rail replay
+
+Rail is the shared coverage family. The Lab recognises explicit heavy rail,
+metro or underground, tram, light rail and heritage subtypes. Older train
+records remain generic when the archived activity label is absent. Current
+Timeline source preservation carries the literal activity label alongside
+the normalized subtype. The stored train mode and historical identity
+algorithm remain compatible with the APK's existing format. The original
+bulk diagnostics writer copies the saved journey record, so this metadata
+can travel in the existing ZIP schema.
+
+The Lab labels a legacy subtype as inferred when the journey has a strong,
+connected match to an unambiguous infrastructure profile and the original
+rail reference offers substantially weaker support. The Lab retains the
+stored mode, the source activity label if available, mapped track types,
+network labels and possible OSM route relations. Mixed infrastructure
+stays generic unless the journey supplies a subtype. In the tested export,
+all 203 railway entries were stored as train and lacked the original
+Timeline evidence envelope. The Blackpool example was reconstructed as
+11.31 km of tramway between separate walking records. Its subtype came
+from the match rather than a recovered copy of the original Timeline label.
+
+The shared matcher uses one bounded cache of supplemental rail tiles for
+tram, metro, light rail and heritage services. The conventional indexes
+and typed tiles share physical identities for the same OSM track edges.
+A known urban subtype can use a connected route between two mapped on-track
+stops where a bounded search finds a unique plausible corridor. An
+alternative corridor keeps the route unresolved. Tracks, roads and
+grade-separated crossings keep separate graph identities.
+
+The transport dropdown supports all rail, each subtype and networks
+identified during replay. Selecting a subtype can inspect rail entries
+ahead of the current position. ZIP records stay local and matching
+uses each journey's own evidence. The rail legend reports unique distance
+within each subtype for the replayed prefix. Subtype totals can overlap
+where different services use the same physical track. The overarching
+rail coverage ledger counts that track once.
+
+### Cached reference provenance
+
+The supplementary snapshot contains tram and light rail coverage for
+Blackpool, London, Manchester, Edinburgh, the West Midlands, Nottingham,
+Sheffield and Tyne and Wear, along with Glasgow Subway and mapped tourism
+railway extracts across Great Britain. The manifest records source dates
+and checksums, and the compiler accepts the checked Overpass JSON snapshots.
+The cache contains public OpenStreetMap data under ODbL 1.0. The Lab
+requests the checked-in tiles from its own host during replay. Additional
+regions, including international routes, need suitable pinned extracts.
+
+```sh
+python3 scripts/build_lab_multimodal_rail.py map-laboratory/reference-network/rail-modes-v1 path/to/checked-extracts/*-local.json
+```
+
+Each urban area extract was queried for tram, light rail, subway, narrow
+gauge, funicular, monorail and tourism railway ways, their related public
+transport routes, shared running ways and on-track stop nodes. The wider
+heritage extracts cover tracks explicitly tagged for railway tourism.
+Network and service metadata describes mapped candidates. A route relation
+or a passed stop does not establish a service ridden or an independent
+station visit. Boarding, alighting and independent-visit evidence can stay
+separate from the traversed-stop events supplied by the matcher.

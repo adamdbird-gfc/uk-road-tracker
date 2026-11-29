@@ -1546,7 +1546,7 @@ const RouteLedCoverage=(()=>{
    }
   }
   return {next:ledger, novel:[...novel.values()], repeat:[...repeat.values()], held:[],
-   railDisplay, reconciliation:rail.counts, referenceRevision:rail.referenceRevision};
+   railDisplay, transport:rail.transport, reconciliation:rail.counts, referenceRevision:rail.referenceRevision};
  }
 
  function accumulate(history,route){
