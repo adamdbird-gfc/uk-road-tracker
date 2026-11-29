@@ -51,13 +51,19 @@ between snapshots needs the same OSM node and compatible positions.
 The underlying data is © OpenStreetMap contributors, ODbL 1.0.
 See [OpenStreetMap copyright](https://www.openstreetmap.org/copyright).
 
-The Lab tests connected track routes between observations. Sparse positions
-need a bounded connected route aligned with the observed corridor. It holds
-competing routes, long unobserved gaps and work-limit outcomes. The source
-comparison remains available for held geometry. It excludes implausible
-timing and insufficiently observed recorded chords from credit and holds
-slow GPS movement at suggested station endpoints. Stationary drift and
-different disconnected source components cannot create a new join.
+For a sparse Timeline import, the Lab first looks for a connected railway
+path that fits the start, finish and intermediate observations in order.
+The search uses only that journey's observations and public track. A long
+gap can be filled when the route fits the evidence on both sides. Search
+limits, implausible timing and missing reference data can prevent a
+whole-route fit. The Lab falls back to matching local sections in those
+cases, and for other rail evidence.
+
+The Lab looks for plausible competing corridors before awarding coverage.
+It shows disputed stretches with purple dashes and leaves them out of the
+coverage ledger. The original import stays available in the source view.
+Slow movement at suggested captured station endpoints stays separate from
+track coverage. Disconnected source components are assessed individually.
 
 The regional reference includes pinned assessment axes. A parallel physical
 edge can use the same axis interval where the source proves a full, close,
@@ -90,7 +96,9 @@ Run the private archive using the mode-independent reconciliation pass in
 [archive validation](archive-validation.md). For rail, it reports the
 source distance classified as supported, unresolved or excluded, with reason
 counts and distances. It also reports physical and canonical component
-counts and breaks inside source components. For surface modes, it reports
+counts and breaks inside source components. Whole-route inferences report
+disputed track distance separately from unresolved source distance, since
+the source chords and inferred track have different lengths. For surface modes, it reports
 held geometry, segments beyond the existing route-led length limits and a
 sampled comparison of each source route with displayed geometry. The
 mode-specific fingerprints compare source and cumulative geometry, including
