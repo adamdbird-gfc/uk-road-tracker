@@ -125,7 +125,8 @@ const BulkDiagnostics = (() => {
   }
 
   // Preserve the original replay ordinal for screenshots and direct jumps.
-  const rail = mode => /^(train|rail|railway|subway|metro|tram)$/i.test(mode?.trim() || '');
+  const transport = typeof module!=='undefined' ? require('./rail-transport.js') : RailTransport;
+  const rail = mode => !!transport.subtype(mode);
 
   function replay(archive, includeRail = true) {
     const adjacent = (from,to) => {

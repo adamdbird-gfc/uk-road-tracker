@@ -2,6 +2,8 @@
 const RailCoverage = (() => {
  const revision = 'stage1-osm-20261112-r1-lab1';
  const nationalRevision = 'uk-osm-20261112-r2-lab1';
+ const urbanRevision = 'osm-urban-rail-20261129-r1';
+ const transport = typeof module!=='undefined' ? require('./rail-transport.js') : RailTransport;
  const cell = .002;
  const metres = (a, b) => Math.hypot(
   (a[0] - b[0]) * 111320 * Math.cos((a[1] + b[1]) * Math.PI / 360),
@@ -26,24 +28,25 @@ const RailCoverage = (() => {
  function index(data) {
   const nodes = new Map(data.nodeIds.map((id,i)=>[id,data.nodes[i]]));
   const adjacency = new Map(data.nodeIds.map(id=>[id,[]]));
-  const edges = new Map(), grid = new Map(), trackKeys = new Set();
-  const stops = new Map();
-  for (const [code, , index] of data.stations) {
+  const edges = new Map(), grid = new Map(), trackKeys = new Map();
+  const stops = new Map(), stopNames = new Map();
+  for (const [code, , index, name] of data.stations) {
    const node = data.nodeIds[index];
    if (!stops.has(node)) stops.set(node, new Set());
    stops.get(node).add(code);
+   if (name) stopNames.set(code,name);
   }
   for (const [physical, wayId, i, j, tunnel, alias] of data.edges) {
    const u = data.nodeIds[i], v = data.nodeIds[j];
    const a = nodes.get(u), b = nodes.get(v), length = metres(a, b);
    if (length < .01) continue;
-   const [name, ref, kind, relations, crossover] = data.ways[wayId];
+   const [name, ref, kind, relations, crossover, metadata] = data.ways[wayId];
    const [first, last] = [u,v].sort((x, y) => x-y);
    const trackKey = `way:${wayId}:${first}:${last}`;
    const id = 'rail:' + (data.axes[physical] || trackKey);
-   trackKeys.add(trackKey);
    const edge = {physical, id, trackKey, a, b, u, v, length, alias, name, ref, kind,
-    tunnel: !!tunnel, relations, crossover};
+    tunnel: !!tunnel, relations, crossover, metadata};
+   trackKeys.set(trackKey,edge);
    edges.set(physical, edge);
    adjacency.get(u).push([edge, 0, 1, v]);
    adjacency.get(v).push([edge, 1, 0, u]);
@@ -53,7 +56,7 @@ const RailCoverage = (() => {
     grid.get(cellId).push(edge);
    });
   }
-  return {revision: data.revision, nodes, adjacency, edges, grid, stops, trackKeys};
+  return {revision: data.revision, nodes, adjacency, edges, grid, stops, stopNames, trackKeys};
  }
 
  function nearby(graph, p, radius) {
@@ -70,6 +73,12 @@ const RailCoverage = (() => {
  }
 
  function canonical(graph, [edge, from, to]) {
+  const shared = graph.canonicalReference?.trackKeys.get(edge.trackKey);
+  if (shared && metres(shared.a,shared.u===edge.u?edge.a:edge.b)<=3 &&
+      metres(shared.b,shared.v===edge.v?edge.b:edge.a)<=3) {
+   return canonical(graph.canonicalReference,shared.u===edge.u ?
+    [shared,from,to] : [shared,1-from,1-to]);
+  }
   const [id, start, end] = edge.alias || [];
   const axis = graph.edges.get(id);
   return axis ? {edge: axis, from: start+(end-start)*from, to: start+(end-start)*to} : {edge, from, to};
@@ -206,10 +215,10 @@ const RailCoverage = (() => {
 
  // Fit sparse observations in order along a connected railway path. Offset
  // and skip costs let imprecise fixes inform the path without forcing a detour.
- function fitSparseRoute(graph, line, duration) {
+ function fitSparseRoute(graph, line, duration, endpointEvidence = false) {
   const origin = line[0], destination = line.at(-1);
   const direct = metres(origin,destination);
-  if (direct < 1500 || duration <= 0 || !Number.isFinite(duration)) return null;
+  if (direct < (endpointEvidence?450:1500) || duration <= 0 || !Number.isFinite(duration)) return null;
   const witnesses = [];
   let sourceLength = 0;
   for (let i=1; i<line.length; i++) {
@@ -217,8 +226,15 @@ const RailCoverage = (() => {
    if (i<line.length-1 && metres(witnesses.at(-1)||origin,line[i])>=300 &&
        metres(destination,line[i])>=300) witnesses.push(line[i]);
   }
-  if (!witnesses.length || sourceLength<2500 || sourceLength/(line.length-1)<500) return null;
-  const starts = nearby(graph,origin,300).slice(0,24), ends = nearby(graph,destination,300).slice(0,24);
+  if ((!witnesses.length || sourceLength<2500 || sourceLength/(line.length-1)<500) && !endpointEvidence) return null;
+  function anchors(p) {
+   const matches = nearby(graph,p,endpointEvidence?145:300);
+   if(!endpointEvidence)return matches.slice(0,24);
+   // Endpoint-only records need actual on-track stop evidence on both ends.
+   return matches.filter(({edge})=>[edge.u,edge.v].some(node=>
+    graph.stops.get(node)?.size && metres(p,graph.nodes.get(node))<=145)).slice(0,24);
+  }
+  const starts = anchors(origin), ends = anchors(destination);
   if (!starts.length || !ends.length) return null;
   const limit = Math.min(sourceLength*1.35+800,duration*95);
   const goals = new Map(), adjacency = new Map(), distances = new Map();
@@ -369,7 +385,7 @@ const RailCoverage = (() => {
    };
   }
   const corridors = [corridorIndex(path)], holds = new Set();
-  const ceiling = winner.score+Math.max(360,sourceLength*.008);
+  const ceiling = endpointEvidence ? limit+1160 : winner.score+Math.max(360,sourceLength*.008);
   for (let challenge=0; challenge<3; challenge++) {
    const deviation = new Map();
    const competitor = search(ceiling,edge=>{
@@ -381,7 +397,7 @@ const RailCoverage = (() => {
     return deviation.get(edge.trackKey);
    });
    if (!competitor) return {path,holds};
-   if (competitor.limited) return null;
+   if (competitor.limited || endpointEvidence) return null;
    const near = corridorIndex(competitor.path);
    const tracks = new Set(competitor.path.map(([edge])=>edge.trackKey));
    for (const leg of path) {
@@ -399,7 +415,8 @@ const RailCoverage = (() => {
    [journey.station_evidence];
   const stations = stationEvidence.filter(row => typeof row?.station_code === 'string').map(row => ({
    stationId: row.station_code, status: row.classification || 'unknown', reason: row.reason,
-   event: /departure/.test(row.reason) ? 'boarding-candidate' :
+   event: ['boarded','alighted','independent-visit'].includes(row.event) ? row.event :
+    /departure/.test(row.reason) ? 'boarding-candidate' :
     /alighting/.test(row.reason) ? 'alighting-or-transfer-candidate' : 'unknown'
   }));
   const start=Date.parse(journey.started_at), end=Date.parse(journey.ended_at);
@@ -416,7 +433,7 @@ const RailCoverage = (() => {
    }
   }
   return {stations, duration, endpointSamples, sourceType:journey.source?.type,
-   pathReceipt: journey.railway_distance?.network_path_sha256 || null};
+   transport:transport.classify(journey), pathReceipt: journey.railway_distance?.network_path_sha256 || null};
  }
 
  function walkingEndpoint(a,b,length,samples) {
@@ -480,7 +497,8 @@ const RailCoverage = (() => {
      part.push(q);
      const span = canonical(graph, leg);
      spans.push({...span, confidence: inferred || edge.tunnel ? 'inferred' : 'observed-alignment',
-      trackId: edge.id, track: edge.id===span.edge.id ? null : [p,q]});
+      trackId: edge.id, track: edge===span.edge ? null : [p,q],
+      infrastructureType: edge.kind, serviceEvidence: edge.metadata});
      const start = from===0?edge.u:from===1?edge.v:null;
      const end = to===0?edge.u:to===1?edge.v:null;
      if(start!==null && previousLeg?.end===start && previousLeg.edge!==edge)
@@ -488,9 +506,11 @@ const RailCoverage = (() => {
      previousLeg = {edge,end};
     }
    }
+   const specific = metadata.transport?.subtype;
+   const endpointEvidence = line.length===2 && specific && specific!=='rail' && specific!=='heavy_rail';
    const whole = graph && !graph.incomplete && !untrustworthy && metadata.sourceType==='timeline_import' &&
-    route.source==='recorded' && line.length>=3 && line.length<=80 ?
-    fitSparseRoute(graph,line,duration) : null;
+    route.source==='recorded' && (line.length>=3||endpointEvidence) && line.length<=80 ?
+    fitSparseRoute(graph,line,duration,endpointEvidence) : null;
    if (whole) {
     for (let i=1;i<line.length;i++) {
      const length = metres(line[i-1],line[i]);
@@ -542,7 +562,8 @@ const RailCoverage = (() => {
     addPath(result.path,length>400);
    }
   }
-  for (const stationId of passed) stations.push({stationId, event: 'traversed', status: 'inferred'});
+  for (const stationId of passed) stations.push({stationId, name:graph.stopNames?.get(stationId),
+   event: 'traversed', status: 'inferred'});
   return {parts: corrected, spans, unresolved, ambiguous, counts, stations, referenceRevision: graph?.revision,
    pathReceipt: metadata.pathReceipt};
  }
@@ -590,7 +611,7 @@ const RailCoverage = (() => {
    return output;
   };
   return {revision:sources.map(graph=>graph.revision).filter((value,i,all)=>all.indexOf(value)===i).join('+'),
-   nodes,edges:find('edges'),
+   nodes,edges:find('edges'),trackKeys:find('trackKeys'),stopNames:find('stopNames'),
    grid:{get:id=>tracks(sources.map(graph=>graph.grid.get(id)),edge=>edge)},
    adjacency:{get:id=>tracks(sources.map(graph=>graph.adjacency.get(id)),item=>item[0])},
    stops:{get:id=>new Set(sources.flatMap(graph=>[...(graph.stops.get(id)||[])]))}};
@@ -640,6 +661,105 @@ const RailCoverage = (() => {
   };
  }
 
- return {create, createNetwork, index, evidence, reconstruct};
+ const edgeProfiles = edge => edge.metadata?.profiles ||
+  [edge.kind==null||edge.kind==='rail'?'heavy_rail':transport.subtype(edge.kind)];
+ function forSubtype(graph, subtype) {
+  if (!graph || subtype==='rail') return graph;
+  const accepts = edge => {
+   const profiles = edgeProfiles(edge);
+   return profiles.includes(subtype) || subtype==='light_rail' && profiles.includes('tram') ||
+    subtype==='tram' && profiles.includes('light_rail');
+  };
+  return {...graph,grid:{get:id=>(graph.grid.get(id)||[]).filter(accepts)},
+   adjacency:{get:id=>(graph.adjacency.get(id)||[]).filter(leg=>accepts(leg[0]))}};
+ }
+
+ function createUrbanNetwork(request, root) {
+  let manifest;
+  const cache = new Map();
+  function tile(id) {
+   let entry = cache.get(id);
+   if (entry) cache.delete(id);
+   else entry = (async()=>{
+    const data = await readGraphResponse(await request(root+id+'.json.gz'));
+    if (data.revision!==urbanRevision) throw Error('Unexpected multimodal railway tile');
+    return index(data);
+   })().catch(()=>{cache.delete(id);return null;});
+   cache.set(id,entry);
+   if(cache.size>5)cache.delete(cache.keys().next().value);
+   return entry;
+  }
+  return async (route, subtype) => {
+   manifest ??= (async()=>{
+    const data = await readGraphResponse(await request(root+'index.json'));
+    if(data.revision!==urbanRevision || !data.tiles)throw Error('Unexpected multimodal railway index');
+    return data.tiles;
+   })().catch(()=>{manifest=null;return null;});
+   const available = await manifest;
+   const ids = new Set();
+   let limited = false;
+   for(const line of route.parts)for(const [lon,lat] of line){
+    for(const x of new Set([Math.floor(lon-.015),Math.floor(lon+.015)]))
+     for(const y of new Set([Math.floor(lat-.015),Math.floor(lat+.015)])){
+      const id=x+'_'+y;
+      const profiles=available?.[id]?.profiles;
+      if(!profiles || ids.has(id))continue;
+      if(subtype!=='rail' && !profiles.includes(subtype) &&
+         !(subtype==='light_rail'&&profiles.includes('tram')||subtype==='tram'&&profiles.includes('light_rail')))continue;
+      if(ids.size<5)ids.add(id);
+      else limited=true;
+     }
+   }
+   const tiles=await Promise.all([...ids].map(tile));
+   const unavailable=!available||tiles.some(value=>!value);
+   const graph=combined(null,tiles.filter(Boolean));
+   return {graph:graph&&{...graph,incomplete:unavailable||limited},unavailable,limited};
+  };
+ }
+
+ function describe(result, classification, inferSubtype) {
+  if(!classification)return result;
+  const networks=new Set(), serviceCandidates=new Map(), infrastructureTypes=new Set(), profiles=new Set();
+  for(const span of result.spans){
+   if(span.infrastructureType)infrastructureTypes.add(span.infrastructureType);
+   for(const profile of span.serviceEvidence?.profiles||[])profiles.add(profile);
+   for(const name of span.serviceEvidence?.networks||[])networks.add(name);
+   for(const service of span.serviceEvidence?.services||[])serviceCandidates.set(service.id,service);
+  }
+  if(inferSubtype && profiles.size===1 && !profiles.has('heavy_rail')){
+   classification={...classification,subtype:[...profiles][0],basis:'network-alignment'};
+  }
+  return {...result,transport:{...classification,networks:[...networks].sort(),
+   serviceCandidates:[...serviceCandidates.values()],infrastructureTypes:[...infrastructureTypes].sort()}};
+ }
+
+ function createMatcher(request=fetch, urbanRoot='./reference-network/rail-modes-v1/') {
+  const original=createNetwork(request), urban=createUrbanNetwork(request,urbanRoot);
+  return async (route,evidence) => {
+   const classification=evidence.transport;
+   const subtype=classification?.subtype||'rail';
+   const base=await original(route,evidence);
+   const isGeneric=subtype==='rail';
+   const isConventional=isGeneric||subtype==='heavy_rail';
+   const baseline=isConventional ? reconstruct(forSubtype(base.graph,subtype),route,evidence) : null;
+   const source=baseline?.counts.sourceMetres||0;
+   // Keep established, well-supported conventional rail results. A legacy
+   // generic label may be recovered only from strong within-journey evidence.
+   if(evidence.duration>18*3600 || subtype==='heavy_rail' ||
+      isGeneric&&(baseline.counts.wholeRouteComponents||!source||
+       baseline.counts.supportedSourceMetres>=source*.75)){
+    return {...base,rail:describe(baseline||reconstruct(null,route,evidence),classification,false)};
+   }
+   const candidate=await urban(route,subtype);
+   const graph=forSubtype(candidate.graph&&{...candidate.graph,canonicalReference:base.graph},subtype);
+   const matched=reconstruct(graph,route,evidence);
+   const credible=matched.counts.wholeRouteComponents && matched.parts.length===1 &&
+    matched.counts.supportedSourceMetres>baseline?.counts.supportedSourceMetres*3;
+   if(isGeneric&&!credible)return {...base,rail:describe(baseline,classification,false)};
+   return {...candidate,rail:describe(matched,classification,isGeneric)};
+  };
+ }
+
+ return {create, createNetwork, createMatcher, index, evidence, reconstruct};
 })();
 if (typeof module !== 'undefined') module.exports = RailCoverage;

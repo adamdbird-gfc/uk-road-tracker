@@ -1,0 +1,341 @@
+{
+  "revision": "osm-urban-rail-20261129-r1",
+  "attribution": "© OpenStreetMap contributors, ODbL 1.0",
+  "sources": [
+    {
+      "area": "blackpool",
+      "osmBase": "2026-11-29T22:52:04Z",
+      "sha256": "9e480aa07b219ffa77de33428283c927ec273b6c330b4b54657a8df0c3bfe417"
+    },
+    {
+      "area": "edinburgh",
+      "osmBase": "2026-11-29T22:52:04Z",
+      "sha256": "d7794e0420c3511f33f0a25949152ea68efe65efbdeda5b859ff6dcb3b6072fa"
+    },
+    {
+      "area": "glasgow",
+      "osmBase": "2026-11-29T22:53:04Z",
+      "sha256": "b409d442d615407af326c1241c1f283a975e07a7ae5a83ae33a06b806995d5f4"
+    },
+    {
+      "area": "heritage-central",
+      "osmBase": "2026-11-29T22:54:08Z",
+      "sha256": "23816b19c8b55766b39843e45822337e98d56998a8e4ae47e39ffe3a70185875"
+    },
+    {
+      "area": "heritage-north",
+      "osmBase": "2026-11-29T22:54:08Z",
+      "sha256": "81ade442edae2bd362a4d85876b294452d8d8c852f27ae0ed7814c80fa407b5e"
+    },
+    {
+      "area": "heritage-south",
+      "osmBase": "2026-11-29T22:54:08Z",
+      "sha256": "a36fe6923ea1598ed61c40c12a6547f541ef3c10b5e69f57e51e273452f708f2"
+    },
+    {
+      "area": "london",
+      "osmBase": "2026-11-29T22:52:04Z",
+      "sha256": "a34d09cfa2f1d33a22d31f46a6f9aa9ec6722feb8f7472cbefc9ba8d3f9f42fb"
+    },
+    {
+      "area": "manchester",
+      "osmBase": "2026-11-29T22:52:04Z",
+      "sha256": "ba4e81c7601047cacc02c5ac109634282b8e0916bc8ab43636735712de17e45a"
+    },
+    {
+      "area": "nottingham",
+      "osmBase": "2026-11-29T22:53:04Z",
+      "sha256": "24dda2b3312697919788f2360ffe1cdbf49c0b96b329070096040e37227f283e"
+    },
+    {
+      "area": "sheffield",
+      "osmBase": "2026-11-29T22:53:04Z",
+      "sha256": "d17aa99ad997d54ae307197a7e8f47c367270ad51ef32fdba085e2c4fa4e38e6"
+    },
+    {
+      "area": "tyne-and-wear",
+      "osmBase": "2026-11-29T22:53:04Z",
+      "sha256": "1bb99f1432ec28d7da3d480304f5d5f4760d5d5768a6c9bb91517a0a92242730"
+    },
+    {
+      "area": "west-midlands",
+      "osmBase": "2026-11-29T22:52:04Z",
+      "sha256": "a8c4eacc6e41c13f8311065982039fc9daefc2dcf307034d7602e8e0c09cc8f6"
+    }
+  ],
+  "tiles": {
+    "-1_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "96d09d244147d6d1145a4d384133632656f03ebc619eb350abb074b2aefc9a49"
+    },
+    "-1_51": {
+      "profiles": [
+        "heavy_rail",
+        "heritage",
+        "light_rail",
+        "metro",
+        "tram"
+      ],
+      "sha256": "179db3c16bdfbc811b80b59679670e333342f1b63a6f8ae50511c9a67e66b89c"
+    },
+    "-1_52": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "024b54160c88172c0ef1d6c5ecd3a5e8ab2a692f736ba23f582eedd25c802315"
+    },
+    "-1_53": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "b37b8bfe237b69cfe71da47d526ba693ef01d989050ed4ab1e89f3af52550765"
+    },
+    "-1_54": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "f5c811e6db7d9cb80a28ca0e55085aac6daa57523ee63c284959376b6b1f3718"
+    },
+    "-2_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "c6df990777e60129a1b1c9ece8dd1efd5f335a882a513f04bd583189c15dc3e3"
+    },
+    "-2_51": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "f5d9aa447653bfecae629d8266fb6755cd6daa692b8e1dbf9dbabb2b33af8950"
+    },
+    "-2_52": {
+      "profiles": [
+        "heritage",
+        "light_rail",
+        "tram"
+      ],
+      "sha256": "15a4dd47289384049aaae111cc0f4cd7a683b515041bdc9bb69efe9848e4f0d0"
+    },
+    "-2_53": {
+      "profiles": [
+        "heavy_rail",
+        "heritage",
+        "light_rail",
+        "tram"
+      ],
+      "sha256": "6fcdfc64983259c586101b7f9156fa4f42952344ac8953a45938a166bd8154a6"
+    },
+    "-2_54": {
+      "profiles": [
+        "heavy_rail",
+        "heritage",
+        "light_rail",
+        "tram"
+      ],
+      "sha256": "6d3ad0801a29305504382fe1fd8406405c8e89e9ea8e879c4fd139aee63153cc"
+    },
+    "-2_55": {
+      "profiles": [
+        "heritage",
+        "light_rail"
+      ],
+      "sha256": "086af322d190fca2b5da263edb2791a80dc0abe5d0e52bb962ee0569db354e00"
+    },
+    "-3_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "ece35ba4aca9f7e19a9e388bcb2ef9bc5deee93726c487d99a984504184e2eac"
+    },
+    "-3_51": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "2fc10674b71b0d142430844c8b475a5d16465834c967ac599b879e501677c5cd"
+    },
+    "-3_52": {
+      "profiles": [
+        "heritage",
+        "light_rail",
+        "tram"
+      ],
+      "sha256": "37e63a6583d26e72ea872cd3c917a4165c774bfe94a382ad54bd70cce0886253"
+    },
+    "-3_53": {
+      "profiles": [
+        "heritage",
+        "light_rail",
+        "tram"
+      ],
+      "sha256": "133e046fce23b95b728df8f3dfb8c695db69a017a1dccf5399b17fd43c500b22"
+    },
+    "-3_54": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "2f7396755a7a327744dd777e41f71c035aff30e24c5ce8923cf49d2e51a54178"
+    },
+    "-3_55": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "b577e70b63c98da25ab5fc82744cbb66cbf65e25e4ffdeb18c8ba0dc09293514"
+    },
+    "-3_57": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "ba1407612c13455c97ec0ca81cc9f5e45aca3247bfc3f3c6c012d29a41d5545c"
+    },
+    "-4_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "6fb9b2f3fde9bec1cb5dd399ff54dff78568815c94bd772ed50da2e70c8ef541"
+    },
+    "-4_51": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "c323f34895b87da99308827682d23284d9b89867087cd57575f775dbf1283708"
+    },
+    "-4_52": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "de62a59d09b4770f62369408182de4baed95b79a0d044cc82883df7a53c48627"
+    },
+    "-4_53": {
+      "profiles": [
+        "tram"
+      ],
+      "sha256": "4740e21a68b318c41c5895de079e5281b91520013c291e6b7f8f5cbd2e4f5286"
+    },
+    "-4_54": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "a8cd71ef4ab6631fe2d61230d9a8a24bc89267fc7ea0e36c2695bb16eead0dc5"
+    },
+    "-4_55": {
+      "profiles": [
+        "heritage",
+        "tram"
+      ],
+      "sha256": "6c13e947b276600781e7d34e535be46d6fa136ecaa9bcc085d51b00dac29902b"
+    },
+    "-4_56": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "ecc283b62ffc287eb4ac1499e78a295b5716f82f1476cebd68b23b94da08e293"
+    },
+    "-4_57": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "430e923f62d0be8f3cdb0a04fd2bd1293fd6982bc71e907a2c7fb8b04d01d16f"
+    },
+    "-5_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "853846fbcf85fa1de9e2fa89102d0b199323ad0a3324aec166979f6eba9696ef"
+    },
+    "-5_51": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "230c84d74062601b137709d2ea8a6a1d11ed09e6b9c440b58eb60a049bf6bf25"
+    },
+    "-5_52": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "c5407c214447611122adecef5f7e45995501792d1f7bafa1eb13a791b824133f"
+    },
+    "-5_53": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "4876681e76728a04735c3fd5a1ef5e27e98d8912fd34760247b8a67d0fe6a2e5"
+    },
+    "-5_55": {
+      "profiles": [
+        "heritage",
+        "metro"
+      ],
+      "sha256": "b4718ae57a30098fb6f495905b97e9a4be9ea9399abcceb6f87be8ce689be6bd"
+    },
+    "-6_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "3e1fad5e6ac49e0f49b0edff4101fb924f9092b621bc64d79cbd32d4cc61ce9a"
+    },
+    "-6_54": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "43e036b327ca312e171b3e03d6402d638fc627049bb5608dbfbc83cd0d07238b"
+    },
+    "-7_54": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "4dac81d59f8d14b5e10ef70051a9e43a1f11e1addcb56cf1d1518c6e64601733"
+    },
+    "-7_55": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "ccc7efc21cc9dda5fe1ab414252429e35949bd187949b05531f087f13b3d078c"
+    },
+    "-8_52": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "30fd7d5e4a2cd4d7340e6c2d868cea9d1fe39a35066adb670006da9dd9807c59"
+    },
+    "0_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "cc57416b6f53ba093c66ebbb599ff05dfbe1efa12e407f16fc800fe7987545cf"
+    },
+    "0_51": {
+      "profiles": [
+        "heritage",
+        "light_rail",
+        "metro"
+      ],
+      "sha256": "d7ee9ce84ee84a1c789a09b0648f243f3a26f7405faf9210cf2381ba598e8162"
+    },
+    "0_52": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "3256a285db80a8e64094331d3917e4ca5f536f1b3017592d95ed045ae92c65b2"
+    },
+    "1_50": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "9054f2190edeb2b04ad35aab079985da3ee47830c5fa8d889177a4b6a13e5448"
+    },
+    "1_51": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "0a277ac6951ed50746cda0c5fe12ef7abd8ee9af472ddef4a1ef347db956e307"
+    },
+    "1_52": {
+      "profiles": [
+        "heritage"
+      ],
+      "sha256": "98f4607b6f99852eb9b14bd1cb67d777ae6c422e25e13cd8aff6c5f4aea967cd"
+    }
+  }
+}
