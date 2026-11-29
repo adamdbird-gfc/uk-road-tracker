@@ -438,6 +438,10 @@ test('redrawn ZIP journey retains Roadprints road edits and reuses Strand walkin
   assert(alternate.length&&representative.length);
   assert.equal(coveredMetres(coverage.novel.map(({a,b})=>[a,b]),alternate,'Strand'),0);
   assert(coveredMetres(coverage.repeat.map(({a,b})=>[a,b]),representative,'Strand')>360);
+  const crossConnector=route.independentRoadReferences.filter(ref=>ref.name==='Adam Street');
+  assert(crossConnector.length);
+  assert.equal(coveredMetres([...coverage.novel,...coverage.repeat].map(({a,b})=>[a,b]),
+   crossConnector,'Adam Street'),0,'a carriageway change must not add an Adam Street spur');
   assert(coverage.novel.some(edge=>edge.id.startsWith('footway:')),'keep the independent station approach');
   for(const ref of route.independentRoadReferences.filter(ref=>RouteFirst.isRemovedRoad(ref,route.removedRoadIds)))
    assert.equal(coveredMetres(coverage.novel.map(({a,b})=>[a,b]),[ref],ref.name),0);
@@ -483,6 +487,13 @@ test('batch replay keeps directed driving, station exit and park path evidence',
    assert.deepEqual(surface.parts[0], [marker.point,...route.parts[0].slice(15)]);
    const withoutRail=await rail({...route,independentRoadReferences:pinned.refs},{...row,railBefore:false});
    assert.equal(withoutRail.surfaceParts,undefined);
+   const cumulative=RouteLed.accumulate(RouteLed.createLedger(),surface);
+   const approach=cumulative.accessLinks.find(line=>line.length>2);
+   assert(approach,'the pavement and court access must stay visible');
+   const connected=approach.slice(1).map((b,i)=>[approach[i],b]);
+   assert(!cumulative.novel.some(({a,b})=>connected.some(([u,v])=>
+    [a,b].every(p=>projection(p,u,v)<.1))),'dashed approaches must not also receive solid credit');
+   assert(cumulative.novel.some(edge=>edge.id.startsWith('footway:')),'keep genuine pedestrian coverage');
   }
   if(ordinal===158){
    assert(pinned.refs.some(ref=>ref.kind==='trunk'&&ref.name==='Great Chertsey Road'));

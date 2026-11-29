@@ -15,6 +15,7 @@ const RouteLedCoverage=(()=>{
  // have the same endpoints: no unproven network equivalence.
  const quant=p=>[Math.round(p[0]*1e5),Math.round(p[1]*1e5)].join(',');
  const key=(a,b)=>{const p=quant(a),q=quant(b);return 'saved:'+ (p<q?p+'|'+q:q+'|'+p)};
+ const exactKey=(a,b)=>[a.join(','),b.join(',')].sort().join('|');
  // Reuse the earlier Lab's source-backed endcap / roadside equivalence
  // principles before attributing new cumulative geometry. Never modify
  // the saved match or raw capture. Without supporting reference evidence,
@@ -918,6 +919,29 @@ const RouteLedCoverage=(()=>{
     [point(a,b,lo),point(a,b,hi)].every(p=>projection(p,u,v).offset<=.6);
   });
  }
+ // The short connector between two equivalent walking carriageways
+ // represents no additional street when both arms project to the same join.
+ function carriagewayJoin(before,leg,after,edges,removed){
+  const entry=before?.spans.at(-1),exit=after?.spans[0],connector=leg?.spans;
+  if(!entry||!exit||connector?.length!==1)return null;
+  const {ref:first}=entry.edge,{ref:last}=exit.edge;
+  if(!first.name||first.name!==last.name||!(first.walkingCarriageway?.includes(last.id)||
+     last.walkingCarriageway?.includes(first.id)))return null;
+  const {edge,from,to,start,end}=connector[0];
+  if(edge.ref.name===first.name||!surface(edge.ref)||start>.02||end<.98||
+     distance(point(edge.a,edge.b,from),point(edge.a,edge.b,to))>12)return null;
+  const left=[...walkingCarriagewaySpans(entry,edges,removed)].at(-1);
+  const right=[...walkingCarriagewaySpans(exit,edges,removed)][0];
+  // Join across an exact same-street graph node. Projections on the
+  // opposite side of a bend can leave a small gap before that node.
+  const shared=[left.edge.from,left.edge.to].find(id=>id===right.edge.from||id===right.edge.to);
+  if(shared===undefined||left.edge.id===right.edge.id)return null;
+  const spans=[{...left,from:left.to,to:Number(shared===left.edge.to)},
+   {...right,from:Number(shared===right.edge.to),to:right.from}];
+  const pieces=spans.map(({edge,from,to})=>[point(edge.a,edge.b,from),point(edge.a,edge.b,to)]);
+  return pieces.reduce((sum,piece)=>sum+distance(...piece),0)<=4&&
+   pieces.every(([a,b])=>!overlapsRemovedEdge(a,b,removed))?spans:null;
+ }
  function surface(ref){
   return (!ref.layer||ref.layer==='0')&&ref.bridge!=='yes'&&ref.tunnel!=='yes'&&ref.indoor!=='yes';
  }
@@ -1505,7 +1529,13 @@ const RouteLedCoverage=(()=>{
    }
    const transitions=trace?shortRoadsideTransitions(line,legs,edges,trace,route.removedEdges):new Map();
    if(junctionTrace)junctionCrossings(line,legs,edges,route.independentRoadReferences,junctionTrace,transitions,links);
-   accessLinks.push(...(!seams||route.corrected?links:extendTerminalApproaches(line,legs,footways,links,seams.omitted,raw)));
+   const approaches=!seams||route.corrected?links:
+    extendTerminalApproaches(line,legs,footways,links,seams.omitted,raw);
+   accessLinks.push(...approaches);
+   // An access link can occur more than once in a walking match. Mark
+   // its exact geometry in both directions so the retrace cannot also
+   // enter the ledger as solid source coverage.
+   const accessLegs=new Set(approaches.flatMap(link=>link.slice(1).map((b,i)=>exactKey(link[i],b))));
    const shared=footways.length?
     sharedFootwaySpans(line,legs,seams,transitions,footways,edges,legacy,route.removedEdges):null;
    for(let i=0;i<legs.length;i++){
@@ -1516,8 +1546,14 @@ const RouteLedCoverage=(()=>{
      continue;
     }
     if(!legs[i]||seams?.omitted.has(i))continue;
+    const join=useEditedCarriageway&&carriagewayJoin(legs[i-1],legs[i],legs[i+1],edges,route.removedEdges);
+    if(join){
+     for(const span of join)attributeRoad(span,previousRoads,next.roads,novel,repeat);
+     continue;
+    }
     const a=line[i],b=line[i+1],{seam,endcap,entryLinked}=legs[i];
     const spans=shared?.get(i)||legs[i].spans;
+    if(!spans.length&&accessLegs.size&&accessLegs.has(exactKey(a,b)))continue;
     let at=0;
     for(const span of spans){
      if(!seam&&!((endcap||entryLinked)&&at===0)&&span.start>at)addSource(point(a,b,at),point(a,b,span.start));
