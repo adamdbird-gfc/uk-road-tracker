@@ -966,8 +966,20 @@ const RouteLedCoverage=(()=>{
     const exit=legs[end+1]?.spans[0]?.edge.ref;
     if(exit?.name!==entry.name||crossing<6||crossing<length*.65||
        !(entry.walkingCarriageway?.includes(exit.id)||exit.walkingCarriageway?.includes(entry.id)))continue;
+    // Keep the saved path from an adjoining mapped footway when
+    // attribution has moved the short roadside approach away from it.
+    let head=start,approachMetres=0;
+    while(head>0&&legs[head-1]?.spans.length&&
+      legs[head-1].spans.every(span=>span.edge.ref.id===entry.id)){
+     approachMetres+=distance(line[head-1],line[head]);
+     if(approachMetres>23)break;
+     head--;
+    }
+    const joinsPath=head>0&&!legs[head-1]?.spans.length&&
+     roadSpans(line[head-1],line[head],footways)
+      .reduce((sum,span)=>sum+span.end-span.start,0)>.95;
     for(let i=start;i<=end;i++)omitted.add(i);
-    links.push(line.slice(start,end+2));
+    links.push(line.slice(joinsPath?head:start,end+2));
     start=end;
     break;
    }
