@@ -606,7 +606,7 @@ const RouteLedCoverage=(()=>{
   const promotable=independentPath?{...alignmentRoute,refs:(alignmentRoute.refs||[]).filter(ref=>
    !major.test(ref.kind)||namedRoads.has(ref.name))}:alignmentRoute;
   const aligned=route.onFoot===false||route.source==='recorded'?
-   restoreRoundabout(suppressDrivingSideRetraces(reconcileDrivingOverlap(route),held)):CentrelinePromotion.align(promotable);
+   alignDriving(suppressDrivingSideRetraces(reconcileDrivingOverlap(route),held)):CentrelinePromotion.align(promotable);
   for(const input of aligned.parts||[]){
    if(!Array.isArray(input)||input.length<2){parts.push(input);continue;}
    const line=input.slice();
@@ -787,18 +787,26 @@ const RouteLedCoverage=(()=>{
  // A sparse driving match can shortcut a roundabout through a parallel
  // service road. Check the connected, directed public network, bounded by
  // the existing main-road approach and exit inside the same saved part.
- function restoreRoundabout(route){
+ function alignDriving(route){
+  const roundabouts=repairDrivingBypasses(route,true);
+  const throughRoads=repairDrivingBypasses({...route,parts:roundabouts.parts},false);
+  return {parts:throughRoads.parts,promoted:[...roundabouts.promoted,...throughRoads.promoted]};
+ }
+ function repairDrivingBypasses(route,roundabout){
   const result={parts:route.parts,promoted:[]};
   const refs=route.drivingReferences||[];
   const raw=(route.recorded||[]).flat().filter(valid);
   if(route.corrected||route.source!=='saved match'||route.sourceType!=='timeline_import'||
-     !route.roadSteps?.length||raw.length<2||!refs.length)
+     !route.roadSteps?.length||raw.length<2||!refs.length||
+     roundabout&&!refs.some(ref=>ref.junction==='roundabout')||
+     !roundabout&&route.removedRoadIds?.size)
    return result;
-  const services=segments(refs,/^(service|residential|living_street)$/);
+  const services=segments(refs,roundabout?/^service$/:/^(service|residential|living_street)$/);
   if(!services.length)return result;
   const graph=new Map(),major=[];
   for(const ref of refs){
-   if(!/^(trunk|primary|secondary|tertiary)(?:_link)?$/.test(ref.kind))continue;
+   const main=roundabout?/^(primary|secondary|tertiary)(?:_link)?$/:/^(trunk|primary|secondary|tertiary)(?:_link)?$/;
+   if(!main.test(ref.kind))continue;
    for(let i=1;i<ref.nodes.length;i++){
     let from=ref.nodes[i-1],to=ref.nodes[i],a=ref.coords[i-1],b=ref.coords[i];
     if(ref.oneway==='-1')[from,to,a,b]=[to,from,b,a];
@@ -846,7 +854,7 @@ const RouteLedCoverage=(()=>{
   result.parts=(route.parts||[]).map(line=>{
    const output=[];
    let kept=0;
-   const onService=(a,b)=>distance(a,b)<64&&[a,point(a,b,.5),b]
+   const onService=(a,b)=>distance(a,b)<(roundabout?40:64)&&[a,point(a,b,.5),b]
     .every(p=>nearest(p,services)<=2);
    for(let i=1;i<line.length;){
     if(!onService(line[i-1],line[i])){i++;continue;}
@@ -857,12 +865,13 @@ const RouteLedCoverage=(()=>{
      service.push([a,b]);
      metres+=distance(a,b);
     }while(i<line.length&&onService(line[i-1],line[i]));
-    if(metres<28||metres>220)continue;
+    if(metres<(roundabout?35:28)||metres>(roundabout?160:220))continue;
     const entry=anchor(line,start,-1),exit=anchor(line,i-1,1);
     if(!entry||!exit||entry.at<kept||entry.node===exit.node)continue;
     const path=shortest(entry.node,exit.node,Math.min(250,metres*2.5));
     if(!path)continue;
     const ring=path.edges.some(edge=>edge.ring);
+    if(roundabout!==ring)continue;
     const replacement=path.edges.map(edge=>[edge.a,edge.b]);
     const observedAccess=raw.some(fix=>nearest(fix,service)<=12&&
      (ring||nearest(fix,replacement)>nearest(fix,service)+5));
