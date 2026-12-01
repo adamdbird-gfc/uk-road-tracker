@@ -216,11 +216,14 @@ const RouteFirst = (() => {
     // Timeline import records the original coordinate count. The Android
     // editor can splice a replacement trace without updating that count.
     // Require an explicit edit alongside the count change for legacy exports.
+    // A partly redrawn trace can still contain long original gaps. Without
+    // edit boundaries, replacing its entire match would discard valid legs.
     const importedCount = journey.capture_quality?.gps_points;
     const redrawn = foot && journey.source?.type === 'timeline_import' &&
       journey.revision > 1 && removedRoadIds.size > 0 && !corrected &&
       recorded.length === 1 && Number.isSafeInteger(importedCount) && importedCount >= 2 &&
-      recorded[0].length >= importedCount + 3;
+      recorded[0].length >= importedCount + 3 &&
+      recorded[0].every((p, i, line) => !i || distance(line[i - 1], p) <= 500);
     if (redrawn) return {
       parts: recorded, recorded, savedMatchParts: parts, refs: [], onFoot: true,
       corrected: true, ownerRedraw: true, source: 'owner redraw', sourceType: journey.source.type,

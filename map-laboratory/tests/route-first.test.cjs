@@ -101,6 +101,8 @@ test('a legacy Timeline redraw with road removals takes precedence over its rema
   assert.deepEqual(route.savedMatchParts, [rematch]);
   assert.equal(route.removedRoadIds, undefined);
   assert.equal(reconstruct({...input, capture_quality: {gps_points: drawn.length}}).source, 'saved match');
+  const partlyRedrawn = {...input, route_geometry: line([...drawn, at(700)])};
+  assert.equal(reconstruct(partlyRedrawn).source, 'saved match', 'keep match evidence for a mixed sparse trace');
   assert.equal(reconstruct({...input, journey_corrections: {
     ...input.journey_corrections, removed_matched_segments: [1]
   }}).ownerRedraw, undefined);

@@ -30,7 +30,9 @@ Each walk uses its own saved or recorded geometry. Consecutive walks can use
 the same canonical network intervals without borrowing one another's shape.
 A Timeline walk with an explicit road edit and a persisted redraw takes its
 route from that redraw when the original import count establishes the change.
-The previous matcher line stays in the comparison view.
+The previous matcher line stays in the comparison view. Mixed traces that
+still contain long source gaps retain their saved match until explicit edit
+boundaries are available.
 
 The route ledger records withheld station-footprint spans, unobserved driving
 retraces and owner exclusions. Station clipping uses the existing pinned OSM
