@@ -199,6 +199,8 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   }
  };
  const roads = network.create(request);
+ const roadMileage = fs.existsSync(path.join(labRoot,'road-mileage.js')) ? local('road-mileage') : null;
+ const countRoadMileage = roadMileage?.create(request), mileageLedger = new Map();
  const driving = network.create(request, './reference-network/driving-v1/', Date.now, true);
  const transitions = rail.create(request);
  const hasRail = reconcileOnly && fs.existsSync(path.join(labRoot,'rail-coverage.js'));
@@ -226,7 +228,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
    await driving.lookup(route) : null;
   return transitions({...route, independentRoadReferences: pinned.refs,
    displayRoadReferences: pinned.displayRoads, forkContext: pinned.forkContext,
-   drivingReferences: drive?.refs, networkUnavailable: !!(pinned.unavailable || drive?.unavailable)}, zip.journeys[index]);
+   drivingReferences: drive?.refs, roadMileageEvidence:roadMileage?.evidence(journey), networkUnavailable: !!(pinned.unavailable || drive?.unavailable)}, zip.journeys[index]);
  }
  for(const [index, metadata] of zip.journeys.entries()) {
   if(process.env.ROADPRINTS_AUDIT_PROGRESS && index % 100 === 0)
@@ -236,12 +238,14 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   const route = pair ? await pair.forReplay(index, surface(source), zip.journeys, load) : surface(source);
   const coverage = routeLed.accumulate(ledger, route);
   ledger = coverage.next;
+  const mileage = await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,coverage);
   const mode = metadata.mode || 'unknown';
   if (reconcileOnly) {
    if (!hashes.has(mode)) hashes.set(mode,createHash('sha256'));
    hashes.get(mode).update(JSON.stringify([metadata.archiveOrdinal,source.parts,
     coverage.novel,coverage.repeat,coverage.links,coverage.accessLinks,coverage.held]));
    rows.push({zip:metadata.archiveOrdinal,mode,source:source.source,sourceType:source.sourceType,networkUnavailable:!!route.networkUnavailable,
+    mileage:mileage?.classifiedMetres?mileage:undefined,
     novel:metres(length(coverage.novel)),repeat:metres(length(coverage.repeat)),
     novelSections:coverage.novel.length,repeatSections:coverage.repeat.length,
     elapsedMs:metres(performance.now()-journeyStarted),

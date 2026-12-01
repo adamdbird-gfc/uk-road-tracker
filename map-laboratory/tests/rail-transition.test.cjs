@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {apply,create,clipStationAreas}=require('../rail-transition.js');
+const {apply,create,clipStationAreas,internalStationTransfer}=require('../rail-transition.js');
 const {roadReplay}=require('../bulk-diagnostics.js');
 
 const p=(x,y=0)=>[x/111320,y/111320];
@@ -91,4 +91,19 @@ test('witnessed station footprints withhold interior coverage and retain outside
  assert.equal(clipStationAreas(exterior,[area]),exterior);
  const edited = {...route,corrected:true};
  assert.equal(clipStationAreas(edited,[area]),edited);
+});
+
+test('a station-confined transfer holds a false outside loop but preserves a mapped public passage',()=>{
+ const ring=[p(0,-20),p(150,-20),p(150,20),p(0,20),p(0,-20)];
+ const area={bounds:[ring[0][0],ring[0][1],ring[2][0],ring[2][1]],rings:[ring]};
+ const recorded=[[p(10),p(125)]],parts=[[p(10),p(10,35),p(125,35),p(125)]];
+ const route={recorded,parts,independentRoadReferences:[{coords:parts[0]}]};
+ const result=internalStationTransfer(route,[area]);
+ assert.deepEqual(result.surfaceParts,[]);
+ assert.equal(result.stationAreaReason,'internal-station-transfer');
+ assert.equal(result.parts,parts);
+ const outdoors={...route,independentRoadReferences:[{coords:recorded[0]}]};
+ assert.equal(internalStationTransfer(outdoors,[area]),outdoors);
+ const outside={...route,recorded:[[p(10),p(200)]]};
+ assert.equal(internalStationTransfer(outside,[area]),outside);
 });

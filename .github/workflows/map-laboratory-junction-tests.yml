@@ -27,6 +27,8 @@ jobs:
           node-version: '22'
       - name: Verify bulk diagnostics import and route-first evidence
         run: node --test map-laboratory/tests/bulk-diagnostics.test.cjs map-laboratory/tests/route-first.test.cjs map-laboratory/tests/rail-transition.test.cjs
+      - name: Verify partial and reverse road corridor mileage
+        run: node --test map-laboratory/tests/road-mileage.test.cjs
       - name: Verify railway alignment, coverage and reconciliation
         run: node --test map-laboratory/tests/rail-coverage.test.cjs
       - name: Verify visual endpoint continuity backed by recorded route

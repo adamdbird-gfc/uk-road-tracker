@@ -44,7 +44,7 @@ const RailCoverage = (() => {
    const [first, last] = [u,v].sort((x, y) => x-y);
    const trackKey = `way:${wayId}:${first}:${last}`;
    const id = 'rail:' + (data.axes[physical] || trackKey);
-   const edge = {physical, id, trackKey, a, b, u, v, length, alias, name, ref, kind,
+   const edge = {physical, wayId:Number(wayId), id, trackKey, a, b, u, v, length, alias, name, ref, kind,
     tunnel: !!tunnel, relations, crossover, metadata};
    trackKeys.set(trackKey,edge);
    edges.set(physical, edge);
@@ -82,6 +82,60 @@ const RailCoverage = (() => {
   const [id, start, end] = edge.alias || [];
   const axis = graph.edges.get(id);
   return axis ? {edge: axis, from: start+(end-start)*from, to: start+(end-start)*to} : {edge, from, to};
+ }
+
+ // National tiles retain individual track IDs. Share only the portion
+ // within one sustained, same-grade parallel corridor. Keep the travelled
+ // track for rendering and route selection. Exact existing aliases win.
+ function nationalCorridorSpans(graph, leg) {
+  const [edge,from,to]=leg;
+  const original=canonical(graph,leg);
+  if(edge.physical>=0||original.edge!==edge||!edge.wayId||edge.crossover||edge.length<3)
+   return [{...original,track:original.edge===edge?null:[point(edge.a,edge.b,from),point(edge.a,edge.b,to)]}];
+  const a=edge.a,b=edge.b,s=Math.cos(a[1]*Math.PI/180);
+  const vector=(p,q)=>[(q[0]-p[0])*s,q[1]-p[1]];
+  const [x,y]=vector(a,b),den=x*x+y*y;
+  const along=p=>{const [u,v]=vector(a,p);return (x*u+y*v)/den;};
+  const lo=Math.min(from,to),hi=Math.max(from,to),corridors=[];
+  const mid=point(a,b,.5);
+  for(const {edge:axis} of nearby(graph,mid,edge.length/2+7)){
+   if(axis.physical>=0||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
+      axis.tunnel!==edge.tunnel||(edge.ref&&axis.ref&&edge.ref!==axis.ref))continue;
+   const [u,v]=vector(axis.a,axis.b);
+   if(Math.abs(x*u+y*v)<.992*Math.sqrt(den)*Math.hypot(u,v))continue;
+   const startAxis=along(axis.a),endAxis=along(axis.b);
+   const start=Math.max(0,Math.min(startAxis,endAxis)),end=Math.min(1,Math.max(startAxis,endAxis));
+   if((end-start)*edge.length<.1)continue;
+   const tf=(start-startAxis)/(endAxis-startAxis),tt=(end-startAxis)/(endAxis-startAxis);
+   const offsetStart=metres(point(a,b,start),point(axis.a,axis.b,tf));
+   const offsetEnd=metres(point(a,b,end),point(axis.a,axis.b,tt));
+   if(Math.max(offsetStart,offsetEnd)>6||Math.min(offsetStart,offsetEnd)<.7)continue;
+   corridors.push({axis,start,end,tf,tt,length:(end-start)*edge.length,
+    offset:(offsetStart+offsetEnd)/2});
+  }
+  const ranked=[...Map.groupBy(corridors,span=>span.axis.wayId).values()].map(spans=>({
+   spans,offset:spans.reduce((sum,span)=>sum+span.offset*span.length,0)/
+    spans.reduce((sum,span)=>sum+span.length,0),
+   length:spans.reduce((sum,span)=>sum+span.length,0)
+  })).filter(({spans,length})=>length>=Math.min(18,edge.length*.8)&&
+    spans.some(({axis})=>[axis.u,axis.v].every(node=>graph.adjacency.get(node)?.length>=2)))
+   .sort((p,q)=>p.offset-q.offset);
+  const best=ranked[0];
+  if(!best||ranked[1]&&ranked[1].offset-best.offset<1)
+   return [{...original,track:null}];
+  const result=[];
+  let cursor=lo;
+  for(const {axis,start,end,tf,tt} of best.spans.sort((p,q)=>p.start-q.start)){
+   const spanStart=Math.max(cursor,start),spanEnd=Math.min(hi,end);
+   if(spanEnd-spanStart<1e-7)continue;
+   if(spanStart>cursor)result.push({edge,from:cursor,to:spanStart,track:null});
+   const t=at=>tf+(tt-tf)*(at-start)/(end-start);
+   result.push({edge:axis,from:t(spanStart),to:t(spanEnd),track:[point(a,b,spanStart),point(a,b,spanEnd)]});
+   cursor=spanEnd;
+  }
+  if(cursor<hi)result.push({edge,from:cursor,to:hi,track:null});
+  return from<to?result:result.toReversed().map(span=>({...span,from:span.to,to:span.from,
+   track:span.track?.toReversed()||null}));
  }
 
  class Queue {
@@ -501,10 +555,9 @@ const RailCoverage = (() => {
       previousLeg = null;
      }
      part.push(q);
-     const span = canonical(graph, leg);
-     spans.push({...span, confidence: inferred || edge.tunnel ? 'inferred' : 'observed-alignment',
-      trackId: edge.id, track: edge===span.edge ? null : [p,q],
-      infrastructureType: edge.kind, serviceEvidence: edge.metadata});
+     for(const span of nationalCorridorSpans(graph,leg))
+      spans.push({...span, confidence: inferred || edge.tunnel ? 'inferred' : 'observed-alignment',
+       trackId: edge.id, infrastructureType: edge.kind, serviceEvidence: edge.metadata});
      const start = from===0?edge.u:from===1?edge.v:null;
      const end = to===0?edge.u:to===1?edge.v:null;
      if(start!==null && previousLeg?.end===start && previousLeg.edge!==edge)
@@ -766,6 +819,6 @@ const RailCoverage = (() => {
   };
  }
 
- return {create, createNetwork, createMatcher, index, evidence, reconstruct};
+ return {create, createNetwork, createMatcher, index, evidence, reconstruct, nationalCorridorSpans};
 })();
 if (typeof module !== 'undefined') module.exports = RailCoverage;

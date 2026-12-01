@@ -24,6 +24,19 @@ See the [format and acceptance procedure](../docs/bulk-journey-diagnostics-forma
 
 The [archive validation procedure](archive-validation.md) describes full replay and review.
 
+## Network validation and mileage (LAB r503)
+
+This is an intermediate validation build. It credits a detected owner redraw
+only where its own geometry supports public network intervals. Uncertain
+sections remain visible in the source comparison. Station-confined transfers
+can be withheld as internal or unresolved, with the original route retained.
+
+The A-road mileage readout covers only intervals supported by the published
+OS Open Roads centreline assets and the accepted journey coverage. The map
+still displays the physical road lines. National rail mileage shares supported
+parallel sections while the selected railway path retains the ridden track.
+Nationwide road and rail mileage validation and Android integration remain open.
+
 ## Source and coverage reconciliation (LAB r502)
 
 Each walk uses its own saved or recorded geometry. Consecutive walks can use
