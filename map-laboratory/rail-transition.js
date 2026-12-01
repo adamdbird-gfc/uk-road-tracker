@@ -183,8 +183,9 @@ const RailTransition = (() => {
       ref.indoor!=='yes'&&ref.access!=='no'&&ref.access!=='private'&&
       (ref.bridge==='yes'||ref.kind==='pedestrian'||ref.kind==='path'||
        ref.kind==='footway'&&ref.footway==='sidewalk')&&
-      ref.coords?.length>=2&&witnessed.some(area=>
-       !contains(ref.coords[0],area)&&!contains(ref.coords.at(-1),area)));
+      ref.coords?.length>=2&&witnessed.some(area=>[ref.coords[0],ref.coords.at(-1)]
+       .every(endpoint=>!contains(endpoint,area)&&
+        fixes.some(fix=>!contains(fix,area)&&distance(fix,endpoint)<=25))));
     const publicEdges=publicWays.flatMap(ref=>ref.coords.slice(1).map((b,i)=>({a:ref.coords[i],b})));
     const parts=[];
     let held=0;
