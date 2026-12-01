@@ -520,6 +520,60 @@ const RouteLedCoverage=(()=>{
   return parts.length<route.parts.length?{...route,parts}:route;
  }
 
+ // A detached fragment from a sparse legacy match is unresolved
+ // when there is neither a fix nor a coincident public network path.
+ // Keep the original fragment available in the saved route view.
+ function holdDetachedFragments(parts,route,held){
+  if(!route.onFoot||route.sourceType!=='timeline_import'||route.corrected||
+     route.removedRoadIds?.size||route.railTransitions?.length||route.stationAreaMetres||
+     parts.length<2||!route.independentRoadReferences?.length)return parts;
+  const raw=(route.recorded||[]).flat().filter(valid);
+  if(raw.length<2)return parts;
+  const network=segments(route.independentRoadReferences,/./);
+  const measured=parts.map(line=>({line,metres:line.slice(1).reduce((n,b,i)=>n+distance(line[i],b),0)}));
+  const substantial=measured.filter(part=>part.metres>=40);
+  if(!substantial.length)return parts;
+  const others=substantial.flatMap(({line})=>line.slice(1).map((b,i)=>[line[i],b]));
+  return measured.filter(({line,metres})=>{
+   if(metres<.5||metres>16||line.some(p=>nearest(p,others)<4)||raw.some(fix=>
+      line.some(p=>distance(fix,p)<15)))return true;
+   if(line.slice(1).some((b,i)=>network.some(([u,v])=>cosine(line[i],b,u,v)>.87&&
+      [line[i],point(line[i],b,.5),b].every(p=>projection(p,u,v).offset<2))))return true;
+   held.push({reason:'unresolved-detached-match-fragment',metres});
+   return false;
+  }).map(({line})=>line);
+ }
+ // Hold an unsupported terminal turn only when the saved tail is
+ // actually on a side facility and the endpoint observation supports the
+ // approach instead. Public paths and genuine access observations survive.
+ function holdTerminalAccess(line,fix,refs,held){
+  if(!fix||line.length<4||distance(fix,line.at(-1))<8)return;
+  const roadEdges=segments(refs,road);
+  const publicPaths=segments(refs.filter(ref=>ref.indoor!=='yes'&&ref.access!=='private'&&
+   ref.access!=='no'&&!['sidewalk','crossing'].includes(ref.footway)),foot);
+  const side=segments(refs.filter(ref=>ref.kind==='service'||ref.access==='private'||
+   ref.footway==='entrance'||ref.indoor==='yes'),/./);
+  if(!roadEdges.length||!side.length)return;
+  let walked=0;
+  for(let i=line.length-2;i>0;i--){
+   const a=line[i],b=line[i+1];
+   walked+=distance(a,b);
+   if(walked>28)break;
+   if(walked<6||nearest(a,roadEdges)>1.25)continue;
+   const prev=line[i-1],support=projection(fix,prev,a);
+   if(support.offset>5||cosine(prev,a,a,line.at(-1))>.65||
+      distance(a,line.at(-1))<5)continue;
+   const tail=line.slice(i+1).map((p,j)=>[line[i+j],p]);
+   if(!tail.every(([u,v])=>nearest(point(u,v,.5),side)<1.25&&
+      nearest(point(u,v,.5),publicPaths)>1.25))continue;
+   const sideOffset=nearest(fix,tail);
+   if(sideOffset<5||sideOffset+5<support.offset)continue;
+   const target=point(prev,a,support.t);
+   held.push({reason:'unobserved-terminal-access',metres:walked+distance(target,a)});
+   line.splice(i,line.length-i,...(distance(prev,target)>.25?[target]:[]));
+   return;
+  }
+ }
  function cleanup(route,footways=publicFootways(route),edges=pinnedEdges(route.independentRoadReferences)){
   if(route.reviewedRoute||route.ownerRedraw)return {parts:route.parts,held:[],centrelinePromotions:[],links:[]};
   if(route.pairedWalk)return {parts:[route.pairedWalk.line],held:[],centrelinePromotions:[],links:[]};
@@ -622,7 +676,8 @@ const RouteLedCoverage=(()=>{
    parts.push(line);
   }
   const canClean=route.onFoot!==false&&route.source!=='recorded';
-  const output=canClean?suppressIslands(parts,route,withPhysicalRoads.refs||[],held):parts;
+  const output=canClean?holdDetachedFragments(
+   suppressIslands(parts,route,withPhysicalRoads.refs||[],held),route,held):parts;
   if(route.onFoot&&route.source==='saved match'&&route.independentRoadReferences?.length){
    const raw=(route.recorded||[]).flat().filter(valid);
    for(const line of output)if(line?.length>=4){
@@ -656,6 +711,15 @@ const RouteLedCoverage=(()=>{
     }
     if(route.sourceType==='timeline_import'&&raw.length&&line===output.at(-1))
      aligned.promoted.push(...CentrelinePromotion.closeTerminalPavement(line,withPhysicalRoads.refs,raw));
+    if(route.sourceType==='timeline_import'&&!route.removedRoadIds?.size&&!route.railTransitions?.length){
+     aligned.promoted.push(...CentrelinePromotion.closeLocalRoadSeams(line,withPhysicalRoads.refs,raw));
+     if(line===output.at(-1))holdTerminalAccess(line,raw.at(-1),withPhysicalRoads.refs,held);
+     if(line===output[0]){
+      line.reverse();
+      holdTerminalAccess(line,raw[0],withPhysicalRoads.refs,held);
+      line.reverse();
+     }
+    }
    }
   }
   return {parts:output,held,centrelinePromotions:aligned.promoted,roadEvidence:screening,
@@ -728,19 +792,19 @@ const RouteLedCoverage=(()=>{
   const refs=route.drivingReferences||[];
   const raw=(route.recorded||[]).flat().filter(valid);
   if(route.corrected||route.source!=='saved match'||route.sourceType!=='timeline_import'||
-     !route.roadSteps?.length||raw.length<2||!refs.some(ref=>ref.junction==='roundabout'))
+     !route.roadSteps?.length||raw.length<2||!refs.length)
    return result;
-  const services=segments(refs,/^service$/);
+  const services=segments(refs,/^(service|residential|living_street)$/);
   if(!services.length)return result;
   const graph=new Map(),major=[];
   for(const ref of refs){
-   if(!/^(primary|secondary|tertiary)(?:_link)?$/.test(ref.kind))continue;
+   if(!/^(trunk|primary|secondary|tertiary)(?:_link)?$/.test(ref.kind))continue;
    for(let i=1;i<ref.nodes.length;i++){
     let from=ref.nodes[i-1],to=ref.nodes[i],a=ref.coords[i-1],b=ref.coords[i];
     if(ref.oneway==='-1')[from,to,a,b]=[to,from,b,a];
     const ring=ref.junction==='roundabout';
-    for(const edge of [{from,to,a,b,ring},...(ring||['yes','1','-1','true'].includes(ref.oneway)?
-     []:[{from:to,to:from,a:b,b:a,ring}])]){
+    for(const edge of [{from,to,a,b,ring,name:ref.name},...(ring||['yes','1','-1','true'].includes(ref.oneway)?
+     []:[{from:to,to:from,a:b,b:a,ring,name:ref.name}])]){
      const outgoing=graph.get(edge.from)||[];
      outgoing.push(edge);
      graph.set(edge.from,outgoing);
@@ -782,7 +846,7 @@ const RouteLedCoverage=(()=>{
   result.parts=(route.parts||[]).map(line=>{
    const output=[];
    let kept=0;
-   const onService=(a,b)=>distance(a,b)<40&&[a,point(a,b,.5),b]
+   const onService=(a,b)=>distance(a,b)<64&&[a,point(a,b,.5),b]
     .every(p=>nearest(p,services)<=2);
    for(let i=1;i<line.length;){
     if(!onService(line[i-1],line[i])){i++;continue;}
@@ -793,14 +857,27 @@ const RouteLedCoverage=(()=>{
      service.push([a,b]);
      metres+=distance(a,b);
     }while(i<line.length&&onService(line[i-1],line[i]));
-    if(metres<35||metres>160||raw.some(fix=>nearest(fix,service)<=12))continue;
+    if(metres<28||metres>220)continue;
     const entry=anchor(line,start,-1),exit=anchor(line,i-1,1);
     if(!entry||!exit||entry.at<kept||entry.node===exit.node)continue;
     const path=shortest(entry.node,exit.node,Math.min(250,metres*2.5));
-    if(!path?.edges.some(edge=>edge.ring))continue;
+    if(!path)continue;
+    const ring=path.edges.some(edge=>edge.ring);
+    const replacement=path.edges.map(edge=>[edge.a,edge.b]);
+    const observedAccess=raw.some(fix=>nearest(fix,service)<=12&&
+     (ring||nearest(fix,replacement)>nearest(fix,service)+5));
+    if(observedAccess)continue;
+    if(!ring){
+     const name=path.edges[0].name;
+     const approach=major.find(edge=>edge.to===entry.node&&edge.name===name);
+     const departure=major.find(edge=>edge.from===exit.node&&edge.name===name);
+     if(!name||!approach||!departure||path.edges.some(edge=>edge.name!==name)||
+        path.metres>metres*.94||
+        service.some(([a,b])=>nearest(point(a,b,.5),replacement)>30))continue;
+    }
     output.push(...line.slice(kept,entry.at),path.edges[0].a,...path.edges.map(edge=>edge.b));
     kept=exit.at+1;
-    result.promoted.push({kind:'driving-roundabout',road:'Mapped roundabout',
+    result.promoted.push({kind:ring?'driving-roundabout':'driving-through-road',road:path.edges[0].name||'Mapped roundabout',
      metres:Number(path.metres.toFixed(1)),segments:exit.at-entry.at});
    }
    return kept?output.concat(line.slice(kept)):line;
@@ -1105,12 +1182,50 @@ const RouteLedCoverage=(()=>{
   }
   return edges;
  }
+ // An untagged footway can be a pavement when the entire way shadows
+ // one named street, at the same grade and in the same direction. Keep
+ // any way that branches away, crosses the street or serves another road.
+ function inferredPavements(refs,edges){
+  const roads=Map.groupBy(edges.filter(({ref})=>ref.name&&surface(ref)&&
+   /^(primary|secondary|tertiary|unclassified|residential|living_street)$/.test(ref.kind)),edge=>edge.ref.name);
+  const result=[];
+  for(const ref of refs){
+   if(ref.kind!=='footway'||ref.name||ref.footway||ref.displayPavement||ref.pavementSections||
+      !surface(ref)||ref.access==='private'||ref.access==='no'||!ref.nodes?.length)continue;
+   const legs=ref.coords.slice(1).map((b,i)=>[ref.coords[i],b]);
+   const length=legs.reduce((sum,[a,b])=>sum+distance(a,b),0);
+   if(length<14||length>220)continue;
+   const candidates=[];
+   for(const [name,network] of roads){
+    let supported=0;
+    for(const [a,b] of legs){
+     const len=distance(a,b);
+     const spans=roadSpans(a,b,network,7,.94);
+     supported+=len*spans.reduce((sum,p)=>sum+p.end-p.start,0);
+    }
+    if(supported>=length*.9)candidates.push(name);
+   }
+   if(candidates.length!==1)continue;
+   for(const [u,v] of legs)result.push({name:candidates[0],u,v,inferred:true});
+  }
+  return result;
+ }
  // Require a mapped sidewalk or an approved pavement section. An
  // unnamed sidewalk needs one closely parallel, named street.
  function pavementRoadSpans(a,b,pavements,roads,removed,endcap){
   const mid=point(a,b,.5),names=new Set(),sections=new Map();
   let unnamed=false;
-  for(const {name,u,v,roadWays} of pavements){
+  const inferredSpans=new Map();
+  for(const {name,u,v,roadWays,inferred} of pavements){
+   if(inferred){
+    const start=fraction(u,a,b),end=fraction(v,a,b);
+    const lo=Math.max(0,Math.min(start,end)),hi=Math.min(1,Math.max(start,end));
+    if(hi>lo&&cosine(a,b,u,v)>.97&&[lo,hi].every(t=>projection(point(a,b,t),u,v).offset<.8)){
+     if(!inferredSpans.has(name))inferredSpans.set(name,[]);
+     inferredSpans.get(name).push([lo,hi]);
+    }
+    continue;
+   }
    if(roadWays){
     if(!sections.has(roadWays))sections.set(roadWays,{name,legs:[]});
     sections.get(roadWays).legs.push([u,v]);
@@ -1133,6 +1248,14 @@ const RouteLedCoverage=(()=>{
     names.add(name);
     pinned.push(...candidates);
    }
+  }
+  for(const [name,intervals] of inferredSpans){
+   let overlap=0,upto=0;
+   for(const [lo,hi] of intervals.sort((a,b)=>a[0]-b[0])){
+    overlap+=Math.max(0,hi-Math.max(lo,upto));
+    upto=Math.max(upto,hi);
+   }
+   if(overlap>=.85)names.add(name);
   }
   const inferred=unnamed&&!names.size&&!endcap;
   if(inferred)for(const [name,edges] of roads){
@@ -1719,6 +1842,11 @@ const RouteLedCoverage=(()=>{
   const edges=pinnedEdges(paired?.refs||route.independentRoadReferences);
   const footways=paired?pinnedEdges(paired.refs.filter(ref=>!road.test(ref.kind)),true):publicFootways(route);
   const prepared=cleanup(route,footways,edges);
+  const canonicalPaths=!paired&&route.onFoot&&!route.corrected&&!route.removedRoadIds?.size&&
+   route.source==='saved match'&&route.sourceType==='timeline_import'&&!route.railTransitions?.length?
+   pinnedEdges((route.independentRoadReferences||[]).filter(ref=>surface(ref)&&
+    ref.access!=='private'&&ref.access!=='no'&&
+    (ref.kind==='footway'&&!ref.footway||ref.kind==='path'||ref.kind==='cycleway')),true):[];
   const displayEdges=!paired&&route.onFoot&&route.source==='saved match'?
    pinnedEdges(route.displayRoadReferences):[];
   const legacy=!paired&&!route.reviewedRoute&&footways.length?segments((route.refs||[]).filter(ref=>ref.name&&surface(ref)),road):[];
@@ -1726,6 +1854,9 @@ const RouteLedCoverage=(()=>{
    route.forkContext?.length?[...edges,...pinnedEdges(route.forkContext)]:edges):null;
   const pavements=!paired&&route.onFoot&&!route.reviewedRoute&&route.source==='saved match'?
    pavementEdges(route.independentRoadReferences||[]):[];
+  if(!paired&&route.onFoot&&!route.corrected&&!route.removedRoadIds?.size&&
+     route.source==='saved match'&&route.sourceType==='timeline_import'&&!route.railTransitions?.length)
+   pavements.push(...inferredPavements(route.independentRoadReferences||[],edges));
   const names=new Set(pavements.map(ref=>ref.name));
   // A named pedestrian street also has a centreline. Resolve verified
   // short forks before projecting a pavement across both branches.
@@ -1763,6 +1894,7 @@ const RouteLedCoverage=(()=>{
    }
   };
   const accessLinks=[];
+  let pavementMetres=0;
   const unresolved={sections:0,metres:0};
   const raw=route.onFoot&&route.source==='saved match'?(route.recorded||[]).flat().filter(valid):[];
   const trace=raw.length&&pavements.length?
@@ -1786,6 +1918,7 @@ const RouteLedCoverage=(()=>{
     }
     if(exact.length||!pavements.length)return {spans:exact,seam};
     const spans=pavementRoadSpans(a,b,pavements,pavementRoads,route.removedEdges);
+    if(spans.length)pavementMetres+=distance(a,b)*spans.reduce((n,s)=>n+s.end-s.start,0);
     return {spans,pavement:spans.length>0};
    });
    if(route.onFoot&&!route.corrected&&pavements.length&&legs.length>2){
@@ -1852,8 +1985,12 @@ const RouteLedCoverage=(()=>{
      continue;
     }
     const a=line[i],b=line[i+1],{seam,endcap,entryLinked}=legs[i];
-    const spans=shared?.get(i)||legs[i].spans;
+    let spans=shared?.get(i)||legs[i].spans;
     if(!spans.length&&accessLegs.size&&accessLegs.has(exactKey(a,b)))continue;
+    if(!spans.length&&canonicalPaths.length){
+     const path=roadSpans(a,b,canonicalPaths);
+     if(path.reduce((sum,span)=>sum+span.end-span.start,0)>.97)spans=path;
+    }
     let at=0;
     for(const span of spans){
      if(!seam&&!((endcap||entryLinked)&&at===0)&&span.start>at)addSource(point(a,b,at),point(a,b,span.start));
@@ -1863,6 +2000,7 @@ const RouteLedCoverage=(()=>{
     if(at<1&&!endcap)addSource(point(a,b,at),b);
    }
   }
+  if(pavementMetres)prepared.centrelinePromotions.push({kind:'pavement-ledger-projection',metres:pavementMetres});
   if(ownerExcludedMetres)
    prepared.held.push({reason:'owner-excluded-road',metres:ownerExcludedMetres});
   if(route.removedEdges?.length)

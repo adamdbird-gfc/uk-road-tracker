@@ -59,16 +59,55 @@ const RoadMileage=(()=>{
   if(!/^(driving|car|bus|motorcycling|truck)$/.test(journey.mode)||
      journey.journey_corrections?.removed_matched_segments?.length||
      journey.journey_corrections?.removed_road_ids?.length)return [];
-  const features=journey.processing_result?.a_road_geojson?.features;
-  return Array.isArray(features)?features.filter(row=>{
-   const p=row?.properties,g=row?.geometry;
-   return p?.road_region==='GB'&&/^A\d+(?:\(M\))?$/.test(p.road_ref)&&p.distance_m>0&&
-    g?.type==='LineString'&&Array.isArray(g.coordinates)&&g.coordinates.every(point=>
-     Array.isArray(point)&&point.length>=2&&Number.isFinite(point[0])&&Number.isFinite(point[1]));
-  }):[];
+  const result=journey.processing_result;
+  const rows=[];
+  for(const [type,features] of [['A-road',result?.a_road_geojson?.features],
+   ['motorway',result?.motorway_geojson?.features]]){
+   if(!Array.isArray(features))continue;
+   for(const row of features){
+    const p=row?.properties,g=row?.geometry;
+    const format=type==='motorway'?/^(?:M\d+|A\d+\(M\))$/:/^A\d+$/;
+    const region=p?.road_region||(type==='motorway'?'GB':null);
+    if((type==='motorway'?['GB','NI'].includes(region):region==='GB')&&
+       typeof p?.road_ref==='string'&&format.test(p.road_ref)&&p.distance_m>0&&
+       !/_link$/.test(p.highway||p.reference_kind||'')&&
+       g?.type==='LineString'&&Array.isArray(g.coordinates)&&g.coordinates.every(point=>
+        Array.isArray(point)&&point.length>=2&&Number.isFinite(point[0])&&Number.isFinite(point[1])))
+     rows.push({...row,type,region});
+   }
+  }
+  return rows;
+ }
+ function motorwayIndex(data){
+  const refs=new Map();
+  for(const [key,road] of Object.entries(data?.roads||{})){
+   const anchors=road?.anchors;
+   if(!Array.isArray(anchors))continue;
+   const qualified=key.includes(':')?key:'GB:'+key;
+   const grid=new Map();
+   for(const [i,p] of anchors.entries()){
+    if(!Array.isArray(p)||!p.every(Number.isFinite))continue;
+    cells(p,p,0,key=>{
+     if(!grid.has(key))grid.set(key,[]);
+     grid.get(key).push({id:'motorway:'+qualified+':'+i,p});
+    });
+   }
+   refs.set(qualified,grid);
+  }
+  return refs;
+ }
+ function motorwayCoverage(ledger,coveredAnchors,grid,a,b){
+  cells(a,b,24,key=>{
+   for(const anchor of grid?.get(key)||[]){
+    const t=fraction(anchor.p,a,b);
+    if(t<0||t>1||length(anchor.p,point(a,b,t))>24)continue;
+    if(!coveredAnchors.has(anchor.id))coveredAnchors.set(anchor.id,ledger.has(anchor.id));
+   }
+  });
  }
  function create(request=fetch){
   const cache=new Map();
+  let motorways;
   async function reference(ref){
    let pending=cache.get(ref);
    if(pending)cache.delete(ref);
@@ -82,11 +121,22 @@ const RoadMileage=(()=>{
   }
   return async (ledger,eligible,coverage)=>{
    const totals={newMetres:0,repeatedMetres:0,unresolvedMetres:0,classifiedMetres:0};
+   const motorway={newSections:0,repeatedSections:0,classifiedMetres:0};
+   const coveredAnchors=new Map();
    if(!eligible?.length)return totals;
    const travelled=index([...coverage.novel,...coverage.repeat].filter(v=>length(v.a,v.b)>.1)
     .map(v=>[v.a,v.b]),'matched');
-   for(const [ref,rows] of Map.groupBy(eligible,row=>row.properties.road_ref)){
-    const axis=await reference(ref);
+   for(const rows of Map.groupBy(eligible,row=>row.type+':'+row.region+':'+row.properties.road_ref).values()){
+    const [{type,region,properties:{road_ref:ref}}]=rows;
+    let axis,grid;
+    if(type==='motorway'){
+     motorways??=request('../canonical-motorways-v1.json',{signal:AbortSignal.timeout(8000)})
+      .then(response=>{
+       if(!response.ok)throw Error('Motorway reference unavailable');
+       return response.json();
+      }).then(motorwayIndex).catch(()=>{motorways=null;return new Map();});
+     grid=(await motorways).get(region+':'+ref);
+    }else axis=await reference(ref);
     for(const {geometry:{coordinates}} of rows)for(let i=1;i<coordinates.length;i++){
      const a=coordinates[i-1],b=coordinates[i],metres=length(a,b);
      if(metres<.1||metres>5000)continue;
@@ -99,6 +149,11 @@ const RoadMileage=(()=>{
      }
      for(const [lo,hi] of sourceIntervals){
       const u=point(a,b,lo),v=point(a,b,hi),d=length(u,v);
+      if(type==='motorway'){
+       motorway.classifiedMetres+=d;
+       motorwayCoverage(ledger,coveredAnchors,grid,u,v);
+       continue;
+      }
       totals.classifiedMetres+=d;
       const hits=axis?overlapping(u,v,axis,14):[];
       let covered=0;
@@ -119,7 +174,11 @@ const RoadMileage=(()=>{
      }
     }
    }
-   return totals;
+   for(const [id,seen] of coveredAnchors){
+    motorway[seen?'repeatedSections':'newSections']++;
+    ledger.set(id,[]);
+   }
+   return motorway.classifiedMetres?{...totals,motorway}:totals;
   };
  }
  return {create,evidence};

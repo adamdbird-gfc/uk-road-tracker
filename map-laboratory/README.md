@@ -24,6 +24,27 @@ See the [format and acceptance procedure](../docs/bulk-journey-diagnostics-forma
 
 The [archive validation procedure](archive-validation.md) describes full replay and review.
 
+## Connected surface alignment and motorway coverage (LAB r504)
+
+Short junction repairs require two supported road approaches and a compatible
+connected route through the public network. An unlabelled footway shares
+street coverage only when most of the way follows one named street at the
+same level. Independent paths keep their public path identity. Unsupported
+detached spans and terminal access turns remain in the saved route view.
+
+A driving match can return to its named through road if both approaches
+support the same road, a connected legal alternative fits, and no retained
+fix favours the access road. Station transfers continue to withhold indoor
+coverage while independently mapped public paths remain eligible.
+
+Motorway coverage uses the existing national motorway reference catalogue.
+A journey credits each supported reference section once. The count is sampled
+coverage with nominal 100 m sections, so it does not measure exact fractions
+at the beginning and end of motorway runs. The OS Open Roads A-road ledger
+continues to union fractional intervals. Both readouts retain the physical
+journey geometry. Rail coverage can continue across a mapped node where a
+parallel reference changes way ID.
+
 ## Network validation and mileage (LAB r503)
 
 This is an intermediate validation build. It credits a detected owner redraw

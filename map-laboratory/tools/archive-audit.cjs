@@ -245,7 +245,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
    hashes.get(mode).update(JSON.stringify([metadata.archiveOrdinal,source.parts,
     coverage.novel,coverage.repeat,coverage.links,coverage.accessLinks,coverage.held]));
    rows.push({zip:metadata.archiveOrdinal,mode,source:source.source,sourceType:source.sourceType,networkUnavailable:!!route.networkUnavailable,
-    mileage:mileage?.classifiedMetres?mileage:undefined,
+    mileage:mileage?.classifiedMetres||mileage?.motorway?mileage:undefined,
     novel:metres(length(coverage.novel)),repeat:metres(length(coverage.repeat)),
     novelSections:coverage.novel.length,repeatSections:coverage.repeat.length,
     elapsedMs:metres(performance.now()-journeyStarted),

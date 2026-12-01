@@ -113,7 +113,20 @@ const RailCoverage = (() => {
    corridors.push({axis,start,end,tf,tt,length:(end-start)*edge.length,
     offset:(offsetStart+offsetEnd)/2});
   }
-  const ranked=[...Map.groupBy(corridors,span=>span.axis.wayId).values()].map(spans=>({
+  // A tagging boundary can split one axis into separate way IDs.
+  // Join only successive fractions with the same mapped junction node.
+  const groups=[];
+  for(const span of corridors.sort((a,b)=>a.start-b.start)){
+   const incoming=span.tf<span.tt?span.axis.u:span.axis.v;
+   const options=groups.filter(group=>{
+    const prior=group.at(-1);
+    const outgoing=prior.tf<prior.tt?prior.axis.v:prior.axis.u;
+    return outgoing===incoming&&Math.abs(span.start-prior.end)*edge.length<1;
+   });
+   if(options.length===1)options[0].push(span);
+   else groups.push([span]);
+  }
+  const ranked=groups.map(spans=>({
    spans,offset:spans.reduce((sum,span)=>sum+span.offset*span.length,0)/
     spans.reduce((sum,span)=>sum+span.length,0),
    length:spans.reduce((sum,span)=>sum+span.length,0)

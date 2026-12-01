@@ -107,3 +107,14 @@ test('a station-confined transfer holds a false outside loop but preserves a map
  const outside={...route,recorded:[[p(10),p(200)]]};
  assert.equal(internalStationTransfer(outside,[area]),outside);
 });
+
+test('a public path across a witnessed station footprint retains its surface coverage',()=>{
+ const ring=[p(0,-20),p(150,-20),p(150,20),p(0,20),p(0,-20)];
+ const area={bounds:[ring[0][0],ring[0][1],ring[2][0],ring[2][1]],rings:[ring]};
+ const line=[p(-10),p(45),p(100),p(160)];
+ const route={onFoot:true,source:'saved match',sourceType:'timeline_import',
+  recorded:[line],parts:[line],independentRoadReferences:[{kind:'path',coords:[line[0],line.at(-1)]}]};
+ assert.equal(clipStationAreas(route,[area]),route);
+ const closed={...route,independentRoadReferences:[{...route.independentRoadReferences[0],access:'no'}]};
+ assert(clipStationAreas(closed,[area]).stationAreaMetres>100);
+});

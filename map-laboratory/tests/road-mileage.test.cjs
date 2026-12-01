@@ -19,3 +19,20 @@ test('a pinned road axis unions opposing carriageways with reversed and partial 
  assert.equal(slip.newMetres,0);
  assert(slip.unresolvedMetres>30);
 });
+
+test('opposite motorway carriageways share nationwide reference sections without connecting anchors',async()=>{
+ const request=async()=>Response.json({roads:{M1:{anchors:[p(20),p(120),p(220)]}}});
+ const apply=RoadMileage.create(request),ledger=new Map();
+ const run=async line=>{
+  const feature=row(line);
+  feature.properties.road_ref='M1';
+  return apply(ledger,RoadMileage.evidence({mode:'driving',
+   processing_result:{motorway_geojson:{features:[feature]}}}),collect(line));
+ };
+ const first=await run([p(0,8),p(165,8)]);
+ assert.deepEqual([first.motorway.newSections,first.motorway.repeatedSections],[2,0]);
+ const reverse=await run([p(170,-8),p(0,-8)]);
+ assert.deepEqual([reverse.motorway.newSections,reverse.motorway.repeatedSections],[0,2]);
+ const extension=await run([p(130,-8),p(250,-8)]);
+ assert.equal(extension.motorway.newSections,1);
+});
