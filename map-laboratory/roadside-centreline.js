@@ -746,6 +746,54 @@ const RoadsideCentreline=(()=>{
  }
  // A terminal pavement can be reached by a short mapped crossing from
  // the continuing road. Preserve the destination and its last approach.
+ // Apply the near-centreline check to a connected path, including short
+ // curves that are split into several separately tagged public ways.
+ function closeLocalRoadSeams(line,refs,recorded){
+  const streets=refs.filter(ref=>ref.nodes&&road.test(ref.kind)&&ref.name&&
+   !structure(ref)&&(!ref.layer||ref.layer==='0'));
+  const edges=roadGraph(streets);
+  if(!edges.length)return [];
+  const independent=refs.filter(ref=>ref.nodes&&ref.coords?.length>1&&
+   !road.test(ref.kind)&&ref.footway!=='sidewalk'&&
+   (ref.kind!=='footway'||!ref.name||!streets.some(road=>road.name===ref.name)));
+  const paths=independent.map(ref=>({path:measured(ref.coords),crossing:ref.footway==='crossing',
+   structural:true}));
+  const notes=[],entry=new Map(),exit=new Map();
+  const anchors=(index,before)=>{
+   const cache=before?entry:exit;
+   if(!cache.has(index))cache.set(index,roadAnchors(line[before?index-1:index],
+    line[before?index:index+1],edges,before,.65));
+   return cache.get(index);
+  };
+  for(let i=1;i<line.length-2;i++){
+   const starts=anchors(i,true);
+   if(!starts.length||anchors(i+1,true).length)continue;
+   let length=0;
+   for(let j=i+1;j<line.length-1;j++){
+    length+=metres(line[j-1],line[j]);
+    if(length>78)break;
+    const ends=anchors(j,false);
+    if(!ends.length)continue;
+    if(length<7)break;
+    const names=new Set([...starts,...ends].map(anchor=>anchor.edge.name));
+    if(names.size>2)break;
+    const guide=line.slice(i,j+1),source=measured(guide);
+    const match=junctionTrace(guide,starts,ends,paths,edge=>names.has(edge.name)&&!edge.structure,
+     {max:85,tolerance:8,minRatio:.82});
+    if(!match)break;
+    const canonical=measured(match.coords);
+    if(!guide.some(p=>snap(p,canonical).offset>1.1)||
+       recorded.some(p=>snap(p,source).offset<2&&snap(p,canonical).offset>5))break;
+    line.splice(i,j-i+1,...match.coords);
+    notes.push({kind:'connected-local-road-seam',road:match.labels.filter(Boolean).join(' / '),
+     metres:length,segments:j-i});
+    entry.clear();exit.clear();
+    i+=match.coords.length-1;
+    break;
+   }
+  }
+  return notes;
+ }
  function closeTerminalPavement(line,refs,recorded){
   const paths=refs.filter(ref=>ref.nodes&&ref.kind==='footway'&&!structure(ref)&&ref.indoor!=='yes');
   const candidates=[];
@@ -1194,6 +1242,6 @@ const RoadsideCentreline=(()=>{
   }
   return {parts,promoted};
  }
- return {align,evidence,junctionContinuation,roadsideTransition,closeRoadInterruptions,closeKerbsideLoops,closePedestrianStreetCorridors,closeOffsetRoadTurns,closeTerminalPavement};
+ return {align,evidence,junctionContinuation,roadsideTransition,closeRoadInterruptions,closeKerbsideLoops,closePedestrianStreetCorridors,closeOffsetRoadTurns,closeTerminalPavement,closeLocalRoadSeams};
 })();
 if(typeof module!=='undefined')module.exports=RoadsideCentreline;

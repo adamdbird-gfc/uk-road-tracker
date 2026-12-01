@@ -179,6 +179,14 @@ const RailTransition = (() => {
     const fixes=(route.recorded||[]).flat().filter(valid);
     const witnessed=areas.filter(area=>fixes.some(p=>contains(p,area)));
     if(!witnessed.length)return route;
+    const publicWays=(route.independentRoadReferences||[]).filter(ref=>
+      ref.indoor!=='yes'&&ref.access!=='no'&&ref.access!=='private'&&
+      (ref.bridge==='yes'||ref.kind==='pedestrian'||ref.kind==='path'||
+       ref.kind==='footway'&&ref.footway==='sidewalk')&&
+      ref.coords?.length>=2&&witnessed.some(area=>[ref.coords[0],ref.coords.at(-1)]
+       .every(endpoint=>!contains(endpoint,area)&&
+        fixes.some(fix=>!contains(fix,area)&&distance(fix,endpoint)<=25))));
+    const publicEdges=publicWays.flatMap(ref=>ref.coords.slice(1).map((b,i)=>({a:ref.coords[i],b})));
     const parts=[];
     let held=0;
     for(const line of route.surfaceParts||route.parts){
@@ -200,7 +208,8 @@ const RailTransition = (() => {
         for(let j=1;j<cuts.length;j++){
           const lo=cuts[j-1],hi=cuts[j];
           if(hi-lo<1e-7)continue;
-          if(candidates.some(area=>contains(lerp(a,b,(lo+hi)/2),area))){
+          if(candidates.some(area=>contains(lerp(a,b,(lo+hi)/2),area))&&
+             !follows(lerp(a,b,lo),lerp(a,b,hi),publicEdges)){
             held+=(hi-lo)*distance(a,b);
             if(part.length>1)parts.push(part);
             part=[];

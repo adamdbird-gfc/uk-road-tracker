@@ -302,7 +302,7 @@ test('ZIP UI keeps canonical and route-led models isolated',()=>{
  assert(page.includes('RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute)'));
  assert(page.includes("mode==='routeLed'||diagnosticsZip.journeys[n]?.isRail?zipRouteLedCache.get(n):zipCoverageCache.get(n)"));
  assert(page.includes("zipRouteLedCache.clear();zipRouteLedLedger.clear()"));
- assert(page.includes('LAB r503')&&page.includes('>PR #503</a>'));
+ assert(page.includes('LAB r504')&&page.includes('>PR #504</a>'));
  assert(page.includes('id="zipCompare"')&&page.includes('id="zipModeControls" hidden')&&page.includes("mode=zip?'routeLed':'center'"));
 });
 
@@ -690,4 +690,43 @@ test('manual redraws credit only supported public edges and retain an unresolved
  assert(coverage.novel.every(v=>v.a[0]<=p(70)[0]&&v.b[0]<=p(70)[0]));
  assert(coverage.reconciliation.metres>80);
  assert.equal(RouteLed.accumulate(coverage.next,route).novel.length,0);
+});
+
+test('joins an offset short road seam between two supported approaches',()=>{
+ const Roadside=require('../roadside-centreline.js');
+ const street={kind:'residential',name:'Main Road',coords:[p(0),p(20),p(30),p(40),p(60)],
+  nodes:[1,2,3,4,5]};
+ const trace=[p(0),p(20),p(25,4),p(35,4),p(40),p(60)];
+ const candidate=trace.slice();
+ assert.equal(Roadside.closeLocalRoadSeams(candidate,[street],[p(0),p(60)])[0]?.kind,
+  'connected-local-road-seam');
+ assert(candidate.every(q=>q[1]===0));
+ const independent={kind:'path',coords:trace.slice(1,-1),nodes:[2,6,7,4]};
+ assert.deepEqual(Roadside.closeLocalRoadSeams(trace.slice(),[street,independent],[p(0),p(60)]),[]);
+});
+
+test('a weak detached match fragment remains in the saved route without earning coverage',()=>{
+ const road={id:4,kind:'residential',name:'Main Road',coords:[p(0),p(100)],nodes:[1,2]};
+ const main=road.coords, fragment=[p(20,22),p(26,22)];
+ const route={source:'saved match',sourceType:'timeline_import',onFoot:true,
+  parts:[main,fragment],recorded:[main],independentRoadReferences:[road]};
+ const result=RouteLed.cleanup(route);
+ assert.deepEqual(result.parts,[main]);
+ assert.equal(result.held[0].reason,'unresolved-detached-match-fragment');
+ assert.equal(route.parts.length,2);
+ assert.equal(RouteLed.cleanup({...route,recorded:[[main[0],fragment[0],main[1]]]}).parts.length,2);
+});
+
+test('a connected through road replaces an unobserved parallel residential detour',()=>{
+ const main={id:1,kind:'secondary',name:'Main Road',nodes:[1,2,3,4],
+  coords:[p(-30),p(0),p(75),p(110)]};
+ const access={id:2,kind:'residential',name:'Access Road',nodes:[2,5,6,3],
+  coords:[p(0),p(12,18),p(63,18),p(75)]};
+ const trace=[p(-30),...access.coords,p(110)];
+ const route={source:'saved match',sourceType:'timeline_import',onFoot:false,
+  parts:[trace],roadSteps:[trace],recorded:[[trace[0],trace.at(-1)]],drivingReferences:[main,access]};
+ const result=RouteLed.cleanup(route);
+ assert.deepEqual(result.parts,[main.coords]);
+ assert.equal(result.centrelinePromotions[0].kind,'driving-through-road');
+ assert.deepEqual(RouteLed.cleanup({...route,recorded:[[trace[0],p(40,18),trace.at(-1)]]}).parts,[trace]);
 });
