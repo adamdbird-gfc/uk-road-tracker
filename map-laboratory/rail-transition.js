@@ -124,20 +124,91 @@ const RailTransition = (() => {
     return {...route,surfaceParts:[surface],railTransitions:marks};
   }
 
-  function create(request=fetch,url='./reference-network/v1/station-entrances.json') {
-    let cached;
+  function contains(point, area) {
+    const [x,y]=point,[west,south,east,north]=area.bounds;
+    if(x<west||x>east||y<south||y>north)return false;
+    const inRing=ring=>{
+      let inside=false;
+      for(let i=1;i<ring.length;i++){
+        const [a,b]=ring[i-1],[c,d]=ring[i];
+        if((b>y)!==(d>y)&&x<a+(c-a)*(y-b)/(d-b))inside=!inside;
+      }
+      return inside;
+    };
+    return inRing(area.rings[0])&&!area.rings.slice(1).some(inRing);
+  }
+
+  function clipStationAreas(route,areas) {
+    if(!route.onFoot||route.corrected||route.removedRoadIds?.size||route.source!=='saved match'||
+       route.sourceType!=='timeline_import')return route;
+    const fixes=(route.recorded||[]).flat().filter(valid);
+    const witnessed=areas.filter(area=>fixes.some(p=>contains(p,area)));
+    if(!witnessed.length)return route;
+    const parts=[];
+    let held=0;
+    for(const line of route.surfaceParts||route.parts){
+      let part=[];
+      for(let i=1;i<line.length;i++){
+        const a=line[i-1],b=line[i],dx=b[0]-a[0],dy=b[1]-a[1],cuts=[0,1];
+        const candidates=witnessed.filter(({bounds:[w,s,e,n]})=>
+          Math.max(a[0],b[0])>=w&&Math.min(a[0],b[0])<=e&&
+          Math.max(a[1],b[1])>=s&&Math.min(a[1],b[1])<=n);
+        for(const {rings} of candidates)for(const ring of rings)for(let j=1;j<ring.length;j++){
+          const c=ring[j-1],d=ring[j],ux=d[0]-c[0],uy=d[1]-c[1];
+          const determinant=dx*uy-dy*ux;
+          if(!determinant)continue;
+          const x=c[0]-a[0],y=c[1]-a[1];
+          const t=(x*uy-y*ux)/determinant, u=(x*dy-y*dx)/determinant;
+          if(t>0&&t<1&&u>=0&&u<=1)cuts.push(t);
+        }
+        cuts.sort((x,y)=>x-y);
+        for(let j=1;j<cuts.length;j++){
+          const lo=cuts[j-1],hi=cuts[j];
+          if(hi-lo<1e-7)continue;
+          if(candidates.some(area=>contains(lerp(a,b,(lo+hi)/2),area))){
+            held+=(hi-lo)*distance(a,b);
+            if(part.length>1)parts.push(part);
+            part=[];
+          }else {
+            if(!part.length)part.push(lo===0?a:lerp(a,b,lo));
+            part.push(hi===1?b:lerp(a,b,hi));
+          }
+        }
+      }
+      if(part.length>1)parts.push(part);
+    }
+    if(!held)return route;
+    return {...route,surfaceParts:parts,stationAreaMetres:held};
+  }
+
+  function create(request=fetch,url='./reference-network/v1/station-entrances.json',
+    areaUrl='./reference-network/v1/station-areas.json') {
+    let cached, areas;
     return async (route,context)=>{
-      if(!route.onFoot||route.corrected||!route.independentRoadReferences?.some(ref=>ref.indoor==='yes')||
-         !context||!context.railBefore&&!context.railAfter)return route;
-      cached??=request(url,{signal:AbortSignal.timeout(5000)}).then(async response=>{
+      if(!route.onFoot||route.corrected||route.removedRoadIds?.size||
+         !route.independentRoadReferences?.length)return route;
+      if((context?.railBefore||context?.railAfter)&&
+         route.independentRoadReferences.some(ref=>ref.indoor==='yes')){
+        cached??=request(url,{signal:AbortSignal.timeout(5000)}).then(async response=>{
+          if(!response.ok)return [];
+          const data=await response.json();
+          return data.schema===1&&Array.isArray(data.entrances)?data.entrances.filter(e=>
+            Number.isSafeInteger(e.id)&&valid(e.point)):[];
+        }).catch(()=>[]);
+        route=apply(route,context,await cached);
+      }
+      if(route.railTransitions?.length||(!context?.railBefore&&!context?.railAfter)||
+         route.sourceType!=='timeline_import'||route.source!=='saved match')return route;
+      areas??=request(areaUrl,{signal:AbortSignal.timeout(5000)}).then(async response=>{
         if(!response.ok)return [];
         const data=await response.json();
-        return data.schema===1&&Array.isArray(data.entrances)?data.entrances.filter(e=>
-          Number.isSafeInteger(e.id)&&valid(e.point)):[];
-      }).catch(()=>[]);
-      return apply(route,context,await cached);
+        return data.schema===1&&Array.isArray(data.areas)?data.areas.filter(area=>
+          area.bounds?.length===4&&area.bounds.every(Number.isFinite)&&
+          area.rings?.length&&area.rings.every(ring=>ring.length>3&&ring.every(valid))):[];
+      }).catch(()=>{areas=undefined;return [];});
+      return clipStationAreas(route,await areas);
     };
   }
-  return {apply,create};
+  return {apply,create,clipStationAreas};
 })();
 if(typeof module!=='undefined')module.exports=RailTransition;

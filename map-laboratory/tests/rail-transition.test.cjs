@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {apply,create}=require('../rail-transition.js');
+const {apply,create,clipStationAreas}=require('../rail-transition.js');
 const {roadReplay}=require('../bulk-diagnostics.js');
 
 const p=(x,y=0)=>[x/111320,y/111320];
@@ -73,4 +73,22 @@ test('an indoor door retrace does not add road coverage to a rail arrival',()=>{
  assert.strictEqual(apply(arriving,{},[entrance]),arriving);
  const offDoor={...arriving,parts:[[...loop.slice(0,3),p(30,8),...loop.slice(4)]]};
  assert.equal(apply(offDoor,context,[entrance]).surfaceParts,undefined);
+});
+
+test('witnessed station footprints withhold interior coverage and retain outside approaches', () => {
+ const ring = [p(20,-10),p(70,-10),p(70,10),p(20,10),p(20,-10)];
+ const area = {bounds:[ring[0][0],ring[0][1],ring[2][0],ring[2][1]],rings:[ring]};
+ const line = [p(0,0),p(30,0),p(55,0),p(100,0)];
+ const route = {parts:[line],recorded:[[line[0],line[1],line.at(-1)]],onFoot:true,
+  source:'saved match',sourceType:'timeline_import'};
+ const result = clipStationAreas(route,[area]);
+ assert.equal(result.surfaceParts.length,2);
+ assert.equal(result.parts[0],line);
+ assert(Math.abs(result.stationAreaMetres-50)<.01);
+ assert.equal(result.surfaceParts[0][0],line[0]);
+ assert.equal(result.surfaceParts[1].at(-1),line.at(-1));
+ const exterior = {...route,recorded:[[line[0],line.at(-1)]]};
+ assert.equal(clipStationAreas(exterior,[area]),exterior);
+ const edited = {...route,corrected:true};
+ assert.equal(clipStationAreas(edited,[area]),edited);
 });

@@ -298,3 +298,17 @@ test('same OSM track referenced by different graphs maps to its existing physica
  assert.equal(shared.repeat.length,2);
  assert.deepEqual(shared.next.roads,heavy.next.roads);
 });
+
+test('intercity gaps are recoverable only with ordered observations along a connected corridor', () => {
+ const nodes = Array.from({length: 211}, (_, i) => point(i * 1000, Math.sin(i / 10) * 450));
+ const graph = Rail.index({revision:'intercity', nodes, nodeIds:nodes.map((_, i) => i + 1),
+  ways:{1:['Main line','ML','rail',[],false]}, axes:{}, stations:[],
+  edges:nodes.slice(1).map((_, i) => [i + 1,1,i,i + 1,0,null])});
+ const observed = nodes.filter((_, i) => i <= 95 && i % 5 === 0 || i >= 135 && i % 5 === 0);
+ const evidence = {...metadata, duration:5000, sourceType:'timeline_import'};
+ const result = Rail.reconstruct(graph, source(observed), evidence);
+ assert.equal(result.counts.wholeRouteComponents, 1);
+ assert.equal(result.parts.length, 1);
+ assert.equal(result.counts.unresolvedMetres, 0);
+ assert.equal(Rail.reconstruct(graph, source([nodes[0], nodes.at(-1)]), evidence).spans.length, 0);
+});

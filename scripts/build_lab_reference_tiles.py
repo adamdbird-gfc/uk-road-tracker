@@ -36,10 +36,16 @@ def main():
                         metavar=("PBF", "SOURCE_URL", "SHA256", "WEST", "SOUTH", "EAST", "NORTH"))
     parser.add_argument("--entrances-only", action="store_true",
                         help="Build station entrance metadata for the named existing tile directory")
+    parser.add_argument("--station-areas-only", action="store_true",
+                        help="Build enclosed station footprints for the existing tile directory")
     parser.add_argument("--driving", action="store_true",
                         help="Build a separate road tile set with direction and service roads")
     args = parser.parse_args()
     tiles, sources, entrances = defaultdict(dict), [], {}
+    station_areas = {}
+    if args.station_areas_only:
+        station_index = json.loads((args.output / "r9-index.json").read_text())
+        station_tiles = {tuple(map(int, key.split("_"))) for key in station_index["tiles"]}
     for filename, url, expected, west, south, east, north in args.region:
         with open(filename, "rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -50,6 +56,28 @@ def main():
         with reader:
             timestamp = reader.header().get("osmosis_replication_timestamp")
         sources.append({"url": url, "sha256": checksum, "timestamp": timestamp})
+        if args.station_areas_only:
+            wanted &= station_tiles
+            factory = osmium.geom.GeoJSONFactory()
+            areas = osmium.FileProcessor(filename).with_areas().with_filter(
+                osmium.filter.EntityFilter(osmium.osm.AREA))
+            for area in areas:
+                if area.tags.get("building") != "train_station" and area.tags.get("railway") != "platform":
+                    continue
+                try:
+                    polygons = json.loads(factory.create_multipolygon(area))["coordinates"]
+                except RuntimeError:
+                    continue
+                selected = []
+                for polygon in polygons:
+                    outer = polygon[0]
+                    low = [min(point[axis] for point in outer) for axis in (0, 1)]
+                    high = [max(point[axis] for point in outer) for axis in (0, 1)]
+                    if any(cell in wanted for cell in cells(low, high)):
+                        selected.append({"bounds": [*low, *high], "rings": polygon})
+                if selected:
+                    station_areas[area.id] = selected
+            continue
         if args.entrances_only:
             points = osmium.FileProcessor(filename).with_filter(osmium.filter.EntityFilter(osmium.osm.NODE))
             for node in points:
@@ -86,6 +114,14 @@ def main():
                        "nodes": [node.ref for node in way.nodes], **tags}
             for cell in hits:
                 tiles[cell][way.id] = feature
+    if args.station_areas_only:
+        if sources != station_index["sources"]:
+            parser.error("station area inputs must match the pinned road index")
+        write_json(args.output / "station-areas.json", {
+            "schema": 1, "areas": [shape for key in sorted(station_areas)
+                                  for shape in station_areas[key]],
+        })
+        return
     if args.entrances_only:
         index = json.loads((args.output / "index.json").read_text())
         if sources != index["sources"]:
