@@ -84,3 +84,26 @@ test('reviewed walking geometry validates identity, route bounds and existing ed
  assert.throws(()=>reviewedLine({...review,geometry:{...review.geometry,coordinates:[[0,0],[1,0]]}},
   journey,route),/disconnected/);
 });
+
+test('a legacy Timeline redraw with road removals takes precedence over its rematch', () => {
+  const drawn = Array.from({length: 9}, (_, i) => at(i * 10));
+  const rematch = [drawn[0], at(35, 18), at(55, 18), drawn.at(-1)];
+  const input = journey('walking', drawn, [rematch], [
+    {geometry: line(drawn), properties: {name: 'Main Street', reference_kind: 'residential'}}
+  ]);
+  input.source = {type: 'timeline_import'};
+  input.revision = 3;
+  input.capture_quality = {gps_points: 3};
+  input.journey_corrections = {removed_road_ids: ['name:main street']};
+  const route = reconstruct(input);
+  assert.equal(route.source, 'owner redraw');
+  assert.deepEqual(route.parts, [drawn]);
+  assert.deepEqual(route.savedMatchParts, [rematch]);
+  assert.equal(route.removedRoadIds, undefined);
+  assert.equal(reconstruct({...input, capture_quality: {gps_points: drawn.length}}).source, 'saved match');
+  const partlyRedrawn = {...input, route_geometry: line([...drawn, at(700)])};
+  assert.equal(reconstruct(partlyRedrawn).source, 'saved match', 'keep match evidence for a mixed sparse trace');
+  assert.equal(reconstruct({...input, journey_corrections: {
+    ...input.journey_corrections, removed_matched_segments: [1]
+  }}).ownerRedraw, undefined);
+});

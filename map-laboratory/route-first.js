@@ -213,6 +213,22 @@ const RouteFirst = (() => {
     const foot = ['walk', 'walking', 'running', 'run', 'on_foot'].includes(mode);
     const cycle = ['bicycle', 'cycling', 'cycle'].includes(mode);
     const drive = ['driving', 'car', 'bus', 'motorcycling', 'truck'].includes(mode);
+    // Timeline import records the original coordinate count. The Android
+    // editor can splice a replacement trace without updating that count.
+    // Require an explicit edit alongside the count change for legacy exports.
+    // A partly redrawn trace can still contain long original gaps. Without
+    // edit boundaries, replacing its entire match would discard valid legs.
+    const importedCount = journey.capture_quality?.gps_points;
+    const redrawn = foot && journey.source?.type === 'timeline_import' &&
+      journey.revision > 1 && removedRoadIds.size > 0 && !corrected &&
+      recorded.length === 1 && Number.isSafeInteger(importedCount) && importedCount >= 2 &&
+      recorded[0].length >= importedCount + 3 &&
+      recorded[0].every((p, i, line) => !i || distance(line[i - 1], p) <= 500);
+    if (redrawn) return {
+      parts: recorded, recorded, savedMatchParts: parts, refs: [], onFoot: true,
+      corrected: true, ownerRedraw: true, source: 'owner redraw', sourceType: journey.source.type,
+      projected: 0, joins: 0
+    };
     const allowed = kind => roads.test(kind) || ((foot || cycle) && paths.test(kind));
     if (!legCount) return {parts: recorded, recorded, refs, ...roadEdits, onFoot: foot, corrected, source: recorded.length ? 'recorded' : 'unavailable', projected: 0, joins: 0};
     const output = [];

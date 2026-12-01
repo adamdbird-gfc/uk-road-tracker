@@ -187,8 +187,11 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
  const local = file => require(path.join(labRoot, file + '.js'));
  const [bulk, routeFirst, network, rail, routeLed] =
   ['bulk-diagnostics', 'route-first', 'independent-road-network', 'rail-transition', 'route-led-coverage'].map(local);
- const pair = fs.existsSync(path.join(labRoot, 'paired-walk.js')) ? local('paired-walk') : null;
+ const page = fs.readFileSync(path.join(labRoot, 'index.html'), 'utf8');
+ const pair = page.includes('PairedWalk.forReplay(') ? local('paired-walk') : null;
+ const referenceReads = new Map();
  const request = async file => {
+  referenceReads.set(file,(referenceReads.get(file)||0)+1);
   try {return new Response(await fs.promises.readFile(path.join(labRoot, file)));}
   catch(error) {
    if(error.code !== 'ENOENT')throw error;
@@ -218,7 +221,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
    return {...route,sourceType:journey.source?.type,networkUnavailable:unavailable,referenceLimited:!!limited,
     rail:rail||railCoverage.reconstruct(graph,route,evidence)};
   }
-  const pinned = route.onFoot && route.source === 'saved match' ? await roads.lookup(route) : {refs: []};
+  const pinned = route.onFoot && (route.source === 'saved match' || route.ownerRedraw) ? await roads.lookup(route) : {refs: []};
   const drive = route.roadSteps?.length && route.sourceType === 'timeline_import' ?
    await driving.lookup(route) : null;
   return transitions({...route, independentRoadReferences: pinned.refs,
@@ -228,6 +231,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
  for(const [index, metadata] of zip.journeys.entries()) {
   if(process.env.ROADPRINTS_AUDIT_PROGRESS && index % 100 === 0)
    process.stderr.write(`Audited ${index} / ${zip.journeys.length} journeys\n`);
+  const journeyStarted = performance.now();
   const source = await load(index);
   const route = pair ? await pair.forReplay(index, surface(source), zip.journeys, load) : surface(source);
   const coverage = routeLed.accumulate(ledger, route);
@@ -239,12 +243,18 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
     coverage.novel,coverage.repeat,coverage.links,coverage.accessLinks,coverage.held]));
    rows.push({zip:metadata.archiveOrdinal,mode,source:source.source,sourceType:source.sourceType,networkUnavailable:!!route.networkUnavailable,
     novel:metres(length(coverage.novel)),repeat:metres(length(coverage.repeat)),
+    novelSections:coverage.novel.length,repeatSections:coverage.repeat.length,
+    elapsedMs:metres(performance.now()-journeyStarted),
     rendered:metres(length(coverage.novel)+length(coverage.repeat)),
     sourceComponents:source.parts.length,referenceRevision:route.rail?.referenceRevision,
     ...(route.rail?{referenceLimited:route.referenceLimited,transport:route.rail.transport}:{}),
     reconciliation:route.rail ? {...route.rail.counts,
      correctedComponents:route.rail.parts.length, canonicalComponents:topology(coverage).components} :
-     reconcile(source,coverage)});
+     {...reconcile(source,coverage),heldMetres:Object.fromEntries(
+       Object.entries(Object.groupBy(coverage.held||[],row=>row.reason)).map(([reason,items])=>
+        [reason,metres(items.reduce((sum,item)=>sum+(item.metres||0),0))])),
+      promotions:(coverage.centrelinePromotions||[]).map(row=>row.kind||'centreline'),
+      ownerRedraw:!!source.ownerRedraw}});
    continue;
   }
   if(!history.has(mode))history.set(mode, new SegmentIndex());
@@ -265,7 +275,8 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
  }
  return {archiveRecords: zip.archiveCount, hiddenRail: zip.railHidden,
   elapsedSeconds: Math.round((performance.now() - started) / 1000),
-  ...(reconcileOnly ? {peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024),
+  ...(reconcileOnly ? {referenceReads:{total:[...referenceReads.values()].reduce((sum,n)=>sum+n,0),
+   distinctFiles:referenceReads.size},peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024),
    fingerprints:Object.fromEntries([...hashes].map(([mode,hash])=>[mode,hash.digest('hex')]))} : {}),
   rows};
 }

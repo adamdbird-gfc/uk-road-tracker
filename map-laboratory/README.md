@@ -24,6 +24,23 @@ See the [format and acceptance procedure](../docs/bulk-journey-diagnostics-forma
 
 The [archive validation procedure](archive-validation.md) describes full replay and review.
 
+## Source and coverage reconciliation (LAB r502)
+
+Each walk uses its own saved or recorded geometry. Consecutive walks can use
+the same canonical network intervals without borrowing one another's shape.
+A Timeline walk with an explicit road edit and a persisted redraw takes its
+route from that redraw when the original import count establishes the change.
+The previous matcher line stays in the comparison view. Mixed traces that
+still contain long source gaps retain their saved match until explicit edit
+boundaries are available.
+
+The route ledger records withheld station-footprint spans, unobserved driving
+retraces and owner exclusions. Station clipping uses the existing pinned OSM
+extracts, a fix within mapped station infrastructure and a nearby rail journey
+in time. A verified mapped entrance retains precedence. Well-observed intercity
+routes can search further within the pinned graph, still withholding materially
+competing routes.
+
 ## Junction and park-path batch (LAB r492)
 
 Use the supported continuation of overlapping driving chunks, retain the public

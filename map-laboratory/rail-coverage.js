@@ -227,6 +227,12 @@ const RailCoverage = (() => {
        metres(destination,line[i])>=300) witnesses.push(line[i]);
   }
   if ((!witnesses.length || sourceLength<2500 || sourceLength/(line.length-1)<500) && !endpointEvidence) return null;
+  // Intercity traces can contain dozens of observations and long gaps.
+  // Keep the larger work budget restricted to those well-sampled journeys.
+  // The competing-corridor search must still finish under the same budget.
+  const intercity = direct >= 150000 && witnesses.length >= 16;
+  const workLimit = intercity ? 240000 : 40000;
+  const witnessGapLimit = intercity ? 45000 : 24000;
   function anchors(p) {
    const matches = nearby(graph,p,endpointEvidence?145:300);
    if(!endpointEvidence)return matches.slice(0,24);
@@ -311,7 +317,7 @@ const RailCoverage = (() => {
     const state = queue.pop();
     if (state.priority>ceiling || winner && state.priority>winner.score) break;
     if (state.cost!==best.get(state.id)) continue;
-    if (++work>40000) return {limited:true};
+    if (++work>workLimit) return {limited:true};
     for (const [end,from] of goals.get(state.node)||[]) {
      const length = end.edge.length*Math.abs(from-end.t);
      const score = state.cost+length+4*end.offset+skipCost*(witnesses.length-state.next);
@@ -357,12 +363,12 @@ const RailCoverage = (() => {
     }
    }
    if (bestSegment<0) continue;
-   if (bestPosition-previousOffset>24000) return null;
+   if (bestPosition-previousOffset>witnessGapLimit) return null;
    supported++;
    segmentIndex = bestSegment;
    previousOffset = bestPosition;
   }
-  if (supported<Math.ceil(witnesses.length*.65) || offsets.at(-1)-previousOffset>24000) return null;
+  if (supported<Math.ceil(witnesses.length*.65) || offsets.at(-1)-previousOffset>witnessGapLimit) return null;
 
   // Search again for a credible route outside the winning corridor. Parallel
   // tracks in the same corridor are interchangeable for this confidence check.

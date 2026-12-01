@@ -302,7 +302,7 @@ test('ZIP UI keeps canonical and route-led models isolated',()=>{
  assert(page.includes('RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute)'));
  assert(page.includes("mode==='routeLed'||diagnosticsZip.journeys[n]?.isRail?zipRouteLedCache.get(n):zipCoverageCache.get(n)"));
  assert(page.includes("zipRouteLedCache.clear();zipRouteLedLedger.clear()"));
- assert(page.includes('LAB r500')&&page.includes('>PR #500</a>'));
+ assert(page.includes('LAB r502')&&page.includes('>PR #502</a>'));
  assert(page.includes('id="zipCompare"')&&page.includes('id="zipModeControls" hidden')&&page.includes("mode=zip?'routeLed':'center'"));
 });
 
@@ -664,4 +664,17 @@ test('a directed continuation joins overlapping driving chunks and preserves an 
  assert.deepEqual(RouteLed.cleanup(trip).parts,[[p(-15),...shared,...through]]);
  assert.deepEqual(RouteLed.cleanup({...trip,recorded:[[p(-15),branch,p(105)]]}).parts,parts);
  assert.deepEqual(RouteLed.cleanup({...trip,drivingReferences:[{...road,oneway:'-1'}]}).parts,parts);
+});
+
+test('a short driving retrace onto a side street needs its own observation',()=>{
+ const main={id:1,kind:'secondary',name:'Main Road',nodes:[1,2,3],coords:[p(0),p(100),p(200)]};
+ const side={id:2,kind:'residential',name:'Side Road',nodes:[2,4,5],coords:[p(100),p(100,25),p(100,45)]};
+ const [start,junction,end]=main.coords,[,mid,tip]=side.coords;
+ const line=[start,junction,mid,tip,mid,junction,end];
+ const route={source:'saved match',sourceType:'timeline_import',onFoot:false,
+  parts:[line],roadSteps:[line],recorded:[[start,end]],drivingReferences:[main,side]};
+ const clean=RouteLed.cleanup(route);
+ assert.deepEqual(clean.parts,[main.coords]);
+ assert.equal(clean.held[0].reason,'unobserved-driving-side-street-retrace');
+ assert.deepEqual(RouteLed.cleanup({...route,recorded:[[start,tip,end]]}).parts,[line]);
 });

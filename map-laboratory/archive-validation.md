@@ -20,7 +20,11 @@ revisions, use the same audit script and archive, passing each checkout's own
 Run the same script with `ROADPRINTS_RECONCILE=1` to reconcile all
 transport modes supported by the checkout, including rail. This pass
 reports per-journey source and display metrics, reasons for holds,
-fitness of the reference lookup and geometry fingerprints by mode.
+fitness of the reference lookup and geometry fingerprints by mode. It also
+reports per-journey elapsed time and section counts, excluded metres by reason,
+promotion kinds, and repeat reads of pinned reference files. Keep raw reports
+private. Browser route-cache behaviour is checked separately from this Node
+replay.
 For a baseline/candidate comparison, use the candidate script with each
 checkout as the Lab directory. Treat the report as private.
 

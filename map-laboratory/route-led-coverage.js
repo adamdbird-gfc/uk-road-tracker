@@ -106,7 +106,7 @@ const RouteLedCoverage=(()=>{
  // position on the approach, a sharp turn, and distinct network road refs.
  function trimUnsupportedTerminalTurn(line,route,held){
   const raw=(route.recorded||[]).flat().filter(valid),refs=route.refs||[];
-  if(!raw.length||line.length<5)return;
+  if(route.corrected||route.removedRoadIds?.size||!raw.length||line.length<5)return;
   const destination=raw.at(-1);
   if(distance(destination,line.at(-1))<12)return;
   const suffix=Array(line.length).fill(0);for(let i=line.length-2;i>=0;i--)
@@ -521,7 +521,7 @@ const RouteLedCoverage=(()=>{
  }
 
  function cleanup(route,footways=publicFootways(route),edges=pinnedEdges(route.independentRoadReferences)){
-  if(route.reviewedRoute)return {parts:route.parts,held:[],centrelinePromotions:[],links:[]};
+  if(route.reviewedRoute||route.ownerRedraw)return {parts:route.parts,held:[],centrelinePromotions:[],links:[]};
   if(route.pairedWalk)return {parts:[route.pairedWalk.line],held:[],centrelinePromotions:[],links:[]};
   const roads=segments(route?.refs,road),feet=segments(route?.refs,foot);
   // Static road geometry comes only from this journey's own references
@@ -529,6 +529,8 @@ const RouteLedCoverage=(()=>{
   const physical=route.independentRoadReferences?.length?
    {...route,refs:PublicRoadSource.merge(route.refs,route.independentRoadReferences)}:route;
   const parts=[],held=[];
+  if(route.stationAreaMetres)
+   held.push({reason:'station-infrastructure',metres:route.stationAreaMetres});
   const retraced=correctSparsePedestrianRetraces(physical,held);
   const withPhysicalRoads=withholdRoadExcursions(retraced,held);
   const screening=route.diagnosticsRequested?CentrelinePromotion.evidence(withPhysicalRoads):null;
@@ -550,7 +552,7 @@ const RouteLedCoverage=(()=>{
   const promotable=independentPath?{...alignmentRoute,refs:(alignmentRoute.refs||[]).filter(ref=>
    !major.test(ref.kind)||namedRoads.has(ref.name))}:alignmentRoute;
   const aligned=route.onFoot===false||route.source==='recorded'?
-   restoreRoundabout(reconcileDrivingOverlap(route)):CentrelinePromotion.align(promotable);
+   restoreRoundabout(suppressDrivingSideRetraces(reconcileDrivingOverlap(route),held)):CentrelinePromotion.align(promotable);
   for(const input of aligned.parts||[]){
    if(!Array.isArray(input)||input.length<2){parts.push(input);continue;}
    const line=input.slice();
@@ -607,7 +609,16 @@ const RouteLedCoverage=(()=>{
      }
     }
    }
-   if(roads.length)trimUnsupportedTerminalTurn(line,route,held);
+   if(roads.length){
+    trimUnsupportedTerminalTurn(line,route,held);
+    if(route.onFoot&&route.sourceType==='timeline_import'&&input===aligned.parts[0]&&
+       !route.corrected&&!route.removedRoadIds?.size){
+     line.reverse();
+     trimUnsupportedTerminalTurn(line,{...route,recorded:route.recorded?.toReversed()
+      .map(part=>part.toReversed())},held);
+     line.reverse();
+    }
+   }
    parts.push(line);
   }
   const canClean=route.onFoot!==false&&route.source!=='recorded';
@@ -661,6 +672,54 @@ const RouteLedCoverage=(()=>{
   return route.roadSteps?.some(line=>line.some((p,i)=>i>0&&
    (same(line[i-1],a)&&same(p,b)||same(line[i-1],b)&&same(p,a))));
  }
+ // A sparse drive can visit a short side street and immediately return
+ // to the original junction. A fix exclusive to the side street protects it.
+ function suppressDrivingSideRetraces(route,held){
+  const raw=route.recorded?.[0],refs=route.drivingReferences||[];
+  if(route.corrected||route.removedRoadIds?.size||route.source!=='saved match'||
+     route.sourceType!=='timeline_import'||route.recorded?.length!==1||raw.length<2||
+     !route.roadSteps?.length)return route;
+  const major=refs.filter(ref=>ref.name&&/^(trunk|primary|secondary|tertiary)$/.test(ref.kind))
+   .map(ref=>({name:ref.name,edges:segments([ref],road)}));
+  const local=segments(refs,/^(residential|living_street|service)$/);
+  if(!major.length||!local.length)return route;
+  const legs=line=>line.slice(1).map((b,i)=>[line[i],b]);
+  const backed=(edge,network)=>network.some(span=>cosine(...edge,...span)>.95&&
+   [edge[0],point(...edge,.5),edge[1]].every(p=>projection(p,...span).offset<1.25));
+  const parts=route.parts.map(line=>{
+   const output=[line[0]];
+   for(let i=1;i<line.length-1;i++){
+    const anchor=line[i], previous=line[i-1];
+    output.push(anchor);
+    if(distance(previous,anchor)<.5||nearest(anchor,local)>1.25)continue;
+    const streets=major.filter(way=>backed([previous,anchor],way.edges));
+    if(!streets.length)continue;
+    let length=0;
+    for(let j=i+1;j<line.length-1&&j<=i+64;j++){
+     length+=distance(line[j-1],line[j]);
+     if(length>200)break;
+     if(length<35||distance(anchor,line[j])>.6||distance(line[j],line[j+1])<.5)continue;
+     if(!streets.some(way=>major.some(exit=>exit.name===way.name&&
+        backed([line[j],line[j+1]],exit.edges))))continue;
+     const outward=legs(line.slice(i,j+1)).filter(edge=>distance(...edge)>.3);
+     const shared=major.filter(way=>streets.some(street=>street.name===way.name)).flatMap(way=>way.edges);
+     const paired=outward.every(([a,b],k)=>outward.some(([c,d],n)=>k!==n&&
+      cosine(a,b,c,d)>.95&&projection(point(a,b,.5),c,d).offset<1.25&&
+      ((b[0]-a[0])*(d[0]-c[0])+(b[1]-a[1])*(d[1]-c[1]))<0));
+     if(!paired||!outward.every(edge=>backed(edge,local))||
+        !outward.some(edge=>nearest(point(...edge,.5),shared)>10)||
+        raw.some(fix=>nearest(fix,outward)<=15&&nearest(fix,shared)>8))continue;
+     held.push({reason:'unobserved-driving-side-street-retrace',metres:length});
+     i=j;
+     break;
+    }
+   }
+   if(line.length>1)output.push(line.at(-1));
+   return output;
+  });
+  return {...route,parts};
+ }
+
  // A sparse driving match can shortcut a roundabout through a parallel
  // service road. Check the connected, directed public network, bounded by
  // the existing main-road approach and exit inside the same saved part.
@@ -1595,15 +1654,18 @@ const RouteLedCoverage=(()=>{
      walkingCarriagewaySpans(fork,edges,route.removedEdges):[fork])
      attributeRoad(mapped,previousRoads,next.roads,novel,repeat);
   };
+  let ownerExcludedMetres=0;
   const addSource=(a,b)=>{
    if(!excluded.length)return creditSource(a,b);
    const held=excluded.flatMap(edges=>roadSpans(a,b,edges))
     .sort((x,y)=>x.start-y.start);
-   let start=0;
+   let start=0, excludedLength=0;
    for(const part of [...held,{start:1,end:1}]){
     if(part.start>start)creditSource(point(a,b,start),point(a,b,part.start));
+    excludedLength+=Math.max(0,part.end-Math.max(part.start,start));
     start=Math.max(start,part.end);
    }
+   ownerExcludedMetres+=excludedLength*distance(a,b);
   };
   const creditSource=(a,b)=>{
    for(const part of sourceIntervals(a,b)){
@@ -1713,6 +1775,11 @@ const RouteLedCoverage=(()=>{
     if(at<1&&!endcap)addSource(point(a,b,at),b);
    }
   }
+  if(ownerExcludedMetres)
+   prepared.held.push({reason:'owner-excluded-road',metres:ownerExcludedMetres});
+  if(route.removedEdges?.length)
+   prepared.held.push({reason:'owner-removed-match-segments',
+    metres:route.removedEdges.reduce((sum,[a,b])=>sum+distance(a,b),0)});
   return {novel:[...novel.values()],repeat:[...repeat.values()],next,held:prepared.held,
    centrelinePromotions:prepared.centrelinePromotions,roadEvidence:prepared.roadEvidence,links:prepared.links,accessLinks,
    reconciliation:{...unresolved,reason:"unsupported-surface-leg"},
