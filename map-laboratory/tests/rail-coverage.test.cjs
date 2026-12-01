@@ -312,3 +312,21 @@ test('intercity gaps are recoverable only with ordered observations along a conn
  assert.equal(result.counts.unresolvedMetres, 0);
  assert.equal(Rail.reconstruct(graph, source([nodes[0], nodes.at(-1)]), evidence).spans.length, 0);
 });
+
+test('national corridor mileage shares partial reverse traversal when segment boundaries differ',()=>{
+ const nodes=[point(0),point(50),point(100),point(150),
+  point(0,4),point(70,4),point(150,4),point(90,24),point(130,38)];
+ const graph=Rail.index({revision:'synthetic national',nodes,nodeIds:nodes.map((_,i)=>i+1),
+  ways:{10:[null,'MAIN','rail',[],false],20:[null,'MAIN','rail',[],false],30:[null,'ALT','rail',[],false]},
+  stations:[],axes:{},edges:[[-1,10,0,1,0,null],[-2,10,1,2,0,null],[-3,10,2,3,0,null],
+   [-4,20,4,5,0,null],[-5,20,5,6,0,null],[-6,30,5,7,0,null],[-7,30,7,8,0,null]]});
+ const spans=(id,from,to)=>Rail.nationalCorridorSpans(graph,[graph.edges.get(id),from,to]);
+ const credit=(history,spans)=>Led.accumulate(history,{rail:{spans}});
+ const outward=credit(null,[-1,-2,-3].flatMap(id=>spans(id,0,1)));
+ const reverse=credit(outward.next,spans(-5,.35,0));
+ assert.equal(reverse.novel.length,0);
+ assert(reverse.repeat.length>0);
+ const partitioned=credit(outward.next,[...spans(-5,.35,.2),...spans(-5,.2,0)]);
+ assert.deepEqual(partitioned.next.roads,reverse.next.roads);
+ assert(credit(reverse.next,spans(-6,0,1)).novel.length>0);
+});

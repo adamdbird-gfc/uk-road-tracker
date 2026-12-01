@@ -10,7 +10,7 @@ assert(page.includes('if(diagnosticsZip){')&&page.includes("if(mode==='canonical
 assert(/function clearZipReplay\(\)\{[^}]*zipRouteCache\.clear\(\)[^}]*zipRouteLedLedger\.clear\(\)/.test(page)&&
  /function configureZip\(zip\)\s*\{[^]*?clearZipReplay\(\)/.test(page),
  'changing input resets previously replayed route history');
-assert(page.includes('LAB r502')&&page.includes('>PR #502</a>'));
+assert(page.includes('LAB r503')&&page.includes('>PR #503</a>'));
 assert(!page.includes('PairedWalk.forReplay('),'live reconstruction never borrows another journey');
 const seen=[];
 const zip={journeys:Array.from({length:4},()=>({mode:"walking"})),read:async index=>{seen.push(index);return {journey:{index}};}};
@@ -24,6 +24,7 @@ const createHarness=new Function('zip','reconstruct','outage',`
  let data={journeys:Array.from({length:4},(_,i)=>['date'+i,'walk','walking',[],null])};
  let roads=[],roadIds=new Map(),cache=new Map(),messages=[];
  const RouteFirst={reconstruct};
+ const RoadMileage={evidence:()=>[]}, zipRoadMileage=async()=>({}), zipMileageLedger=new Map();
  const CanonicalCoverage={accumulate:(set)=>({novel:[],repeat:[],held:[],next:new Set(set)})};
  let zipCoverageCache=new Map(),zipCoverageLedger=new Set(),zipRouteLedCache=new Map(),zipRouteLedLedger=new Set(),currentCoverageAudit=null;
  const referenceLookups=[];

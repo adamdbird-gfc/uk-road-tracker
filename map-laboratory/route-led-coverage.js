@@ -530,7 +530,7 @@ const RouteLedCoverage=(()=>{
    {...route,refs:PublicRoadSource.merge(route.refs,route.independentRoadReferences)}:route;
   const parts=[],held=[];
   if(route.stationAreaMetres)
-   held.push({reason:'station-infrastructure',metres:route.stationAreaMetres});
+   held.push({reason:route.stationAreaReason||'station-infrastructure',metres:route.stationAreaMetres});
   const retraced=correctSparsePedestrianRetraces(physical,held);
   const withPhysicalRoads=withholdRoadExcursions(retraced,held);
   const screening=route.diagnosticsRequested?CentrelinePromotion.evidence(withPhysicalRoads):null;
@@ -1608,8 +1608,96 @@ const RouteLedCoverage=(()=>{
    railDisplay, transport:rail.transport, reconciliation:rail.counts, referenceRevision:rail.referenceRevision};
  }
 
+ // A redraw is journey evidence. Every credited fragment still needs a
+ // public network edge. In particular, a drawable line across an open block
+ // is never a coverage interval on its own.
+ function accumulateRedraw(history,route){
+  const previous=history?.roads||new Map(),next=createLedger(history,true);
+  const novel=new Map(),repeat=new Map(),travelled=new Map();
+  const refs=(route.independentRoadReferences||[]).filter(ref=>
+   ref.indoor!=='yes'&&ref.access!=='no'&&ref.access!=='private');
+  const roads=pinnedEdges(refs);
+  const paths=pinnedEdges(refs.filter(ref=>foot.test(ref.kind)&&
+   !['sidewalk','crossing'].includes(ref.footway)&&!ref.sharedCrossing&&
+   !(ref.kind==='pedestrian'&&ref.name)),true);
+  const byWay=Map.groupBy(roads,edge=>edge.ref.id);
+  const reconciliation={sections:0,metres:0,reason:'owner-redraw-without-connected-reference'};
+  let alignedMetres=0;
+  const add=(edge,from,to)=>{
+   if(Math.abs(from-to)<1e-7)return;
+   if(!travelled.has(edge.id))travelled.set(edge.id,{edge,intervals:[]});
+   travelled.get(edge.id).intervals.push([Math.min(from,to),Math.max(from,to)]);
+  };
+  function connect(before,after){
+   if(!before)return;
+   const {edge:a,to}=before,{edge:b,from}=after;
+   if(a.id===b.id){
+    if(distance(point(a.a,a.b,to),point(b.a,b.b,from))<=3)add(a,to,from);
+    return;
+   }
+   const shared=[a.from,a.to].find(node=>node===b.from||node===b.to);
+   if(shared===undefined)return;
+   const t=Number(shared===a.to),u=Number(shared===b.to);
+   if(Math.abs(t-to)*distance(a.a,a.b)+Math.abs(u-from)*distance(b.a,b.b)>3)return;
+   add(a,to,t);
+   add(b,u,from);
+  }
+  for(const line of route.parts){
+   let previousSpan;
+   for(let i=1;i<line.length;i++){
+    const a=line[i-1],b=line[i],length=distance(a,b),samples=Math.ceil(length/4);
+    let legUnresolved=0;
+    for(let j=0;j<samples;j++){
+     const u=point(a,b,j/samples),v=point(a,b,(j+1)/samples);
+     const candidates=[roadSpans(u,v,paths,1,.94)].filter(spans=>spans.length);
+     if(!candidates.length)for(const edges of byWay.values()){
+      const spans=roadSpans(u,v,edges,7,.92);
+      if(spans.length)candidates.push(spans);
+     }
+     const ranked=candidates.map(spans=>{
+      const first=spans[0],last=spans.at(-1);
+      const start=point(first.edge.a,first.edge.b,first.from);
+      const end=point(last.edge.a,last.edge.b,last.to);
+      const length=spans.reduce((sum,span)=>sum+span.end-span.start,0);
+      const join=previousSpan?distance(point(previousSpan.edge.a,previousSpan.edge.b,previousSpan.to),start):0;
+      return {spans,start,end,length,join,
+       score:distance(point(u,v,first.start),start)+distance(point(u,v,last.end),end)+
+        (1-length)*10+Math.min(join,10)};
+     }).filter(item=>item.length>=.45).sort((x,y)=>x.score-y.score);
+     const [best,rival]=ranked;
+     if(!best||(rival&&rival.score-best.score<.65&&
+        (distance(best.start,rival.start)>2||distance(best.end,rival.end)>2))){
+      legUnresolved+=length/samples;
+      continue;
+     }
+     legUnresolved+=(1-best.length)*length/samples;
+     alignedMetres+=best.length*length/samples;
+     for(const span of best.spans){
+      connect(previousSpan,span);
+      add(span.edge,span.from,span.to);
+      previousSpan=span;
+     }
+    }
+    if(legUnresolved>.05){reconciliation.sections++;reconciliation.metres+=legUnresolved;}
+   }
+  }
+  for(const {edge,intervals} of travelled.values()){
+   const union=[];
+   for(const [from,to] of intervals.sort((a,b)=>a[0]-b[0])){
+    const last=union.at(-1);
+    if(last&&from<=last[1]+1e-7)last[1]=Math.max(last[1],to);
+    else union.push([from,to]);
+   }
+   for(const [from,to] of union)attributeRoad({edge,from,to},previous,next.roads,novel,repeat);
+  }
+  return {novel:[...novel.values()],repeat:[...repeat.values()],next,held:[],links:[],accessLinks:[],
+   centrelinePromotions:alignedMetres?[{kind:'validated-manual-network',metres:alignedMetres}]:[],
+   reconciliation};
+ }
+
  function accumulate(history,route){
   if (route.rail) return accumulateRail(history, route.rail);
+  if (route.ownerRedraw) return accumulateRedraw(history, route);
   const removed=ref=>RouteEdits.isRemovedRoad(ref,route.removedRoadIds);
   const denied=[];
   if(route.removedRoadIds?.size){

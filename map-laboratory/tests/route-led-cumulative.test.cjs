@@ -302,7 +302,7 @@ test('ZIP UI keeps canonical and route-led models isolated',()=>{
  assert(page.includes('RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute)'));
  assert(page.includes("mode==='routeLed'||diagnosticsZip.journeys[n]?.isRail?zipRouteLedCache.get(n):zipCoverageCache.get(n)"));
  assert(page.includes("zipRouteLedCache.clear();zipRouteLedLedger.clear()"));
- assert(page.includes('LAB r502')&&page.includes('>PR #502</a>'));
+ assert(page.includes('LAB r503')&&page.includes('>PR #503</a>'));
  assert(page.includes('id="zipCompare"')&&page.includes('id="zipModeControls" hidden')&&page.includes("mode=zip?'routeLed':'center'"));
 });
 
@@ -677,4 +677,17 @@ test('a short driving retrace onto a side street needs its own observation',()=>
  assert.deepEqual(clean.parts,[main.coords]);
  assert.equal(clean.held[0].reason,'unobserved-driving-side-street-retrace');
  assert.deepEqual(RouteLed.cleanup({...route,recorded:[[start,tip,end]]}).parts,[line]);
+});
+
+test('manual redraws credit only supported public edges and retain an unresolved block crossing',()=>{
+ const road={id:1,kind:'primary',name:'Test Road',nodes:[1,2,3],coords:[p(0),p(30),p(70)]};
+ const path={id:2,kind:'footway',nodes:[3,4],coords:[p(70),p(70,9)]};
+ const drawn=[p(1,3),p(20,3),p(70,2),p(70,9),p(130,85)];
+ const route={ownerRedraw:true,onFoot:true,parts:[drawn],independentRoadReferences:[road,path]};
+ const coverage=RouteLed.accumulate(null,route);
+ assert(coverage.novel.some(v=>v.id.startsWith('road:')));
+ assert(coverage.novel.some(v=>v.id.startsWith('footway:')));
+ assert(coverage.novel.every(v=>v.a[0]<=p(70)[0]&&v.b[0]<=p(70)[0]));
+ assert(coverage.reconciliation.metres>80);
+ assert.equal(RouteLed.accumulate(coverage.next,route).novel.length,0);
 });

@@ -138,6 +138,41 @@ const RailTransition = (() => {
     return inRing(area.rings[0])&&!area.rings.slice(1).some(inRing);
   }
 
+  // A complete transfer can be mapped around the outside of the station
+  // by a street matcher. Require the retained observations and the path
+  // between them to stay in one mapped station area, with a small boundary
+  // tolerance. A mapped public through path still takes precedence.
+  function internalStationTransfer(route,areas) {
+    const line=route.recorded?.length===1?route.recorded[0]:null;
+    if(!line||line.length<2||!line.every(valid))return route;
+    const length=line.slice(1).reduce((sum,b,i)=>sum+distance(line[i],b),0);
+    if(length>450)return route;
+    const near=(p,area,limit)=>contains(p,area)||area.rings[0].slice(1)
+      .some((b,i)=>offset(p,area.rings[0][i],b)<=limit);
+    const samples=line.slice(1).flatMap((b,i)=>{
+      const a=line[i],steps=Math.ceil(distance(a,b)/6);
+      return Array.from({length:steps},(_,j)=>lerp(a,b,j/steps));
+    }).concat([line.at(-1)]);
+    const witnessed=areas.filter(area=>line.some(p=>contains(p,area)));
+    if(!witnessed.length)return route;
+    const publicWays=(route.independentRoadReferences||[]).filter(ref=>
+      ref.indoor!=='yes'&&ref.access!=='private'&&ref.access!=='no'&&
+      ref.tunnel!=='yes'&&Number(ref.layer||0)>=0);
+    const edges=publicWays.flatMap(ref=>ref.coords.slice(1).map((b,i)=>({a:ref.coords[i],b})));
+    if(sampledAlong(line,edges))return route;
+    const internal=witnessed.some(area=>samples.every(p=>near(p,area,8)));
+    // A short boundary-to-boundary transfer with no observed street
+    // approach can remain unresolved when the covered footprint is partial.
+    const uncertain=!internal&&line.length===2&&length<=220&&witnessed.some(area=>
+      samples.every(p=>near(p,area,42))&&
+      line.every(p=>contains(p,area)||edges.every(edge=>offset(p,edge.a,edge.b)>4)));
+    if(!internal&&!uncertain)return route;
+    const stationAreaMetres=route.parts.reduce((sum,part)=>sum+
+      part.slice(1).reduce((n,b,i)=>n+distance(part[i],b),0),0);
+    return {...route,surfaceParts:[],stationAreaMetres,
+      stationAreaReason:internal?'internal-station-transfer':'unresolved-station-transfer'};
+  }
+
   function clipStationAreas(route,areas) {
     if(!route.onFoot||route.corrected||route.removedRoadIds?.size||route.source!=='saved match'||
        route.sourceType!=='timeline_import')return route;
@@ -206,9 +241,11 @@ const RailTransition = (() => {
           area.bounds?.length===4&&area.bounds.every(Number.isFinite)&&
           area.rings?.length&&area.rings.every(ring=>ring.length>3&&ring.every(valid))):[];
       }).catch(()=>{areas=undefined;return [];});
-      return clipStationAreas(route,await areas);
+      const footprints=await areas;
+      const classified=internalStationTransfer(route,footprints);
+      return classified===route?clipStationAreas(route,footprints):classified;
     };
   }
-  return {apply,create,clipStationAreas};
+  return {apply,create,clipStationAreas,internalStationTransfer};
 })();
 if(typeof module!=='undefined')module.exports=RailTransition;
