@@ -12,7 +12,7 @@
 <div id="meta">Original accepted journey geometry remains unchanged.</div>
 <div id="mode"><div id="legacyModeControls"><button id="center" class="primary">Road centrelines</button><button id="original">Original lines</button><button id="androidOverlay" aria-pressed="false">Saved Android route OFF</button><button id="experimentalCoverage" aria-pressed="false">Coverage correction OFF</button><button id="inspect">Inspect</button></div><div id="zipModeControls" hidden><button id="routeLedMode" class="primary">Cumulative map</button> <select id="transportFilter" aria-label="Transport mode"><option value="all">All modes</option><option value="rail">All rail</option><optgroup label="Rail transport">
 <option value="rail:rail">Rail · subtype unknown</option><option value="rail:heavy_rail">Heavy rail</option><option value="rail:metro">Underground and metro</option><option value="rail:tram">Tram</option><option value="rail:light_rail">Light rail</option><option value="rail:heritage">Heritage rail</option>
-</optgroup><optgroup id="railNetworkOptions" label="Rail networks" hidden></optgroup><option value="drive">Driving and bus</option><option value="foot">Walking and running</option><option value="cycle">Cycling</option><option value="other">Other modes</option></select><details id="zipCompare"><summary>Compare other views</summary><div class="comparisonModes"><button id="referenceConfidence" type="button" aria-pressed="false">Compare reference confidence</button><button id="corridorPrototype" type="button" aria-pressed="false">Compare logical corridors</button><label id="uncertaintyOption" hidden><input id="showUncertainty" type="checkbox" checked> Show uncertain routes</label><button id="routeFirst" hidden>Saved route</button><button id="railCorrected" type="button" hidden>Aligned rail route</button><button id="canonicalMode" hidden>Experimental canonical</button><button id="zipExisting" type="button">Existing engine</button><button id="zipRecorded" type="button">Recorded GPS</button><button id="clearRouteReview" type="button" hidden>Remove reviewed route</button></div></details></div></div><details id="advanced"><summary>Advanced matching diagnostics</summary><div id="advancedMode"><button id="gapMode" aria-pressed="false">Highlight uncredited candidates</button><button id="shadowRoads" aria-pressed="false">Pedestrian → road preview OFF</button><button id="connectedShadow" aria-pressed="false">Connected route OFF</button><button id="roadFirstShadow" aria-pressed="false">Road-first OFF</button><button id="independentRoads" aria-pressed="false">Physical roads OFF</button><button id="links" aria-pressed="true">Links ON</button><button id="promotion" aria-pressed="true">Road promotion ON</button><span class="muted" id="net">OSM: not loaded</span><div style="margin-top:10px"><label class="import" for="matchedDebug" style="display:inline-block;padding:8px 10px;font-size:12px">Load Android matched route (optional)</label><input id="matchedDebug" type="file" accept=".json,application/json"><div id="matchedDebugStatus" class="muted" style="font-size:11px;margin-top:5px">Local-only journey debug; never uploaded or saved. Keep private.</div></div></div></details>
+</optgroup><optgroup id="railNetworkOptions" label="Rail networks" hidden></optgroup><option value="drive">Driving and bus</option><option value="foot">Walking and running</option><option value="cycle">Cycling</option><option value="other">Other modes</option></select><details id="zipCompare"><summary>Compare other views</summary><div class="comparisonModes"><button id="referenceConfidence" type="button" aria-pressed="false">Compare reference confidence</button><button id="corridorPrototype" type="button" aria-pressed="false">Compare logical corridors</button><button id="explorationPrototype" type="button" aria-pressed="false" hidden>Compare exploration-first</button><label id="uncertaintyOption" hidden><input id="showUncertainty" type="checkbox" checked> Show uncertain routes</label><button id="routeFirst" hidden>Saved route</button><button id="railCorrected" type="button" hidden>Aligned rail route</button><button id="canonicalMode" hidden>Experimental canonical</button><button id="zipExisting" type="button">Existing engine</button><button id="zipRecorded" type="button">Recorded GPS</button><button id="clearRouteReview" type="button" hidden>Remove reviewed route</button></div></details></div></div><details id="advanced"><summary>Advanced matching diagnostics</summary><div id="advancedMode"><button id="gapMode" aria-pressed="false">Highlight uncredited candidates</button><button id="shadowRoads" aria-pressed="false">Pedestrian → road preview OFF</button><button id="connectedShadow" aria-pressed="false">Connected route OFF</button><button id="roadFirstShadow" aria-pressed="false">Road-first OFF</button><button id="independentRoads" aria-pressed="false">Physical roads OFF</button><button id="links" aria-pressed="true">Links ON</button><button id="promotion" aria-pressed="true">Road promotion ON</button><span class="muted" id="net">OSM: not loaded</span><div style="margin-top:10px"><label class="import" for="matchedDebug" style="display:inline-block;padding:8px 10px;font-size:12px">Load Android matched route (optional)</label><input id="matchedDebug" type="file" accept=".json,application/json"><div id="matchedDebugStatus" class="muted" style="font-size:11px;margin-top:5px">Local-only journey debug; never uploaded or saved. Keep private.</div></div></div></details>
 <form id="jumpForm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><label for="journeyNumber">Journey</label><input id="journeyNumber" type="number" min="1" step="1" inputmode="numeric" placeholder="6" style="width:80px;padding:9px;font-size:16px"><button type="submit">Go directly</button><button type="button" id="replayAll" hidden>Replay cumulatively</button></form><div id="jumpNotice" class="muted">Sequential cumulative replay</div><input id="seek" type="range" min="0" max="0" value="0">
 <form id="dateForm" hidden><label for="journeyDate">Start date/time or journey ID</label> <input id="journeyDate" type="search" placeholder="YYYY-MM-DD HH:MM:SS"> <button type="submit">Find</button></form>
 <details id="coverageAuditPanel" hidden><summary>Canonical coverage decision audit (private)</summary><p style="font-size:12px;color:#c0cbea">Inspect why each reference interval was credited or withheld. The detailed export contains private coordinates, stays in this browser, and is never sent to GitHub.</p><button id="runCoverageAudit" type="button">Diagnose this journey</button><button id="downloadCoverageAudit" type="button" disabled>Save private audit JSON</button><pre id="coverageAuditSummary" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre></details><div id="zipLegend" hidden style="font-size:12px;color:#c0cbea;margin-top:10px">Red: first supported reference interval · Black: earlier reference coverage · Green: repeated interval · Grey dashed: original matched route, not credited. Canonical coverage is experimental and provisional; ambiguous geometry receives no new credit. Route-first displays raw matched history for comparison.</div><div id="legend"><span><i class="chip" style="background:#ff4b55"></i><span id="newCoverageLabel">Current new</span></span><span><i class="chip" style="background:#151a21"></i>Previously covered</span><span><i class="chip" style="background:#16a34a"></i>Road repeated</span><span><i class="chip" style="background:#06c9ec"></i>Saved Android route (comparison only)</span><span class="advancedLegend"><i class="chip" style="background:#9477ed"></i>Provisional link (not coverage)</span><span class="advancedLegend"><i class="chip" style="background:#00bcd4"></i>Pedestrian → road proposal (not credited)</span><span class="advancedLegend"><i class="chip" style="background:#36e3c2"></i>Also supported by pedestrian-matched path (not credited)</span><span class="advancedLegend"><i class="chip" style="background:#f45cba"></i>Connected-reference diagnostic (not credited)</span><span class="advancedLegend"><i class="chip" style="background:#60a5fa"></i>Independent physical-road proposal (not credited)</span></div>
@@ -21,13 +21,14 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
 <script src="rail-transport.js?rev=500"></script>
 <script src="bulk-diagnostics.js?rev=500"></script>
-<script src="route-first.js?rev=502"></script>
+<script src="route-first.js?rev=exploration-1"></script>
 <script src="canonical-coverage.js"></script>
 <script src="roadside-centreline.js?rev=504"></script>
 <script src="independent-road-network.js?rev=confidence-1"></script>
-<script src="reference-confidence.js?rev=confidence-1"></script>
+<script src="reference-confidence.js?rev=exploration-1"></script>
 <script src="route-led-coverage.js?rev=confidence-1"></script>
-<script src="logical-corridors.js?rev=corridors-1"></script>
+<script src="logical-corridors.js?rev=exploration-1"></script>
+<script src="exploration-first.js?rev=exploration-1"></script>
 <script src="road-mileage.js?rev=504"></script>
 <script src="rail-transition.js?rev=504"></script>
 <script src="rail-coverage.js?rev=504"></script>
@@ -37,7 +38,8 @@ const $=x=>document.getElementById(x),D=Math.PI/180,M=111320;
 let androidMatchedEvidence=null,showAndroidOverlay=false,data=null,step=0,isolated=false,gapMode=false,shadowRoads=false,showConnectedShadow=false,roadFirstShadow=false,showIndependentRoads=false,experimentalRecovery=false,mode='center',busy=false,map,canvas,ctx,roads=[],roadIds=new Map(),regions=[],cache=new Map(),timer=null,drawPending=false,inspectMode=false,showLinks=true,promoteRoads=true,selectedRoad=-1,selectedReport=null;
 let diagnosticsZip=null,diagnosticRoute=null,activeRouteReview=null,backgroundTiles,zipRouteCache=new Map(),zipCoverageCache=new Map(),zipCoverageLedger=new Set(),zipRouteLedCache=new Map(),zipRouteLedLedger=RouteLedCoverage.createLedger(),currentCoverageAudit=null;
 let confidenceMode=false,pauseConfidenceReplay=false;
-let corridorMode=false,logicalEngine=null,visibleCorridors=[],selectedCorridorId=null;
+let corridorMode=false,explorationMode=false,logicalEngine=null,explorationEngine=null,visibleCorridors=[],selectedCorridorId=null;
+const enableExploration=new URLSearchParams(window.location.search).get('exploration')==='1';
 async function loadLogicalCatalogue(){
  if(logicalEngine)return logicalEngine;
  const response=await fetch('./reference-network/logical-corridors-v1.json.gz',{signal:AbortSignal.timeout(8000)});
@@ -47,6 +49,7 @@ async function loadLogicalCatalogue(){
   await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json():
   await new Response(bytes).json();
  logicalEngine=LogicalCorridors.create(decoded);
+ explorationEngine=ExplorationFirst.create(logicalEngine);
  return logicalEngine;
 }
 const net=$('net'),status=$('status'),error=$('error'),seek=$('seek');
@@ -2645,7 +2648,7 @@ async function forgetZipLocal(){
 async function install(bytes,remember=false){showAndroidOverlay=false;androidMatchedEvidence=null;$('matchedDebugStatus').textContent='Local-only journey debug; never uploaded or saved. Keep private.';tell('Loading private journeys locally…');const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();const d=JSON.parse(raw);if(!Array.isArray(d.journeys)||!Array.isArray(d.segments)||!d.journeys.length)throw Error('Not a Roadprints laboratory journey file');configureZip(null);data=d;step=0;isolated=false;gapMode=false;selectedRoad=-1;selectedReport=null;$('inspectPanel').style.display='none';roads=[];roadIds.clear();regions=[];cache.clear();if(remember)await save(bytes);$('setup').style.display='none';$('replaceFile').hidden=false;update();tell('Ready · '+data.journeys.length+' journeys · road centreline pilot')}
 function configureZip(zip) {
  if(zip){experimentalRecovery=false;$('experimentalCoverage').setAttribute('aria-pressed','false');$('experimentalCoverage').textContent='Coverage correction OFF'}
- diagnosticsZip=zip;activeRouteReview=null;confidenceMode=false;corridorMode=false;clearZipReplay();$('clearRouteReview').hidden=true;currentCoverageAudit=null;$('coverageAuditSummary').textContent='';$('downloadCoverageAudit').disabled=true;mode=zip?'routeLed':'center';
+ diagnosticsZip=zip;activeRouteReview=null;confidenceMode=false;corridorMode=false;explorationMode=false;clearZipReplay();$('clearRouteReview').hidden=true;currentCoverageAudit=null;$('coverageAuditSummary').textContent='';$('downloadCoverageAudit').disabled=true;mode=zip?'routeLed':'center';
  for(const id of ['routeFirst','canonicalMode','dateForm','coverageAuditPanel'])$(id).hidden=!zip;
  $('transportFilter').value='all';
  $('railNetworkOptions').replaceChildren();$('railNetworkOptions').hidden=true;
@@ -2727,6 +2730,7 @@ async function showZipJourney(n,keepViewport=false) {
  clearError();busy=true;pauseConfidenceReplay=false;controls();
  $('referenceConfidence').disabled=true;
  $('corridorPrototype').disabled=true;
+ $('explorationPrototype').disabled=true;
  $('pauseConfidence').hidden=!confidenceMode;
  try{
   const selectedIndex=n-1;
@@ -2744,7 +2748,7 @@ async function showZipJourney(n,keepViewport=false) {
   for(let index=0;index<n;index++){
    if(zipRouteCache.has(index))continue;
    if(pauseConfidenceReplay)break;
-   tell((corridorMode?'Consolidating logical corridors':confidenceMode?'Assessing reference confidence':'Building cumulative routes')+' · '+(index+1)+' / '+n+'…');
+   tell((explorationMode?'Attributing explored corridors':corridorMode?'Consolidating logical corridors':confidenceMode?'Assessing reference confidence':'Building cumulative routes')+' · '+(index+1)+' / '+n+'…');
    const route=await loadZipRoute(index);
    route.diagnosticsRequested=index===selectedIndex;
    if(!route.rail){
@@ -2754,11 +2758,14 @@ async function showZipJourney(n,keepViewport=false) {
    }
    const walkingRoute=resolveZipWalk(index,route);
    const confidence=await confidenceFor(walkingRoute);
-   const routed=RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute,{confidence});
-   const mileage=await zipRoadMileage(zipMileageLedger,route.roadMileageEvidence,routed);
-   const display=corridorMode?logicalEngine.apply(routed,walkingRoute,diagnosticsZip.journeys[index].mode):routed;
-   zipRouteLedCache.set(index,{corridor:display.corridor,confidence:display.confidence,novel:display.novel,repeat:display.repeat,held:routed.held,railDisplay:routed.railDisplay,transport:routed.transport,centrelinePromotions:routed.centrelinePromotions,roadEvidence:routed.roadEvidence,mileage,networkStatus:route.networkStatus,networkUnavailable:walkingRoute.networkUnavailable,links:routed.links,accessLinks:routed.accessLinks,reconciliation:routed.reconciliation});
-   zipRouteLedLedger=routed.next;
+   const attribution=explorationMode&&confidence?explorationEngine.attribute(walkingRoute,confidence,diagnosticsZip.journeys[index].mode):null;
+   const policy=explorationMode?ExplorationFirst.choose(walkingRoute,attribution):{route:walkingRoute,direct:false,terminalEvidence:[]};
+   const routed=policy.direct?attribution.accept():RouteLedCoverage.accumulate(zipRouteLedLedger,policy.route,{confidence});
+   const mileage=policy.direct?null:await zipRoadMileage(zipMileageLedger,route.roadMileageEvidence,routed);
+   let display=corridorMode&&!policy.direct?logicalEngine.apply(routed,walkingRoute,diagnosticsZip.journeys[index].mode):routed;
+   if(policy.terminalEvidence.length)display={...display,novel:[...display.novel,...policy.terminalEvidence]};
+   zipRouteLedCache.set(index,{corridor:display.corridor,confidence:display.confidence,novel:display.novel,repeat:display.repeat,held:routed.held,railDisplay:routed.railDisplay,transport:routed.transport,centrelinePromotions:routed.centrelinePromotions,exploration:attribution?.metrics,roadEvidence:routed.roadEvidence,mileage,networkStatus:route.networkStatus,networkUnavailable:walkingRoute.networkUnavailable,links:routed.links,accessLinks:routed.accessLinks,reconciliation:routed.reconciliation});
+   if(routed.next)zipRouteLedLedger=routed.next;
    zipRouteCache.set(index,route.parts);
    if(index===n-1){diagnosticRoute=route;loadedSelection=true;}
    if(index%12===11)await new Promise(resolve=>setTimeout(resolve,0));
@@ -2805,7 +2812,7 @@ async function showZipJourney(n,keepViewport=false) {
     const result=zipRouteLedCache.get(step-1);
     const shifted=Math.round((result?.centrelinePromotions||[]).reduce((sum,run)=>sum+run.metres,0));
     const why=result?.roadEvidence?.reasons?.[0];
-    tell((corridorMode?'Logical corridor comparison':confidenceMode?'Reference confidence comparison':'Cumulative ZIP replay')+' · '+step+' / '+data.journeys.length+' journeys · '+
+    tell((explorationMode?'Exploration-first comparison':corridorMode?'Logical corridor comparison':confidenceMode?'Reference confidence comparison':'Cumulative ZIP replay')+' · '+step+' / '+data.journeys.length+' journeys · '+
      (mode==='routeLed'&&diagnosticRoute.reviewedLine?'reviewed route (browser only)':diagnosticRoute.source)+
      (diagnosticRoute.rail?' · rail':mode==='routeLed'&&diagnosticRoute.reviewedLine?'':' · centreline '+shifted+'m'+
      (shifted?'':' (not corrected)'))+' · '+(result?.networkStatus||'No network status')+
@@ -2876,10 +2883,14 @@ function updateZip(){
  $('referenceConfidence').setAttribute('aria-pressed',String(confidenceMode&&!corridorMode));
  $('referenceConfidence').textContent=confidenceMode&&!corridorMode?'Return to LAB r504':'Compare reference confidence';
  $('corridorPrototype').disabled=busy||(!step&&!corridorMode);
- $('corridorPrototype').setAttribute('aria-pressed',String(corridorMode));
- $('corridorPrototype').textContent=corridorMode?'Return to LAB r504':'Compare logical corridors';
+ $('corridorPrototype').setAttribute('aria-pressed',String(corridorMode&&!explorationMode));
+ $('explorationPrototype').hidden=!enableExploration;
+ $('explorationPrototype').disabled=busy||(!step&&!explorationMode);
+ $('explorationPrototype').setAttribute('aria-pressed',String(explorationMode));
+ $('explorationPrototype').textContent=explorationMode?'Return to LAB r504':'Compare exploration-first';
+ $('corridorPrototype').textContent=corridorMode&&!explorationMode?'Return to LAB r504':'Compare logical corridors';
  $('uncertaintyOption').hidden=!corridorMode;
- $('routeLedMode').textContent=corridorMode?'Logical corridors · comparison':confidenceMode?'Reference confidence · comparison':'Cumulative map';
+ $('routeLedMode').textContent=explorationMode?'Exploration-first · comparison':corridorMode?'Logical corridors · comparison':confidenceMode?'Reference confidence · comparison':'Cumulative map';
  $('railCorrected').hidden=!diagnosticRoute?.rail;
  $('zipExisting').hidden=!!diagnosticRoute?.rail;
  $('routeFirst').textContent=diagnosticRoute?.rail&&diagnosticRoute.source!=='saved match'?'Source route':'Saved route';
@@ -2987,11 +2998,11 @@ async function replayStep(direction){
 $('canonicalMode').onclick=()=>toggle('canonical');
 $('routeLedMode').onclick=()=>toggle('routeLed');
 $('pauseConfidence').onclick=()=>{pauseConfidenceReplay=true;stop();};
-async function selectConfidenceComparison(useCorridors){
+async function selectConfidenceComparison(useCorridors,useExploration=false){
  if(!diagnosticsZip||busy)return;
  stop();
  const checkpoint=step||1;
- const enabled=!(confidenceMode&&corridorMode===useCorridors);
+ const enabled=!(confidenceMode&&corridorMode===useCorridors&&explorationMode===useExploration);
  if(enabled&&useCorridors){
   try{busy=true;controls();await loadLogicalCatalogue();}
   catch(error){problem(error.message||String(error));return;}
@@ -2999,6 +3010,8 @@ async function selectConfidenceComparison(useCorridors){
  }
  confidenceMode=enabled;
  corridorMode=enabled&&useCorridors;
+ explorationMode=enabled&&useExploration;
+ $('showUncertainty').checked=!explorationMode;
  mode='routeLed';
  clearZipReplay();
  step=0;
@@ -3007,6 +3020,7 @@ async function selectConfidenceComparison(useCorridors){
 }
 $('referenceConfidence').onclick=()=>selectConfidenceComparison(false);
 $('corridorPrototype').onclick=()=>selectConfidenceComparison(true);
+$('explorationPrototype').onclick=()=>selectConfidenceComparison(true,true);
 $('showUncertainty').onchange=schedule;
 function inspectLogicalCorridor(event){
  if(!corridorMode||mode!=='routeLed')return;

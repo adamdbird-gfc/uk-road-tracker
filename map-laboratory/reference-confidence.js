@@ -230,7 +230,13 @@ const ReferenceConfidence = (() => {
       }
       return null;
     }
-    return {fallback, keyed, counts, record};
+    const inspection = {
+      near: graph.near,
+      edgesAt: node => [...(graph.nodes.get(node) || [])].map(id => graph.byId.get(id)),
+      loaded: (a, b) => !limited && neighbourhoodState(a, b, neighbourhoods, 24) === 'loaded',
+      directionAllowed
+    };
+    return {fallback, keyed, counts, record, inspection};
   }
 
   return {create, eligible, distance};

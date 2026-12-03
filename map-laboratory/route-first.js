@@ -248,7 +248,7 @@ const RouteFirst = (() => {
     const roadSteps = drive ? features(journey.processing_result?.road_geojson)
       .filter(feature => Number.isFinite(feature?.properties?.distance_m) && feature.properties.distance_m > 0)
       .flatMap(feature => lines(feature.geometry)) : [];
-    return {parts: output, recorded, refs, ...roadEdits, onFoot: foot, corrected, source: 'saved match',
+    return {parts: output, savedMatchParts: parts, recorded, refs, ...roadEdits, onFoot: foot, corrected, source: 'saved match',
       sourceType: journey.source?.type, roadSteps, projected, joins, ...(removedEdges.length ? {removedEdges} : {})};
   }
 
