@@ -48,7 +48,7 @@ const ExplorationFirst = (() => {
           route.reviewedRoute || route.removedRoadIds?.size || route.removedEdges?.length ||
           route.railTransitions?.length || route.pairedWalk) return null;
       const {near, edgesAt, loaded, directionAllowed} = confidence.inspection;
-      const claims = [], evidence = [], decisions = [];
+      const claims = [], evidence = [], decisions = [], terminals = [];
       const metrics = {verifiedMetres:0, independentMetres:0, provisionalMetres:0,
         excludedMetres:0, commonMetres:0, unsupportedTerminalMetres:0, sourceMetres:0};
       const revisions = new Map();
@@ -91,7 +91,8 @@ const ExplorationFirst = (() => {
           if (edge.status === 'eligible') {
             const axis = ground(edge.ref) && ledger.axes.get(key(edge));
             if (axis) mappings.push({...segment, axis});
-            const aliases = ground(edge.ref) && ledger.sources.get(key(edge));
+            const aliases = ground(edge.ref) && ['footway','path','cycleway'].includes(edge.ref.kind) &&
+              !edge.ref.barrier && ledger.sources.get(key(edge));
             if (aliases) mappings.push(...aliases.spans.map(alias => correspondence(segment,
               alias.start, alias.end, alias.axis, alias.from, alias.to)).filter(Boolean));
             if (!mappings.length) mappings = frontage(edge, local).map(({axis, overlap}) =>
@@ -180,7 +181,61 @@ const ExplorationFirst = (() => {
         }
       }
 
-      for (const line of route.parts || []) {
+      function observedTerminal(sections, fixes, reverse) {
+        // For a saved match whose starting (or ending) extrapolation lies
+        // behind the first real fix, restrict verified extent to the fix.
+        // The earlier matched geometry is still available as evidence.
+        if (fixes.length < 2 || !sections.length) return;
+        const ordered = reverse ? sections.toReversed() : sections;
+        const observed = reverse ? fixes.at(-1) : fixes[0];
+        const next = reverse ? fixes.at(-2) : fixes[1];
+        const first = reverse ? 'b' : 'a', last = reverse ? 'a' : 'b';
+        const origin = ordered[0][first], offset = distance(origin,observed);
+        if (offset < 5 || offset > 20) return;
+        let progress = 0;
+        const anchors = [];
+        for (const [index,item] of ordered.entries()) {
+          const a = item[first], b = item[last], length = distance(a,b);
+          if (progress > 26 || length > 35 || item.exclusion || item.incidentalRole) break;
+          const t = project(observed,a,b);
+          if (t >= 0 && t <= 1) {
+            const p = point(a,b,t);
+            if (distance(observed,p) <= 2.6) anchors.push({index,t,p,progress:progress+t*length});
+          }
+          progress += length;
+        }
+        if (!anchors.length || anchors.at(-1).progress - anchors[0].progress > 2.5) return;
+        const anchor = anchors[0];
+        const direction = ordered[anchor.index];
+        const a = direction[first], b = direction[last];
+        if (anchor.progress < 4 || distance(observed,next)<10 ||
+            project(next,a,b) <= anchor.t ||
+            distance(next,b) >= distance(next,a)) return;
+        for (let i=0;i<anchor.index;i++) {
+          const item=ordered[i];
+          if (item.choice?.axis.independent && item.choice.axis.label==='steps') return;
+        }
+        terminals.push({point:anchor.p, reverse});
+        for (let i=0;i<anchor.index;i++) {
+          const item=ordered[i];
+          item.choice=null;
+          item.terminal=true;
+          item.reason='outside-observed-terminal-extent';
+        }
+        if (distance(direction[first],anchor.p) < .03) return;
+        const kept = {...direction,[first]:anchor.p};
+        const withheld = {...direction,[last]:anchor.p, choice:null, terminal:true,
+          reason:'outside-observed-terminal-extent'};
+        if (kept.choice) {
+          const {from,to} = kept.choice;
+          kept.choice={...kept.choice,[reverse?'to':'from']:reverse ? to+(from-to)*anchor.t : from+(to-from)*anchor.t};
+        }
+        const index = sections.indexOf(direction);
+        sections.splice(index,1,...(reverse ? [kept,withheld] : [withheld,kept]));
+      }
+
+      const sourceParts = route.savedMatchParts || route.parts || [];
+      for (const line of sourceParts) {
         const sections = [];
         for (let i = 1; i < line.length; i++) {
           const a = line[i-1], b = line[i], length = distance(a,b);
@@ -192,9 +247,11 @@ const ExplorationFirst = (() => {
           else sections.push(...inspect(a,b));
         }
         const fixes = (route.recorded || []).flat();
-        if (route.parts.length === 1) {
+        if (sourceParts.length === 1) {
           terminalEligibility(sections,fixes,false);
           terminalEligibility(sections,fixes,true);
+          observedTerminal(sections,fixes,false);
+          observedTerminal(sections,fixes,true);
         }
         for (const item of sections) {
           const {a,b,choice,reason} = item, length = distance(a,b);
@@ -218,17 +275,49 @@ const ExplorationFirst = (() => {
             if (item.terminal) metrics.unsupportedTerminalMetres += length;
             metrics.provisionalMetres += length;
             evidence.push({id:'exploration:evidence:'+evidence.length,a,b,coverageState:item.competition?'ambiguous':'provisional',
-              coverageReason:item.terminal?'incidental-terminal-access':reason});
+              coverageReason:item.terminal && reason!=='outside-observed-terminal-extent'?'incidental-terminal-access':reason});
           }
         }
       }
       if (!claims.length && !metrics.excludedMetres) return null;
-      return {claims, evidence, metrics, decisions, accept: () => ({
+      return {claims, evidence, metrics, decisions, terminals, accept: () => ({
         ...ledger.settle(claims, evidence, mode), exploration:metrics
       })};
     }
     return {attribute};
   }
-  return {create};
+  function trimTerminals(route, terminals) {
+    if (!terminals.length || route.parts.length !== 1) return route;
+    let line = route.parts[0].slice();
+    for (const {point:limit, reverse} of terminals) {
+      const ordered = reverse ? line.toReversed() : line;
+      let clipped = null;
+      for (let i = 1; i < ordered.length; i++) {
+        const a=ordered[i-1], b=ordered[i], t=project(limit,a,b);
+        if (t < -1e-6 || t > 1+1e-6 || distance(limit,point(a,b,t)) > .1) continue;
+        clipped=[limit,...ordered.slice(i + Number(distance(limit,b)<.03))];
+        break;
+      }
+      if (!clipped || clipped.length < 2) return route;
+      line=reverse?clipped.toReversed():clipped;
+    }
+    return {...route,parts:[line]};
+  }
+
+  function choose(route, plan) {
+    if (!plan) return {route, direct:false, terminalEvidence:[]};
+    const m = plan.metrics;
+    if (m.sourceMetres && (m.provisionalMetres-m.unsupportedTerminalMetres) / m.sourceMetres <= .05)
+      return {route,direct:true,terminalEvidence:[]};
+    // The replacement needs enough reference support to cover the route.
+    // Preserve the confidence-led path outside the independently supported
+    // observation limit, with the withheld endpoint available in diagnostics.
+    const clipped=trimTerminals(route,plan.terminals);
+    const terminalEvidence=clipped===route ? [] : plan.evidence.filter(span =>
+      span.coverageReason==='outside-observed-terminal-extent');
+    return {route:clipped,direct:false,terminalEvidence};
+  }
+
+  return {create,choose};
 })();
 if (typeof module !== 'undefined') module.exports = ExplorationFirst;

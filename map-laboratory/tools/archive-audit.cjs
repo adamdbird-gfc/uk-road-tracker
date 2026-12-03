@@ -229,7 +229,8 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   logical=local('logical-corridors').create(JSON.parse(text));
   logical.initializationMs=performance.now()-started;
  }
- const direct = exploration && local('exploration-first').create(logical);
+ const directModel = exploration && local('exploration-first');
+ const direct = directModel && directModel.create(logical);
  let ledger = routeLed.createLedger();
  const history = new Map(), rows = [], groups = new Map();
  const hashes = new Map();
@@ -272,11 +273,15 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   }
   const assessConfidence = neighbourhoods.length ? confidence.create(route, neighbourhoods, confidenceMode === 'competing') : null;
   const attribution = direct && assessConfidence && direct.attribute(route, assessConfidence, metadata.mode);
-  const physical = attribution ? null : routeLed.accumulate(ledger, route, {confidence: assessConfidence});
+  const policy = directModel ? directModel.choose(route, attribution) : {route,direct:false,terminalEvidence:[]};
+  const physical = policy.direct ? null : routeLed.accumulate(ledger, policy.route, {confidence: assessConfidence});
   if (physical) ledger = physical.next;
   const mileage = physical && await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,physical);
-  const coverage = attribution?.accept() || logical?.apply(physical,route,metadata.mode) || physical;
-  if (checkpoint) await checkpoint({index,metadata,source,route,coverage,neighbourhoods,attribution});
+  let coverage = policy.direct ? attribution.accept() : logical?.apply(physical,route,metadata.mode) || physical;
+  if (attribution && !policy.direct) coverage = {...coverage, novel:[...coverage.novel,...policy.terminalEvidence],
+    exploration:{...attribution.metrics,replacement:false,terminalPreserved:policy.terminalEvidence.length}};
+  else if (policy.direct) coverage.exploration.replacement = true;
+  if (checkpoint) await checkpoint({index,metadata,source,route,coverage,physical,neighbourhoods,attribution,policy});
   const mode = metadata.mode || 'unknown';
   if (reconcileOnly) {
    if (!hashes.has(mode)) hashes.set(mode,createHash('sha256'));
