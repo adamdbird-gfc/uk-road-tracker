@@ -1827,7 +1827,7 @@ const RouteLedCoverage=(()=>{
    reconciliation};
  }
 
- function accumulate(history,route){
+ function accumulate(history,route,{confidence=null}={}){
   if (route.rail) return accumulateRail(history, route.rail);
   if (route.ownerRedraw) return accumulateRedraw(history, route);
   const removed=ref=>RouteEdits.isRemovedRoad(ref,route.removedRoadIds);
@@ -1876,11 +1876,29 @@ const RouteLedCoverage=(()=>{
   // matches still use their exact lanes where changing sides could
   // disconnect an approach that has no verified crossing.
   const useEditedCarriageway=!paired&&route.onFoot&&route.source==='saved match'&&route.removedRoadIds?.size;
+  const acceptedFractions=confidence?new Map():null;
+  const recoveries=[];
+  const creditRoad=span=>{
+   if(acceptedFractions){
+    const {edge,from,to}=span;
+    if(!acceptedFractions.has(edge.id))acceptedFractions.set(edge.id,{edge,ranges:[]});
+    acceptedFractions.get(edge.id).ranges.push([Math.min(from,to),Math.max(from,to)]);
+   }
+   attributeRoad(span,previousRoads,next.roads,novel,repeat);
+  };
   const attribute=span=>{
+   const reason=confidence?.keyed(span);
+   if(reason){
+    const {edge,from,to}=span;
+    const a=point(edge.a,edge.b,from),b=point(edge.a,edge.b,to);
+    confidence.counts.ambiguous+=distance(a,b);
+    creditSource(a,b,reason);
+    return;
+   }
    for(const fork of forks?streetForkSpans(span,forks.aliases):[span])
     for(const mapped of useEditedCarriageway?
      walkingCarriagewaySpans(fork,edges,route.removedEdges):[fork])
-     attributeRoad(mapped,previousRoads,next.roads,novel,repeat);
+     creditRoad(mapped);
   };
   let ownerExcludedMetres=0;
   const addSource=(a,b)=>{
@@ -1895,8 +1913,24 @@ const RouteLedCoverage=(()=>{
    }
    ownerExcludedMetres+=excludedLength*distance(a,b);
   };
-  const creditSource=(a,b)=>{
+  const creditSource=(a,b,ambiguity)=>{
    for(const part of sourceIntervals(a,b)){
+    if(confidence){
+     const decision=ambiguity?{reason:ambiguity}:confidence.fallback(part.a,part.b);
+     const metres=distance(part.a,part.b);
+     confidence.record(decision.reason,metres);
+     if(decision.exclude){
+      confidence.counts.excluded+=metres;
+      continue;
+     }
+     if(decision.span){
+      recoveries.push(decision.span);
+      confidence.counts.recovered+=metres;
+      continue;
+     }
+     part.coverageState=ambiguity?'ambiguous':'provisional';
+     part.coverageReason=decision.reason;
+    }
     const target=previousSources?.has(part.id)?repeat:novel;
     if(!target.has(part.id))target.set(part.id,part);
     next.sources.add(part.id);
@@ -1990,7 +2024,7 @@ const RouteLedCoverage=(()=>{
     if(!legs[i]||seams?.omitted.has(i))continue;
     const join=useEditedCarriageway&&carriagewayJoin(legs[i-1],legs[i],legs[i+1],edges,route.removedEdges);
     if(join){
-     for(const span of join)attributeRoad(span,previousRoads,next.roads,novel,repeat);
+     for(const span of join)creditRoad(span);
      continue;
     }
     const a=line[i],b=line[i+1],{seam,endcap,entryLinked}=legs[i];
@@ -2009,6 +2043,33 @@ const RouteLedCoverage=(()=>{
     if(at<1&&!endcap)addSource(point(a,b,at),b);
    }
   }
+  if(confidence){
+   // The exact-reference candidate competes after all usual intervals
+   // have been attributed. Recovered portions replace provisional spans
+   // and cannot add the same fraction a second time.
+   for(const {edge,from,to} of recoveries){
+    const current=acceptedFractions.get(edge.id)?.ranges || [];
+    for(const [lo,hi,seen] of splitCoverage(from,to,current.toSorted((x,y)=>x[0]-y[0])))
+     if(!seen)creditRoad({edge,from:lo,to:hi});
+   }
+   let verifiedNew=0;
+   for(const {edge,ranges} of acceptedFractions.values()){
+    let end=-1;
+    for(const [lo,hi] of ranges.sort((a,b)=>a[0]-b[0])){
+     if(hi<=end)continue;
+     for(const [u,v,seen] of splitCoverage(Math.max(lo,end),hi,previousRoads.get(edge.id)||[]))
+      if(!seen)verifiedNew+=distance(edge.a,edge.b)*(v-u);
+     end=hi;
+    }
+   }
+   confidence.counts.verifiedNew=verifiedNew;
+   const display=[...novel.values(),...repeat.values()];
+   confidence.counts.provisionalDisplay=display.reduce((sum,part)=>
+    part.coverageState?sum+distance(part.a,part.b):sum,0);
+   if(confidence.counts.excluded)prepared.held.push({
+    reason:'station-parking-aisle',metres:confidence.counts.excluded
+   });
+  }
   if(pavementMetres)prepared.centrelinePromotions.push({kind:'pavement-ledger-projection',metres:pavementMetres});
   if(ownerExcludedMetres)
    prepared.held.push({reason:'owner-excluded-road',metres:ownerExcludedMetres});
@@ -2018,6 +2079,7 @@ const RouteLedCoverage=(()=>{
   return {novel:[...novel.values()],repeat:[...repeat.values()],next,held:prepared.held,
    centrelinePromotions:prepared.centrelinePromotions,roadEvidence:prepared.roadEvidence,links:prepared.links,accessLinks,
    reconciliation:{...unresolved,reason:"unsupported-surface-leg"},
+   ...(confidence?{confidence:confidence.counts}:{}),
    sourceSegments:(route?.parts||[]).reduce((sum,line)=>sum+Math.max(0,(line?.length||0)-1),0)};
  }
  function evidence(route){
