@@ -21,7 +21,10 @@ evidence-only journeys visible as a dashed trace. Neither an uncertainty
 layer nor its visibility changes verified mileage. Reference data is
 versioned and a reference change requires a fresh replay. Archive replacement
 and owner changes invalidate the chronological prefix. Previous coverage
-only classifies settled fractions. It never supplies journey evidence.
+only classifies settled fractions. It never supplies journey evidence. A
+replayed contribution replaces its old provisional representation after
+reference or archive invalidation. Unrelated journeys retain their source
+evidence in the diagnostic overlay.
 
 The replacement path requires complete supported extent apart from an
 independently withheld terminal. When direct attribution leaves unverified

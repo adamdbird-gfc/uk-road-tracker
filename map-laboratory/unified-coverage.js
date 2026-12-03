@@ -80,7 +80,8 @@ const UnifiedCoverage = (() => {
       const {corridor}=coverage;
       if(coverage.confidence)coverage.confidence.verifiedNew=corridor.uniqueNew;
       return {...coverage,
-        ...(plan?{exploration:{...plan.metrics,replacement:policy.direct}}:{}),
+        ...(plan||policy.terminalEvidence.length?{exploration:{...plan?.metrics,replacement:policy.direct,
+          terminalEvidenceMetres:policy.terminalEvidence.reduce((n,p)=>n+distance(p.a,p.b),0)}}:{}),
         attribution:{mode,referenceVersion:options.referenceVersion,provenance:options.provenance}};
     }
     return {apply};

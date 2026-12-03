@@ -69,3 +69,19 @@ test('a clearly extrapolated terminal fraction is retained as provisional withou
   const supported=plan(Logical.create(model),route([p(0),p(4),p(10)],[p(0),p(10)]),[street]);
   assert.equal(supported.metrics.unsupportedTerminalMetres,0);
 });
+
+test('observed terminal eligibility can preserve a split edited walk without reopening interior cuts',()=>{
+  const trace={...route([p(0),p(10),p(25)],[p(8),p(45)]),
+    parts:[[p(0),p(10),p(25)],[p(32),p(45)]],
+    removedEdges:[[p(25),p(32)]],corrected:true};
+  const prior=JSON.stringify(trace);
+  const policy=Exploration.choose(trace,null,0);
+  assert.equal(policy.direct,false);
+  assert.deepEqual(policy.route.parts,[[p(8),p(10),p(25)],[p(32),p(45)]]);
+  assert.equal(policy.terminalEvidence.length,1);
+  assert.deepEqual(policy.terminalEvidence[0].b,p(8));
+  assert.equal(policy.terminalEvidence[0].coverageState,'provisional');
+  assert.equal(JSON.stringify(trace),prior);
+  const authored={...trace,ownerRedraw:true};
+  assert.equal(Exploration.choose(authored,null,0).route,authored);
+});

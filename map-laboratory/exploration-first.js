@@ -185,36 +185,9 @@ const ExplorationFirst = (() => {
         // For a saved match whose starting (or ending) extrapolation lies
         // behind the first real fix, restrict verified extent to the fix.
         // The earlier matched geometry is still available as evidence.
-        if (fixes.length < 2 || !sections.length) return;
-        const ordered = reverse ? sections.toReversed() : sections;
-        const observed = reverse ? fixes.at(-1) : fixes[0];
-        const next = reverse ? fixes.at(-2) : fixes[1];
-        const first = reverse ? 'b' : 'a', last = reverse ? 'a' : 'b';
-        const origin = ordered[0][first], offset = distance(origin,observed);
-        if (offset < 5 || offset > 20) return;
-        let progress = 0;
-        const anchors = [];
-        for (const [index,item] of ordered.entries()) {
-          const a = item[first], b = item[last], length = distance(a,b);
-          if (progress > 26 || length > 35 || item.exclusion || item.incidentalRole) break;
-          const t = project(observed,a,b);
-          if (t >= 0 && t <= 1) {
-            const p = point(a,b,t);
-            if (distance(observed,p) <= 2.6) anchors.push({index,t,p,progress:progress+t*length});
-          }
-          progress += length;
-        }
-        if (!anchors.length || anchors.at(-1).progress - anchors[0].progress > 2.5) return;
-        const anchor = anchors[0];
-        const direction = ordered[anchor.index];
-        const a = direction[first], b = direction[last];
-        if (anchor.progress < 4 || distance(observed,next)<10 ||
-            project(next,a,b) <= anchor.t ||
-            distance(next,b) >= distance(next,a)) return;
-        for (let i=0;i<anchor.index;i++) {
-          const item=ordered[i];
-          if (item.choice?.axis.independent && item.choice.axis.label==='steps') return;
-        }
+        const result=observedBound(sections,fixes,reverse);
+        if(!result)return;
+        const {ordered,anchor,direction,first,last}=result;
         terminals.push({point:anchor.p, reverse});
         for (let i=0;i<anchor.index;i++) {
           const item=ordered[i];
@@ -286,6 +259,61 @@ const ExplorationFirst = (() => {
     }
     return {attribute};
   }
+  function observedBound(sections,fixes,reverse) {
+    if (fixes.length < 2 || !sections.length) return;
+    const ordered = reverse ? sections.toReversed() : sections;
+    const observed = reverse ? fixes.at(-1) : fixes[0];
+    const next = reverse ? fixes.at(-2) : fixes[1];
+    const first = reverse ? 'b' : 'a', last = reverse ? 'a' : 'b';
+    const origin = ordered[0][first], offset = distance(origin,observed);
+    if (offset < 5 || offset > 20) return;
+    let progress = 0;
+    const anchors = [];
+    for (const [index,item] of ordered.entries()) {
+      const a = item[first], b = item[last], length = distance(a,b);
+      if (progress > 26 || length > 35 || item.exclusion || item.incidentalRole) break;
+      const t = project(observed,a,b);
+      if (t >= 0 && t <= 1) {
+        const p = point(a,b,t);
+        if (distance(observed,p) <= 2.6) anchors.push({index,t,p,progress:progress+t*length});
+      }
+      progress += length;
+    }
+    if (!anchors.length || anchors.at(-1).progress - anchors[0].progress > 2.5) return;
+    const anchor = anchors[0];
+    const direction = ordered[anchor.index];
+    const a = direction[first], b = direction[last];
+    if (anchor.progress < 4 || distance(observed,next)<10 ||
+        project(next,a,b) <= anchor.t ||
+        distance(next,b) >= distance(next,a)) return;
+    if (ordered.slice(0,anchor.index).some(({choice})=>choice?.axis.independent&&choice.axis.label==='steps')) return;
+    return {ordered,anchor,direction,first,last};
+  }
+
+  function preserveEditedTerminals(route) {
+    const terminalEvidence=[];
+    if(!route.onFoot||!route.removedEdges?.length||route.ownerRedraw||route.reviewedRoute||
+       route.rail||route.railTransitions?.length||route.pairedWalk)return {route,direct:false,terminalEvidence};
+    const parts=route.parts.slice(),fixes=(route.recorded||[]).flat();
+    for(const reverse of [false,true]) {
+      const index=reverse?parts.length-1:0;
+      const line=parts[index]||[];
+      const sections=line.slice(1).map((b,i)=>({a:line[i],b}));
+      const result=observedBound(sections,fixes,reverse);
+      if(!result)continue;
+      const {ordered,anchor,direction,last}=result;
+      const suffix=[anchor.p,...ordered.slice(anchor.index).map(item=>item[last])];
+      if(suffix.length<2)continue;
+      parts[index]=reverse?suffix.toReversed():suffix;
+      for(const item of [...ordered.slice(0,anchor.index),{...direction,[last]:anchor.p}]) {
+        if(distance(item.a,item.b)<.03)continue;
+        terminalEvidence.push({...item,id:'exploration:edited-terminal:'+terminalEvidence.length,
+          coverageState:'provisional',coverageReason:'outside-observed-terminal-extent'});
+      }
+    }
+    return {route:terminalEvidence.length?{...route,parts}:route,direct:false,terminalEvidence};
+  }
+
   function trimTerminals(route, terminals) {
     if (!terminals.length || route.parts.length !== 1) return route;
     let line = route.parts[0].slice();
@@ -305,7 +333,7 @@ const ExplorationFirst = (() => {
   }
 
   function choose(route, plan, maximumUnresolvedFraction = .05) {
-    if (!plan) return {route, direct:false, terminalEvidence:[]};
+    if (!plan) return maximumUnresolvedFraction===0?preserveEditedTerminals(route):{route,direct:false,terminalEvidence:[]};
     const m = plan.metrics;
     if (m.sourceMetres && (m.provisionalMetres-m.unsupportedTerminalMetres) / m.sourceMetres <= maximumUnresolvedFraction)
       return {route,direct:true,terminalEvidence:[]};
