@@ -67,6 +67,8 @@ jobs:
         run: node --test map-laboratory/tests/route-led-cumulative.test.cjs
       - name: Verify canonical reference interval attribution safeguards
         run: node --test map-laboratory/tests/canonical-coverage.test.cjs
+      - name: Verify reference adequacy and confidence-led attribution
+        run: node --test map-laboratory/tests/reference-confidence.test.cjs
       - name: Verify cumulative ZIP replay and chronological navigation
         run: node map-laboratory/tests/progressive-zip-replay.test.cjs
       - name: Verify screenshot-visible Laboratory revision

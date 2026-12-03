@@ -40,7 +40,12 @@ def main():
                         help="Build enclosed station footprints for the existing tile directory")
     parser.add_argument("--driving", action="store_true",
                         help="Build a separate road tile set with direction and service roads")
+    parser.add_argument("--confidence", action="store_true",
+                        help="Retain eligibility metadata and requested tile footprint for the Lab confidence experiment")
     args = parser.parse_args()
+    if args.confidence and (args.driving or args.entrances_only or args.station_areas_only):
+        parser.error("--confidence requires a new surface reference pack")
+    requested, station_points = set(), {}
     tiles, sources, entrances = defaultdict(dict), [], {}
     station_areas = {}
     if args.station_areas_only:
@@ -52,6 +57,7 @@ def main():
         if checksum != expected:
             parser.error(f"SHA-256 mismatch for {filename}")
         wanted = set(cells((float(west), float(south)), (float(east), float(north))))
+        requested.update(wanted)
         reader = osmium.io.Reader(filename)
         with reader:
             timestamp = reader.header().get("osmosis_replication_timestamp")
@@ -91,15 +97,23 @@ def main():
                     if node.tags.get("entrance") == "exit":
                         entrances[node.id]["exitOnly"] = True
             continue
+        if args.confidence:
+            points = osmium.FileProcessor(filename).with_filter(osmium.filter.EntityFilter(osmium.osm.NODE))
+            for node in points:
+                if node.tags.get("railway") not in {"station", "halt", "train_station_entrance", "subway_entrance"}:
+                    continue
+                point = [node.lon, node.lat]
+                if any(cell in wanted for cell in cells(point, point)):
+                    station_points[node.id] = point
         for way in osmium.FileProcessor(filename).with_locations().with_filter(osmium.filter.EntityFilter(osmium.osm.WAY)):
             kind = way.tags.get("highway", "")
             if args.driving and not (ROAD.fullmatch(kind) or kind == "service"):
                 continue
-            if not args.driving and not ROAD.fullmatch(kind) and kind not in PATH:
+            if not args.driving and not ROAD.fullmatch(kind) and kind not in PATH and not (args.confidence and kind in {"service", "track"}):
                 continue
             if way.tags.get("area") == "yes":
                 continue
-            if (ROAD.fullmatch(kind) or args.driving) and way.tags.get("access") in {"private", "no"}:
+            if not args.confidence and (ROAD.fullmatch(kind) or args.driving) and way.tags.get("access") in {"private", "no"}:
                 continue
             if len(way.nodes) < 2 or not all(n.location.valid() for n in way.nodes):
                 continue
@@ -110,6 +124,11 @@ def main():
             tags = {key: way.tags[key] for key in ("name", "footway", "indoor", "layer", "bridge", "tunnel") if key in way.tags}
             if args.driving:
                 tags.update({key: way.tags[key] for key in ("junction", "oneway") if key in way.tags})
+            if args.confidence:
+                tags.update({key: way.tags[key] for key in (
+                    "access", "foot", "oneway:foot", "motor_vehicle", "bicycle",
+                    "service", "level", "junction", "oneway", "sidewalk",
+                ) if key in way.tags})
             feature = {"id": way.id, "kind": kind, "coords": coords,
                        "nodes": [node.ref for node in way.nodes], **tags}
             for cell in hits:
@@ -136,7 +155,11 @@ def main():
         key = f"{x}_{y}"
         keys.append(key)
         write_json(args.output / f"{key}.json.gz", [ways[wid] for wid in sorted(ways)], compressed=True)
+    extra = {"profile": "confidence-v1",
+             "requestedTiles": [f"{x}_{y}" for x, y in sorted(requested)],
+             "stations": [station_points[node] for node in sorted(station_points)]} if args.confidence else {}
     write_json(args.output / "index.json", {
+        **extra,
         "schema": 1, "cellsPerDegree": CELLS_PER_DEGREE, "tiles": keys,
         "attribution": "© OpenStreetMap contributors", "license": "ODbL-1.0", "sources": sources,
     })

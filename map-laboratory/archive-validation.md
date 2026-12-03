@@ -75,3 +75,66 @@ evidence before transferring rules that rely on those tags. Track confirmed
 unresolved gaps separately from missing evidence. Test the exact candidate
 source before signing an owner APK, then verify the package ID, increasing
 version code and established signer before in-place installation.
+
+## Reference confidence comparison
+
+The **Compare reference confidence** control replays the restored archive at
+the same selected journey, transport filter and zoom. Pause stops at the next
+journey boundary, and continued navigation reuses the completed prefix.
+**Return to LAB r504** replays the protected attribution. The Lab retains one
+set of chronological ledgers. The comparison applies to unedited saved walks
+and runs without a dedicated station transition. Owner redraws, recorded-only
+routes, other surface modes and rail retain r504 handling.
+
+A route section must have all local tiles within its inspection margin
+available in at least one versioned pack. This describes the extract and
+cannot establish that all real-world paths were mapped. An exact fallback
+fraction must match on direction, length and position, be eligible for public
+walking, and have genuine neighbouring topology. An incomplete, ineligible
+or ambiguous section retains its geometry as provisional display and earns no
+verified fractional mileage. The prototype measures traversed uncertainty
+and provisional display separately. Provisional display is not a unique
+length, including across different representations of the same route.
+
+An unnamed cycleway with an indistinguishable connected road alternative
+can lose verified confidence on sparse Timeline evidence. It remains visible
+as an ambiguous line. Tagged parking aisles are excluded from public credit
+only when the saved trace and the segment agree closely, a station is mapped
+nearby and no competing eligible match is supported. Explicit public foot
+access is preserved. The evidence view retains those movements.
+
+### Local replay
+
+Use Node 22+ and paired runs with identical inputs. Keep archive-derived
+output private. Set the environment variable ROADPRINTS_JOURNEY_OVERRIDE in
+all runs to apply a private exported diagnostics JSON for a newer revision.
+Its journey ID and start timestamp must match the archive.
+
+```sh
+ROADPRINTS_RECONCILE=1 node map-laboratory/tools/archive-audit.cjs PRIVATE.zip map-laboratory > r504.json
+ROADPRINTS_RECONCILE=1 ROADPRINTS_CONFIDENCE=preservation node map-laboratory/tools/archive-audit.cjs PRIVATE.zip map-laboratory > same-pins.json
+ROADPRINTS_RECONCILE=1 ROADPRINTS_CONFIDENCE=competing ROADPRINTS_REFERENCE_PACK=/path/to/pack node map-laboratory/tools/archive-audit.cjs PRIVATE.zip map-laboratory > expanded.json
+```
+
+Use the preservation mode with the expanded pack to isolate the reference
+effect. For the browser, serve the pack locally under
+`map-laboratory/reference-network/confidence-v1/` and add
+`?referencePack=expanded` to the Lab address. Requests use only public reference
+asset paths. The prototype does not fall back to live lookups.
+
+### Rebuild the experimental public pack
+
+Use the two extracts listed in the r9 index with their pinned SHA-256 values.
+These commands use two public rectangular areas and the same source snapshots
+as r9. The supplement includes access and service tags and mapped station
+points from those sources.
+
+```sh
+python3 scripts/build_lab_reference_tiles.py confidence-v1 --confidence \
+  --region kent.osm.pbf https://download.geofabrik.de/europe/united-kingdom/england/kent-latest.osm.pbf 95f7940ab8a873441fd59e0dbc1b46118ab4c78a6dc683e357b8d6bfac3f8a56 0.36 51.38 0.45999 51.47999 \
+  --region london.osm.pbf https://download.geofabrik.de/europe/united-kingdom/england/greater-london-latest.osm.pbf 38ac4610926d465a1cdedf70d7887b2d2f4bbd45d8b2d91a4bfcd4863f45885b -0.18 51.46 -0.08001 51.55999
+```
+
+Supplement index SHA-256 is
+`d4f3f7eec8af5ed06ed5bdf10488d0a07bdd6c8b33e91b88ddbc92bc537adb2a`.
+The isolated pack is supplied separately from the r9 and driving packs.

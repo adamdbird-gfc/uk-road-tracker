@@ -21,6 +21,8 @@ const reconstruct=journey=>({
 });
 const createHarness=new Function('zip','reconstruct','outage',`
  let diagnosticsZip=zip,diagnosticRoute=null,activeRouteReview=null,zipRouteCache=new Map(),busy=false,step=0,isolated=false,mode='routeLed';
+ let confidenceMode=false,pauseConfidenceReplay=false;
+ const confidenceFor=async()=>null;
  let data={journeys:Array.from({length:4},(_,i)=>['date'+i,'walk','walking',[],null])};
  let roads=[],roadIds=new Map(),cache=new Map(),messages=[];
  const RouteFirst={reconstruct};
