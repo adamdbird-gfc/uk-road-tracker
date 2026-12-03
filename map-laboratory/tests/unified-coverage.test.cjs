@@ -69,7 +69,7 @@ test('unkeyed evidence cannot award new credit, and an edit replay removes super
  const source={id:'synthetic-evidence',a:p(12),b:p(22)};
  const unresolved=apply(route('fallback',[],{source:[source]}));
  short(unresolved.corridor.uniqueNew,0);
- assert.equal(unresolved.novel[0].coverageState,'provisional');
+ assert.equal(unresolved.evidence[0].coverageState,'provisional');
  apply(route('direct',[span(centre,.12,.22)]));
  short(ledger.snapshot().unique,10);
  ledger.clear();
@@ -80,4 +80,31 @@ test('unkeyed evidence cannot award new credit, and an edit replay removes super
  const version=setup({...catalogue,referenceDigest:'4'.repeat(64)});
  short(version.ledger.snapshot().unique,0);
  assert.notEqual(version.ledger.snapshot().referenceDigest,ledger.snapshot().referenceDigest);
+});
+
+test('uncredited terminal extents are only shown on inspection',()=>{
+ const endpoint={coverageState:'provisional',coverageReason:'outside-observed-terminal-extent',a:p(1),b:p(2)};
+ const alternate={...endpoint,coverageState:'ambiguous',coverageReason:'competing-corridor'};
+ assert.equal(Unified.evidenceVisibility(endpoint,false,true),false);
+ assert.equal(Unified.evidenceVisibility(endpoint,true,false),true);
+ assert.equal(Unified.evidenceVisibility(alternate,false,true),true);
+ assert.equal(Unified.evidenceVisibility(alternate,false,false),false);
+ const rendered=setup().apply(route('fallback',[],{source:[endpoint,alternate]}));
+ assert.equal(rendered.novel.length,0);
+ assert.equal(rendered.evidence.length,2);
+ short(rendered.corridor.uniqueNew,0);
+});
+
+test('an edited trace holds conflicting ground-level frontage without flattening an elevated path',()=>{
+ const alternate={...pavement,id:'footway:7:8',a:p(0,16),b:p(100,16),ref:{kind:'footway'}};
+ const overpass={...nearBridge,a:p(0,17),b:p(100,17)};
+ const input=route('fallback',[span(centre,0,1),span(alternate,.2,.3),span(overpass,.2,.3)],{
+  editedRecorded:true,recorded:[Array.from({length:21},(_,index)=>p(index*5))]
+ });
+ const result=setup().apply(input);
+ assert(result.evidence.some(span=>span.coverageReason==='conflicts-with-owner-trace'));
+ assert(result.novel.some(span=>span.id.startsWith('public:footway:5:6')));
+ assert(!result.novel.some(span=>span.id.startsWith('public:footway:7:8')));
+ assert.equal(setup().apply({...input,editedRecorded:false}).evidence.length,0);
+ assert.equal(setup().apply({...input,spans:[span(alternate,.2,.3)]}).evidence.length,0);
 });

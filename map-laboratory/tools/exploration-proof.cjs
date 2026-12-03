@@ -20,7 +20,7 @@ async function checkpoint({metadata,source,coverage,physical,neighbourhoods,attr
   const j = metadata.archiveOrdinal;
   const selected = fixtures.has(j);
   const display = coverage.railDisplay || coverage;
-  const line = {j,mode:metadata.mode,novel:compact(display.novel)};
+  const line = {j,mode:metadata.mode,novel:compact([...(display.evidence||[]),...display.novel])};
   if (engine === 'corridor') line.confidenceNovel = compact((physical.railDisplay || physical).novel);
   if (selected) {
     Object.assign(line,{raw:source.recorded,saved:source.savedMatchParts || source.parts,

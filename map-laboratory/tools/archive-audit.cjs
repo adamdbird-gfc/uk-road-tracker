@@ -152,7 +152,7 @@ function assess(route, coverage, history) {
 }
 
 function reconcile(route, coverage) {
- const rendered = [...coverage.novel, ...coverage.repeat, ...segments(coverage.links),
+ const rendered = [...coverage.novel, ...coverage.repeat, ...(coverage.evidence||[]), ...segments(coverage.links),
   ...segments(coverage.accessLinks)];
  const index = new SegmentIndex();
  for (const edge of rendered) index.add(edge);
@@ -295,16 +295,18 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   if (reconcileOnly) {
    if (!hashes.has(mode)) hashes.set(mode,createHash('sha256'));
    hashes.get(mode).update(JSON.stringify([metadata.archiveOrdinal,source.parts,
-    coverage.novel,coverage.repeat,coverage.links,coverage.accessLinks,coverage.held]));
+    coverage.novel,coverage.repeat,coverage.evidence,coverage.links,coverage.accessLinks,coverage.held]));
    rows.push({zip:metadata.archiveOrdinal,mode,source:source.source,sourceType:source.sourceType,networkUnavailable:!!route.networkUnavailable,
     mileage:mileage?.classifiedMetres||mileage?.motorway?mileage:undefined,
     novel:metres(length(coverage.novel)),repeat:metres(length(coverage.repeat)),
     novelSections:coverage.novel.length,repeatSections:coverage.repeat.length,
     elapsedMs:metres(performance.now()-journeyStarted),
-    rendered:metres(length(coverage.novel)+length(coverage.repeat)),
+    rendered:metres(length(coverage.novel)+length(coverage.repeat)+length(coverage.evidence||[])),
+    ...(coverage.evidence?{evidence:metres(length(coverage.evidence)),
+     ambiguous:metres(length(coverage.evidence.filter(s=>s.coverageState==='ambiguous')))}:{}),
     sourceComponents:source.parts.length,provenance:source.provenance,
     geometryFingerprint:createHash('sha256').update(JSON.stringify(
-      [...coverage.novel,...coverage.repeat].map(({a,b})=>[a,b]))).digest('hex'),
+      [...coverage.novel,...coverage.repeat,...(coverage.evidence||[])].map(({a,b})=>[a,b]))).digest('hex'),
     pinnedWays: route.independentRoadReferences?.length || 0,
     confidence:coverage.confidence,corridor:coverage.corridor,exploration:coverage.exploration,referenceRevision:route.rail?.referenceRevision,
     ...(route.rail?{referenceLimited:route.referenceLimited,transport:route.rail.transport}:{}),

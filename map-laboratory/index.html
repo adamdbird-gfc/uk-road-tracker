@@ -2461,23 +2461,25 @@ if(diagnosticsZip){
    drawParts(step-1,step,()=>mode==='routeLed'&&diagnosticRoute?.reviewedLine?[diagnosticRoute.reviewedLine]:mode==='routeLed'?diagnosticRoute?.surfaceParts||diagnosticRoute?.parts:diagnosticRoute?.parts,'#7b8394',1.6);
    ctx.restore();
   }
-  const old=[],fresh=[],repeat=[],access=[],provisional=[],ambiguous=[],retained=[];
+  const old=[],fresh=[],repeat=[],access=[],provisional=[],ambiguous=[];
   for(let n=0;n<step;n++){
    if(!showsZipMode(n))continue;
    const attribution=mode==='routeLed'||diagnosticsZip.journeys[n]?.isRail?zipRouteLedCache.get(n):zipCoverageCache.get(n);
    if(!attribution)continue;
    const destination=n===step-1?fresh:old;
    const display=attribution.railDisplay||attribution;
-   const evidenceOnly=explorationMode&&!showEvidence&&
-    !display.novel.some(p=>!p.coverageState)&&!display.repeat.some(p=>!p.coverageState);
+   const evidenceOnly=explorationMode&&!display.novel.length&&!display.repeat.length;
    const drawPart=(part,target)=>{
     if(!inside(part.a,part.b))return;
     if(corridorMode&&part.corridorId)visibleCorridors.push(part);
-    const layer=part.coverageState?(evidenceOnly?retained:part.coverageState==='ambiguous'?ambiguous:provisional):target;
-    layer.push([part.a,part.b]);
+    if(part.coverageState){
+     if(UnifiedCoverage.evidenceVisibility(part,showEvidence,evidenceOnly))
+      (part.coverageState==='ambiguous'?ambiguous:provisional).push([part.a,part.b]);
+    }else target.push([part.a,part.b]);
    };
    for(const part of display.novel)drawPart(part,destination);
    for(const part of display.repeat)drawPart(part,repeat);
+   for(const part of display.evidence||[])drawPart(part,null);
    for(const line of attribution.accessLinks||[])
     for(let i=1;i<line.length;i++)if(inside(line[i-1],line[i]))access.push([line[i-1],line[i]]);
   }
@@ -2485,20 +2487,19 @@ if(diagnosticsZip){
    ctx.save();ctx.setLineDash([3,3]);stroke(access,'#64748b',3);ctx.restore();
   }
   stroke(old,'#151a21',3.5);stroke(fresh,'#ff4b55',4.4);stroke(repeat,'#16a34a',4.6);
-  if(retained.length){ctx.save();ctx.setLineDash([4,3]);stroke(retained,'#995905',3);ctx.restore();}
-  if(showEvidence)stroke(provisional,'#995905',3.8);
-  if(showEvidence&&ambiguous.length){
+  if(provisional.length){ctx.save();ctx.setLineDash([4,3]);stroke(provisional,'#995905',3.8);ctx.restore();}
+  if(ambiguous.length){
    ctx.save();ctx.setLineDash([4,3]);stroke(ambiguous,'#824add',4.2);ctx.restore();
   }
   if(corridorMode&&selectedCorridorId)
    stroke(visibleCorridors.filter(p=>p.corridorId===selectedCorridorId).map(p=>[p.a,p.b]),'#2157ac',5);
-  if(mode==='routeLed'){
+  if(mode==='routeLed'&&(!explorationMode||showEvidence)){
    ctx.save();ctx.setLineDash([3,3]);
    for(const line of zipRouteLedCache.get(step-1)?.links||[])
     stroke(line.slice(1).map((b,i)=>[line[i],b]).filter(([a,b])=>inside(a,b)),'#ff4b55',3);
    ctx.restore();
   }
-  if(diagnosticRoute?.rail?.ambiguous?.length){
+  if(diagnosticRoute?.rail?.ambiguous?.length&&(!explorationMode||showEvidence)){
    ctx.save();ctx.setLineDash([4,5]);
    drawParts(step-1,step,()=>diagnosticRoute.rail.ambiguous,'#9477ed',3.4);
    ctx.restore();
@@ -2776,7 +2777,7 @@ async function showZipJourney(n,keepViewport=false) {
    }
    const mileage=await zipRoadMileage(zipMileageLedger,route.roadMileageEvidence,routed);
    zipRouteLedCache.set(index,{corridor:display.corridor,confidence:display.confidence,novel:display.novel,
-    repeat:display.repeat,held:routed.held,railDisplay:routed.railDisplay,transport:routed.transport,
+    repeat:display.repeat,evidence:display.evidence,held:routed.held,railDisplay:routed.railDisplay,transport:routed.transport,
     centrelinePromotions:routed.centrelinePromotions,exploration:routed.exploration,roadEvidence:routed.roadEvidence,mileage,
     networkStatus:route.networkStatus,networkUnavailable:walkingRoute.networkUnavailable,links:routed.links,
     accessLinks:routed.accessLinks,reconciliation:routed.reconciliation});

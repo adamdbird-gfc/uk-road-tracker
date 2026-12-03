@@ -15,6 +15,67 @@ const UnifiedCoverage = (() => {
       family:rail?'rail':'surface',edgeId:edge.id,relations:edge.relations};
   }
 
+  function evidenceVisibility(part,enabled,evidenceOnly) {
+    return enabled||(evidenceOnly&&part.coverageReason!=='outside-observed-terminal-extent'&&
+      part.coverageReason!=='conflicts-with-owner-trace');
+  }
+
+  const vector=(a,b)=>[(b[0]-a[0])*111320*Math.cos(a[1]*Math.PI/180),(b[1]-a[1])*111320];
+  function projection(p,a,b) {
+    const [u,v]=vector(a,b),[x,y]=vector(a,p), t=(x*u+y*v)/(u*u+v*v);
+    return {t,offset:Math.hypot(x-limit(t)*u,y-limit(t)*v)};
+  }
+  function parallel(a,b,c,d) {
+    const [u,v]=vector(a,b),[x,y]=vector(c,d);
+    return Math.abs(u*x+v*y)>=.82*Math.hypot(u,v)*Math.hypot(x,y);
+  }
+  function localOwnerRuns(recorded) {
+    const runs=[];
+    let start=0;
+    for(let i=1;i<=recorded.length;i++){
+      const spacing=i<recorded.length?distance(recorded[i-1],recorded[i]):Infinity;
+      if(spacing>=1&&spacing<=12)continue;
+      if(i-start>=7)runs.push(recorded.slice(start,i));
+      start=i;
+    }
+    return runs;
+  }
+  function retainEditedFrontage(route,spans,evidence) {
+    if(!route.editedRecorded||route.ownerRedraw||route.reviewedRoute)return spans;
+    const recorded=route.recorded[0],runs=localOwnerRuns(recorded);
+    const accepted=spans.map(({edge,from,to})=>({
+      a:point(edge.a,edge.b,from),b:point(edge.a,edge.b,to),edge
+    }));
+    const ground=edge=>{
+      const {bridge,tunnel,layer,level,indoor}=edge.ref||{};
+      return (!bridge||bridge==='no')&&(!tunnel||tunnel==='no')&&
+        (!layer||layer==='0')&&(!level||level==='0')&&(!indoor||indoor==='no');
+    };
+    const observations=runs.flatMap(run=>{
+      const legs=run.slice(1).map((b,i)=>({a:run[i],b}));
+      const anchors=legs.filter(({a,b})=>accepted.some(p=>ground(p.edge)&&parallel(a,b,p.a,p.b)&&
+        projection(point(a,b,.5),p.a,p.b).offset<=3));
+      // Several anchored positions are needed before an edited run can
+      // contradict a saved frontage. Never introduce a replacement route.
+      return anchors.length>=3?legs:[];
+    });
+    if(!observations.length)return spans;
+    return spans.filter((span,i)=>{
+      const {edge,a,b}=accepted[i];
+      if(!edge.id.startsWith('footway:')||!ground(edge)||['crossing','sidewalk'].includes(edge.ref?.footway))return true;
+      const mid=point(a,b,.5);
+      if(recorded.some(p=>distance(mid,p)<=8)||observations.some(s=>projection(mid,s.a,s.b).offset<9))return true;
+      const alternative=observations.some(s=>{
+        const match=projection(mid,s.a,s.b);
+        return match.t>=0&&match.t<=1&&match.offset<=30&&parallel(a,b,s.a,s.b);
+      });
+      if(!alternative)return true;
+      evidence.push({a,b,id:`edited-frontage:${edge.id}:${span.from}:${span.to}`,
+        coverageState:'ambiguous',coverageReason:'conflicts-with-owner-trace'});
+      return false;
+    });
+  }
+
   function create(ledger, exploration, routeLed) {
     function claimsFor(spans, aliases) {
       const claims=[];
@@ -64,28 +125,34 @@ const UnifiedCoverage = (() => {
       // A mostly matched route can still have an interior coverage hole.
       // For replacement, allow only the deliberately withheld terminal.
       const policy=options.choose(route,plan,0);
-      let coverage;
+      let coverage,evidence;
       if(policy.direct) {
-        coverage=ledger.settle(plan.claims,plan.evidence,mode);
+        evidence=plan.evidence;
+        coverage=ledger.settle(plan.claims,[],mode);
       } else {
         const {spans,novel,repeat,...metadata}=routeLed.contributions(policy.route,{confidence});
         const aliases=route.onFoot&&!route.ownerRedraw&&!route.corrected&&!route.reviewedRoute&&
           !route.removedRoadIds?.size&&!route.removedEdges?.length;
         const railDisplay=physicalRailDisplay(spans);
-        const evidence=[...novel,...repeat].map(item=>item.coverageState?item:
+        evidence=[...novel,...repeat].map(item=>item.coverageState?item:
           {...item,coverageState:'provisional',coverageReason:'unkeyed-source-evidence'});
-        coverage=ledger.settle(claimsFor(spans,aliases),[...evidence,...policy.terminalEvidence],mode,
+        evidence.push(...policy.terminalEvidence);
+        const supported=retainEditedFrontage(route,spans,evidence);
+        coverage=ledger.settle(claimsFor(supported,aliases),[],mode,
           {...metadata,railDisplay});
       }
       const {corridor}=coverage;
-      if(coverage.confidence)coverage.confidence.verifiedNew=corridor.uniqueNew;
-      return {...coverage,
+      if(coverage.confidence){
+        coverage.confidence.verifiedNew=corridor.uniqueNew;
+        coverage.confidence.provisionalDisplay=evidence.reduce((n,s)=>n+distance(s.a,s.b),0);
+      }
+      return {...coverage,evidence,
         ...(plan||policy.terminalEvidence.length?{exploration:{...plan?.metrics,replacement:policy.direct,
           terminalEvidenceMetres:policy.terminalEvidence.reduce((n,p)=>n+distance(p.a,p.b),0)}}:{}),
         attribution:{mode,referenceVersion:options.referenceVersion,provenance:options.provenance}};
     }
     return {apply};
   }
-  return {create,physicalAxis};
+  return {create,physicalAxis,evidenceVisibility};
 })();
 if(typeof module!=='undefined')module.exports=UnifiedCoverage;

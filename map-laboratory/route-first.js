@@ -219,11 +219,11 @@ const RouteFirst = (() => {
     // A partly redrawn trace can still contain long original gaps. Without
     // edit boundaries, replacing its entire match would discard valid legs.
     const importedCount = journey.capture_quality?.gps_points;
-    const redrawn = foot && journey.source?.type === 'timeline_import' &&
+    const editedRecorded = foot && journey.source?.type === 'timeline_import' &&
       journey.revision > 1 && removedRoadIds.size > 0 && !corrected &&
       recorded.length === 1 && Number.isSafeInteger(importedCount) && importedCount >= 2 &&
-      recorded[0].length >= importedCount + 3 &&
-      recorded[0].every((p, i, line) => !i || distance(line[i - 1], p) <= 500);
+      recorded[0].length >= importedCount + 3;
+    const redrawn = editedRecorded && recorded[0].every((p, i, line) => !i || distance(line[i - 1], p) <= 500);
     if (redrawn) return {
       parts: recorded, recorded, savedMatchParts: parts, refs: [], onFoot: true,
       corrected: true, ownerRedraw: true, source: 'owner redraw', sourceType: journey.source.type,
@@ -248,7 +248,7 @@ const RouteFirst = (() => {
     const roadSteps = drive ? features(journey.processing_result?.road_geojson)
       .filter(feature => Number.isFinite(feature?.properties?.distance_m) && feature.properties.distance_m > 0)
       .flatMap(feature => lines(feature.geometry)) : [];
-    return {parts: output, savedMatchParts: parts, recorded, refs, ...roadEdits, onFoot: foot, corrected, source: 'saved match',
+    return {parts: output, savedMatchParts: parts, recorded, refs, ...roadEdits, editedRecorded, onFoot: foot, corrected, source: 'saved match',
       sourceType: journey.source?.type, roadSteps, projected, joins, ...(removedEdges.length ? {removedEdges} : {})};
   }
 

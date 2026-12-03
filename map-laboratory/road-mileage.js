@@ -124,7 +124,7 @@ const RoadMileage=(()=>{
    const motorway={newSections:0,repeatedSections:0,classifiedMetres:0};
    const coveredAnchors=new Map();
    if(!eligible?.length)return totals;
-   const travelled=index([...coverage.novel,...coverage.repeat].filter(v=>length(v.a,v.b)>.1)
+   const travelled=index([...coverage.novel,...coverage.repeat,...(coverage.evidence||[])].filter(v=>length(v.a,v.b)>.1)
     .map(v=>[v.a,v.b]),'matched');
    for(const rows of Map.groupBy(eligible,row=>row.type+':'+row.region+':'+row.properties.road_ref).values()){
     const [{type,region,properties:{road_ref:ref}}]=rows;
