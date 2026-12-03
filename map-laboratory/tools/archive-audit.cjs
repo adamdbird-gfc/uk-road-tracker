@@ -184,7 +184,7 @@ function reconcile(route, coverage) {
 }
 
 async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOnly = false, {
- confidenceMode = 'baseline', supplementRoot = null, checkpoint = null, journeyOverride = null, corridorCatalogue = null
+ confidenceMode = 'baseline', supplementRoot = null, checkpoint = null, journeyOverride = null, corridorCatalogue = null, throughOrdinal = Infinity, isolatedOrdinals = null, exploration = false
 } = {}) {
  const local = file => require(path.join(labRoot, file + '.js'));
  const [bulk, routeFirst, network, rail, routeLed] =
@@ -229,6 +229,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   logical=local('logical-corridors').create(JSON.parse(text));
   logical.initializationMs=performance.now()-started;
  }
+ const direct = exploration && local('exploration-first').create(logical);
  let ledger = routeLed.createLedger();
  const history = new Map(), rows = [], groups = new Map();
  const hashes = new Map();
@@ -257,6 +258,8 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
    drivingReferences: drive?.refs, roadMileageEvidence:roadMileage?.evidence(journey), networkUnavailable: !!(pinned.unavailable || drive?.unavailable)}, zip.journeys[index]);
  }
  for(const [index, metadata] of zip.journeys.entries()) {
+  if (metadata.archiveOrdinal > throughOrdinal) break;
+  if (isolatedOrdinals && !isolatedOrdinals.has(metadata.archiveOrdinal)) continue;
   if(process.env.ROADPRINTS_AUDIT_PROGRESS && index % 100 === 0)
    process.stderr.write(`Audited ${index} / ${zip.journeys.length} journeys\n`);
   const journeyStarted = performance.now();
@@ -268,11 +271,12 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
    if (supplement) neighbourhoods.push(await supplement.neighbourhood(route, route.independentRoadReferences));
   }
   const assessConfidence = neighbourhoods.length ? confidence.create(route, neighbourhoods, confidenceMode === 'competing') : null;
-  const physical = routeLed.accumulate(ledger, route, {confidence: assessConfidence});
-  ledger = physical.next;
-  const mileage = await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,physical);
-  const coverage = logical?.apply(physical,route,metadata.mode) || physical;
-  if(checkpoint)await checkpoint({index,metadata,source,route,coverage,neighbourhoods});
+  const attribution = direct && assessConfidence && direct.attribute(route, assessConfidence, metadata.mode);
+  const physical = attribution ? null : routeLed.accumulate(ledger, route, {confidence: assessConfidence});
+  if (physical) ledger = physical.next;
+  const mileage = physical && await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,physical);
+  const coverage = attribution?.accept() || logical?.apply(physical,route,metadata.mode) || physical;
+  if (checkpoint) await checkpoint({index,metadata,source,route,coverage,neighbourhoods,attribution});
   const mode = metadata.mode || 'unknown';
   if (reconcileOnly) {
    if (!hashes.has(mode)) hashes.set(mode,createHash('sha256'));
@@ -288,7 +292,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
     geometryFingerprint:createHash('sha256').update(JSON.stringify(
       [...coverage.novel,...coverage.repeat].map(({a,b})=>[a,b]))).digest('hex'),
     pinnedWays: route.independentRoadReferences?.length || 0,
-    confidence:coverage.confidence,corridor:coverage.corridor,referenceRevision:route.rail?.referenceRevision,
+    confidence:coverage.confidence,corridor:coverage.corridor,exploration:coverage.exploration,referenceRevision:route.rail?.referenceRevision,
     ...(route.rail?{referenceLimited:route.referenceLimited,transport:route.rail.transport}:{}),
     reconciliation:route.rail ? {...route.rail.counts,
      correctedComponents:route.rail.parts.length, canonicalComponents:topology(coverage).components} :

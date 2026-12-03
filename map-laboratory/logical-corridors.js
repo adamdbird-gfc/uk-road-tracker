@@ -95,7 +95,38 @@ const LogicalCorridors=(()=>{
     function apply(coverage,route,mode){
       if(!route.onFoot||route.rail||route.ownerRedraw||route.corrected||route.removedEdges?.length||
          route.removedRoadIds?.size||route.reviewedRoute)return coverage;
-      const novel=[],repeat=[],walk=new Map();
+      return attribute(coverage, mode, (record, novel, repeat, metrics) => {
+        function project(part,target){
+          const match=pattern.exec(part.id), axis=match?.[1]==='road'&&axes.get(match[2]);
+          if(axis){
+            const endpoints=projectedEndpoints(part,axis);
+            if(endpoints&&record(axis,...endpoints))return;
+          }
+          const foot=match?.[1]==='footway'&&sources.get(match[2]);
+          const endpoints=foot&&projectedEndpoints(part,foot);
+          const hits=endpoints?[{source:foot,start:0,end:1,from:endpoints[0],to:endpoints[1]}]:locateSaved(part);
+          const projected=[];
+          for(const {source,start,end,from,to} of hits)for(const alias of source.spans){
+            const lo=Math.max(Math.min(from,to),alias.start),hi=Math.min(Math.max(from,to),alias.end);
+            if(hi-lo<=epsilon)continue;
+            const at=t=>alias.from+(alias.to-alias.from)*(t-alias.start)/(alias.end-alias.start);
+            const u=start+(end-start)*(lo-from)/(to-from),v=start+(end-start)*(hi-from)/(to-from);
+            if(record(alias.axis,at(from<to?lo:hi),at(from<to?hi:lo)))projected.push([u,v]);
+          }
+          if(!projected.length){target.push(part);return;}
+          const length=distance(part.a,part.b), portions=union(projected);
+          metrics.sourceAxes++;
+          metrics.mappedMetres+=portions.reduce((n,[a,b])=>n+(b-a)*length,0);
+          for(const [from,to,used] of difference([[0,1]],portions))if(!used&&(to-from)*length>1e-4)
+            target.push({...part,id:part.id+'@'+from+'-'+to,a:point(part.a,part.b,from),b:point(part.a,part.b,to)});
+        }
+        for(const part of coverage.novel)project(part,novel);
+        for(const part of coverage.repeat)project(part,repeat);
+      });
+    }
+    function attribute(coverage,mode,collect){
+      const novel=[],repeat=[];
+      const walk=new Map();
       const metrics={mappedMetres:0,projectedMetres:0,duplicateMetres:0,uniqueNew:0,modeNew:0,sourceAxes:0,logicalCorridors:0};
       function record(axis,from,to){
         const length=Math.abs(to-from)*axis.metres;
@@ -107,40 +138,15 @@ const LogicalCorridors=(()=>{
         metrics.projectedMetres+=length;
         return true;
       }
-      function project(part,target){
-        const match=pattern.exec(part.id), axis=match?.[1]==='road'&&axes.get(match[2]);
-        if(axis){
-          const endpoints=projectedEndpoints(part,axis);
-          if(endpoints&&record(axis,...endpoints))return;
-        }
-        const foot=match?.[1]==='footway'&&sources.get(match[2]);
-        const endpoints=foot&&projectedEndpoints(part,foot);
-        const hits=endpoints?[{source:foot,start:0,end:1,from:endpoints[0],to:endpoints[1]}]:locateSaved(part);
-        const projected=[];
-        for(const {source,start,end,from,to} of hits)for(const alias of source.spans){
-          const lo=Math.max(Math.min(from,to),alias.start),hi=Math.min(Math.max(from,to),alias.end);
-          if(hi-lo<=epsilon)continue;
-          const at=t=>alias.from+(alias.to-alias.from)*(t-alias.start)/(alias.end-alias.start);
-          const u=start+(end-start)*(lo-from)/(to-from),v=start+(end-start)*(hi-from)/(to-from);
-          if(record(alias.axis,at(from<to?lo:hi),at(from<to?hi:lo)))projected.push([u,v]);
-        }
-        if(!projected.length){target.push(part);return;}
-        const length=distance(part.a,part.b), portions=union(projected);
-        metrics.sourceAxes++;
-        metrics.mappedMetres+=portions.reduce((n,[a,b])=>n+(b-a)*length,0);
-        for(const [from,to,used] of difference([[0,1]],portions))if(!used&&(to-from)*length>1e-4)
-          target.push({...part,id:part.id+'@'+from+'-'+to,a:point(part.a,part.b,from),b:point(part.a,part.b,to)});
-      }
-      for(const part of coverage.novel)project(part,novel);
-      for(const part of coverage.repeat)project(part,repeat);
+      collect(record,novel,repeat,metrics);
       let within=0;
       const touched=new Set();
       for(const [k,{axis,ranges,direction}] of walk){
-        const spans=union(ranges),old=state.get(k)||{all:[],modes:new Map(),direction:new Map()};
+        const spans=union(ranges),old=state.get(k)||{axis,all:[],modes:new Map(),direction:new Map()};
         const modal=old.modes.get(mode)||[], metres=(a,b)=>(b-a)*axis.metres;
         within+=spans.reduce((n,[a,b])=>n+metres(a,b),0);
         for(const [a,b,seen] of difference(spans,old.all)){
-          const line={id:axis.id+'@'+axis.key+':'+a.toFixed(7)+':'+b.toFixed(7),corridorId:axis.id,
+          const line={id:axis.id+'@'+axis.key+':'+a.toFixed(7)+':'+b.toFixed(7),corridorId:axis.independent?undefined:axis.id,
             corridorLabel:axis.label,a:point(axis.a,axis.b,a),b:point(axis.a,axis.b,b),
             modes:[mode],directions:[...direction].sort()};
           if(seen)repeat.push(line);
@@ -162,7 +168,7 @@ const LogicalCorridors=(()=>{
       let unique=0;
       const modeMetres={};
       const rows=[...state].sort(([a],[b])=>a.localeCompare(b)).map(([key,entry])=>{
-        const axis=axes.get(key),length=ranges=>ranges.reduce((n,[a,b])=>n+(b-a)*axis.metres,0);
+        const axis=entry.axis,length=ranges=>ranges.reduce((n,[a,b])=>n+(b-a)*axis.metres,0);
         unique+=length(entry.all);
         for(const [mode,ranges] of entry.modes)modeMetres[mode]=(modeMetres[mode]||0)+length(ranges);
         return [axis.id,key,entry.all,Object.fromEntries([...entry.modes].sort()),
@@ -171,7 +177,16 @@ const LogicalCorridors=(()=>{
       return {version:data.version,referenceDigest:data.referenceDigest,corridors:new Set(rows.map(row=>row[0])).size,
         unique,modeMetres,rows};
     }
-    return {apply,snapshot,clear:()=>state.clear()};
+    function settle(claims,evidence,mode){
+      return attribute({novel:[],repeat:[],links:[],accessLinks:[],held:[]},mode,(record,novel,repeat,metrics)=>{
+        novel.push(...evidence);
+        for(const {axis,from,to,sourceMetres} of claims)if(record(axis,from,to)){
+          metrics.mappedMetres+=sourceMetres;
+          metrics.sourceAxes++;
+        }
+      });
+    }
+    return {apply,settle,axes,sources,snapshot,clear:()=>state.clear()};
   }
   return {create,union};
 })();
