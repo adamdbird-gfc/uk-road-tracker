@@ -27,12 +27,12 @@
 <script src="independent-road-network.js?rev=confidence-1"></script>
 <script src="reference-confidence.js?rev=exploration-1"></script>
 <script src="route-led-coverage.js?rev=unified-1"></script>
-<script src="logical-corridors.js?rev=unified-1"></script>
-<script src="unified-coverage.js?rev=unified-1"></script>
+<script src="logical-corridors.js?rev=unified-transport-1"></script>
+<script src="unified-coverage.js?rev=unified-transport-1"></script>
 <script src="exploration-first.js?rev=exploration-1"></script>
-<script src="road-mileage.js?rev=504"></script>
+<script src="road-mileage.js?rev=unified-transport-1"></script>
 <script src="rail-transition.js?rev=504"></script>
-<script src="rail-coverage.js?rev=504"></script>
+<script src="rail-coverage.js?rev=unified-transport-1"></script>
 <script>
 'use strict';
 const $=x=>document.getElementById(x),D=Math.PI/180,M=111320;
@@ -2467,7 +2467,7 @@ if(diagnosticsZip){
    const attribution=mode==='routeLed'||diagnosticsZip.journeys[n]?.isRail?zipRouteLedCache.get(n):zipCoverageCache.get(n);
    if(!attribution)continue;
    const destination=n===step-1?fresh:old;
-   const display=attribution.railDisplay||attribution;
+   const display=(!explorationMode||isolated)&&attribution.railDisplay||attribution;
    const evidenceOnly=explorationMode&&!display.novel.length&&!display.repeat.length;
    const drawPart=(part,target)=>{
     if(!inside(part.a,part.b))return;

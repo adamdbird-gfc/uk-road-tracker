@@ -57,11 +57,11 @@ const RoadMileage=(()=>{
    const from=(start-first)/(last-first),to=(end-first)/(last-first);
    const p=length(point(a,b,start),point(axis.a,axis.b,from));
    const q=length(point(a,b,end),point(axis.a,axis.b,to));
-   if(Math.max(p,q)<=tolerance)out.push({axis,start,end,from,to,offset:(p+q)/2});
+   if(Math.max(p,q)<=tolerance)out.push({axis,start,end,from,to,offset:(p+q)/2,maxOffset:Math.max(p,q)});
   }
   return out;
  }
- function motorwayCorridor(ways,label){
+ function directedCorridor(ways,label){
   const grid=new Map(), links=new Map(), ends=new Map(), edges=[];
   const addEnd=(node,id,incoming)=>{
    if(!ends.has(node))ends.set(node,[]);
@@ -146,10 +146,16 @@ const RoadMileage=(()=>{
    const preferred=uniqueSpans(labels,0,1,.15);
    const hits=[];
    for(const {axis,start,end} of preferred){
-    const {reference,kind,id,label}=axis;
-    if(!reference)continue;
-    for(const hit of uniqueSpans(overlapping(a,b,reference,kind==='motorway'?2:14,.992),start,end)){
-     if(kind!=='motorway'){
+    const {reference,directed,kind,id,label}=axis;
+    // Where the directed public graph has a plausible road, that graph
+    // decides the identity. An unclear carriageway stays evidence-only.
+    const nearby=directed&&overlapping(a,b,directed,18,.992)
+     .filter(hit=>hit.start<end&&hit.end>start);
+    const useDirected=nearby?.length;
+    const candidates=useDirected?nearby.filter(hit=>hit.maxOffset<=2):
+     reference?overlapping(a,b,reference,14,.992):[];
+    for(const hit of uniqueSpans(candidates,start,end)){
+     if(!useDirected){
       hits.push({...hit,axis:{...hit.axis,id,key:'road:os:'+hit.axis.id,label,family:'road',roadClass:'A-road'}});
       continue;
      }
@@ -161,7 +167,7 @@ const RoadMileage=(()=>{
       const [u,v]=hit.from<hit.to?[first,last]:[last,first];
       const axis=alias.axis;
       hits.push({axis:{id:axis.id,key:axis.key,a:axis.a,b:axis.b,metres:axis.metres,
-       label:axis.label,family:axis.family,roadClass:'motorway'},start:source(u),end:source(v),
+       label:axis.label,family:axis.family,roadClass:kind},start:source(u),end:source(v),
        from:axisFraction(alias,u),to:axisFraction(alias,v)});
      }
     }
@@ -178,7 +184,7 @@ const RoadMileage=(()=>{
    }
    let cursor=0;
    const preserve=end=>{
-    if((end-cursor)*metres>.0001)evidence.push({...part,a:point(a,b,cursor),b:point(a,b,end),
+    if((end-cursor)*metres>.0001)evidence.push({...part,a:point(a,b,cursor),b:point(a,b,end),coverageState:'provisional',
      coverageReason:'corridor-identity-unverified'});
    };
    for(const {axis,start,end,from,to} of hits.sort((a,b)=>a.start-b.start)){
@@ -256,8 +262,30 @@ const RoadMileage=(()=>{
  }
  function create(request=fetch){
   const cache=new Map();
-  let motorways,motorwayWays;
-  const motorwayAxes=new Map();
+  let motorways;
+  const tiles=new Map(),directedAxes=new Map();
+  function retain(cache,key,value,limit){
+   cache.delete(key);
+   cache.set(key,value);
+   if(cache.size>limit)cache.delete(cache.keys().next().value);
+   return value;
+  }
+  async function directedReference(region,ref){
+   const qualified=region+':'+ref;
+   if(directedAxes.has(qualified))return retain(directedAxes,qualified,directedAxes.get(qualified),32);
+   const bucket=(Number(ref.match(/\d+/)[0])+(ref.startsWith('M')?32:0))%64,key=region+'-'+bucket;
+   const source=retain(tiles,key,tiles.get(key)||request('./reference-network/driving-corridors-v1/'+key+'.json.gz',
+    {signal:AbortSignal.timeout(5000)}).then(async response=>{
+     if(!response.ok)return null;
+     const bytes=await response.arrayBuffer(),header=new Uint8Array(bytes,0,2);
+     const body=new Response(bytes);
+     const data=await (header[0]===31&&header[1]===139?
+      new Response(body.body.pipeThrough(new DecompressionStream('gzip'))):body).json();
+     return data.version===1&&data.source==='OpenStreetMap contributors'?data.roads:null;
+    }).catch(()=>null),12);
+   const ways=(await source)?.[qualified];
+   return retain(directedAxes,qualified,ways?directedCorridor(ways,qualified):null,32);
+  }
   async function reference(ref){
    let pending=cache.get(ref);
    if(pending)cache.delete(ref);
@@ -336,22 +364,12 @@ const RoadMileage=(()=>{
    const classified=new Map();
    for(const rows of Map.groupBy(route.roadMileageEvidence||[],row=>row.type+':'+row.region+':'+row.properties.road_ref).values()){
     const [{type:kind,region,properties:{road_ref:label}}]=rows;
-    let grid;
-    if(kind==='motorway'){
-     motorwayWays??=request('./reference-network/motorway-corridors-v1.json.gz',{signal:AbortSignal.timeout(5000)})
-      .then(async response=>{
-       if(!response.ok)return null;
-       const data=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();
-       return data.version===1&&data.source==='OpenStreetMap contributors'?data.roads:null;
-      }).catch(()=>null);
-     const qualified=region+':'+label,ways=(await motorwayWays)?.[qualified];
-     if(ways&&!motorwayAxes.has(qualified))motorwayAxes.set(qualified,motorwayCorridor(ways,qualified));
-     grid=motorwayAxes.get(qualified);
-    }else grid=await reference(label);
+    const directed=await directedReference(region,label);
+    const grid=kind==='A-road'?await reference(label):null;
     const id='road:'+kind+':'+region+':'+label;
     for(const {geometry:{coordinates}} of rows)for(let i=1;i<coordinates.length;i++){
      const a=coordinates[i-1],b=coordinates[i],metres=length(a,b);
-     if(metres>=.1&&metres<=5000)insert(classified,{a,b,metres,id,label,reference:grid,kind});
+     if(metres>=.1&&metres<=5000)insert(classified,{a,b,metres,id,label,reference:grid,directed,kind});
     }
    }
    const local=localRoads(route.drivingReferences);
@@ -359,6 +377,6 @@ const RoadMileage=(()=>{
   };
   return legacy;
  }
- return {create,evidence,motorwayCorridor};
+ return {create,evidence};
 })();
 if(typeof module!=='undefined')module.exports=RoadMileage;

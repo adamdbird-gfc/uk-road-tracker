@@ -108,3 +108,9 @@ test('an edited trace holds conflicting ground-level frontage without flattening
  assert.equal(setup().apply({...input,editedRecorded:false}).evidence.length,0);
  assert.equal(setup().apply({...input,spans:[span(alternate,.2,.3)]}).evidence.length,0);
 });
+
+
+test('unverified driving stays visible without restoring excluded terminal geometry',()=>{
+ assert.equal(Unified.evidenceVisibility({coverageReason:'corridor-identity-unverified'},false,false),true);
+ assert.equal(Unified.evidenceVisibility({coverageReason:'outside-observed-terminal-extent'},false,true),false);
+});

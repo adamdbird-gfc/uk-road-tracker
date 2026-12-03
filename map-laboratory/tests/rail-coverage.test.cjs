@@ -330,3 +330,25 @@ test('national corridor mileage shares partial reverse traversal when segment bo
  assert.deepEqual(partitioned.next.roads,reverse.next.roads);
  assert(credit(reverse.next,spans(-6,0,1)).novel.length>0);
 });
+
+test('adjacent same-line tracks reach one stable ledger key while independent routes stay separate',()=>{
+ const data=Rail.index({
+  revision:'synthetic',stations:[],axes:{},
+  nodes:[0,8,16,21,24].flatMap(y=>[0,50,100,150].map(x=>point(x,y))),
+  nodeIds:Array.from({length:20},(_,i)=>i+100),
+  ways:{1:['Running line','SH','rail',[],false],2:['Running line','SH','rail',[],false],
+   3:['Running line','SH','rail',[],false],4:['Branch','BR','rail',[],false],
+   5:['Running line tunnel','SH','rail',[],false]},
+  edges:[1,2,3,4,5].flatMap((way,n)=>[0,1,2].map(i=>[
+   -1-n*3-i,way,n*4+i,n*4+i+1,Number(way===5),null]))
+ });
+ const middle=way=>[...data.edges.values()].find(edge=>edge.wayId===way&&edge.u%4===1);
+ const original=middle(1),parallel=middle(3),branch=middle(4),tunnel=middle(5);
+ const spans=Rail.nationalCorridorSpans(data,[parallel,.8,.2],true);
+ assert.equal(spans.length,1);
+ assert.equal(spans[0].edge,original);
+ assert(Math.abs(spans[0].from-.8)<.0001&&Math.abs(spans[0].to-.2)<.0001);
+ assert(spans[0].track.every(p=>p[1]===point(0,16)[1]));
+ assert.equal(Rail.nationalCorridorSpans(data,[branch,0,1],true)[0].edge,branch);
+ assert.equal(Rail.nationalCorridorSpans(data,[tunnel,0,1],true)[0].edge,tunnel);
+});

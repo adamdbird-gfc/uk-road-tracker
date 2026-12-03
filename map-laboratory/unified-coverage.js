@@ -16,7 +16,8 @@ const UnifiedCoverage = (() => {
   }
 
   function evidenceVisibility(part,enabled,evidenceOnly) {
-    return enabled||(evidenceOnly&&part.coverageReason!=='outside-observed-terminal-extent'&&
+    return enabled||part.coverageReason==='corridor-identity-unverified'||
+      (evidenceOnly&&part.coverageReason!=='outside-observed-terminal-extent'&&
       part.coverageReason!=='conflicts-with-owner-trace');
   }
 

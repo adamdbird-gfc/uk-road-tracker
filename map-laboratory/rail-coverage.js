@@ -87,7 +87,7 @@ const RailCoverage = (() => {
  // National tiles retain individual track IDs. Share only the portion
  // within one sustained, same-grade parallel corridor. Keep the travelled
  // track for rendering and route selection. Exact existing aliases win.
- function nationalCorridorSpans(graph, leg, reconcile = false) {
+ function nationalCorridorSpans(graph, leg, reconcile = false, anchor = null) {
   const [edge,from,to]=leg;
   const original=canonical(graph,leg);
   if(edge.physical>=0||original.edge!==edge||!edge.wayId||edge.crossover||edge.length<3)
@@ -100,7 +100,7 @@ const RailCoverage = (() => {
   const mid=point(a,b,.5);
   for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile?13:7))){
    const sameLine=reconcile&&edge.ref&&axis.ref===edge.ref&&axis.kind===edge.kind;
-   if((axis.physical>=0&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
+   if((anchor&&!sameLine)||(axis.physical>=0&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
       axis.tunnel!==edge.tunnel||(edge.ref&&axis.ref&&edge.ref!==axis.ref))continue;
    const [u,v]=vector(axis.a,axis.b);
    if(Math.abs(x*u+y*v)<.992*Math.sqrt(den)*Math.hypot(u,v))continue;
@@ -111,6 +111,8 @@ const RailCoverage = (() => {
    const offsetStart=metres(point(a,b,start),point(axis.a,axis.b,tf));
    const offsetEnd=metres(point(a,b,end),point(axis.a,axis.b,tt));
    if(Math.max(offsetStart,offsetEnd)>(sameLine?12:6)||Math.min(offsetStart,offsetEnd)<.7)continue;
+   if(anchor&&[point(axis.a,axis.b,tf),point(axis.a,axis.b,tt)]
+    .some(p=>projection(p,anchor.a,anchor.b).offset>18))continue;
    corridors.push({axis,start,end,tf,tt,length:(end-start)*edge.length,
     offset:(offsetStart+offsetEnd)/2});
   }
@@ -146,8 +148,17 @@ const RailCoverage = (() => {
    const t=at=>tf+(tt-tf)*(at-start)/(end-start);
    const selected=reconcile?canonical(graph,[axis,t(spanStart),t(spanEnd)]):
     {edge:axis,from:t(spanStart),to:t(spanEnd)};
-   result.push({...selected,
-    track:[point(a,b,spanStart),point(a,b,spanEnd)]});
+   const track=[point(a,b,spanStart),point(a,b,spanEnd)];
+   // Multi-track lines must reach the same final key even if one track is
+   // only directly adjacent to another non-canonical track.
+   if(reconcile&&edge.ref&&edge.ref===axis.ref&&selected.edge===axis&&selected.from!==selected.to){
+    for(const next of nationalCorridorSpans(graph,[axis,selected.from,selected.to],true,anchor||edge)){
+     const display=p=>point(track[0],track[1],Math.max(0,Math.min(1,projection(p,
+      point(axis.a,axis.b,selected.from),point(axis.a,axis.b,selected.to)).t)));
+     result.push({...next,track:next.track?next.track.map(display):
+      [next.from,next.to].map(t=>point(track[0],track[1],(t-selected.from)/(selected.to-selected.from)))});
+    }
+   }else result.push({...selected,track});
    cursor=spanEnd;
   }
   if(cursor<hi)result.push({edge,from:cursor,to:hi,track:null});
