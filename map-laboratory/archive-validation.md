@@ -99,8 +99,8 @@ length, including across different representations of the same route.
 An unnamed cycleway with an indistinguishable connected road alternative
 can lose verified confidence on sparse Timeline evidence. It remains visible
 as an ambiguous line. Tagged parking aisles are excluded from public credit
-only when the saved trace and the segment agree closely, a station is mapped
-nearby and no competing eligible match is supported. Explicit public foot
+only when the aisle forms a single terminal run of the saved route, a station is mapped
+nearby, geometry agrees closely and no competing eligible match is supported. Explicit public foot
 access is preserved. The evidence view retains those movements.
 
 ### Local replay

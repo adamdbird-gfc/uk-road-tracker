@@ -120,6 +120,21 @@ const ReferenceConfidence = (() => {
     const profiles = neighbourhoods.map(set => set.profile);
     const stations = neighbourhoods.flatMap(set => set.stations || []);
     const counts = {profiles, sections: {}, recovered: 0, excluded: 0, ambiguous: 0};
+    const terminalParking = new Map();
+    function endsInParking(ref) {
+      if (terminalParking.has(ref.id)) return terminalParking.get(ref.id);
+      const line = route.parts?.length === 1 ? route.parts[0] : [];
+      const path = ref.coords;
+      // A mapped aisle can still serve a public through-walk. Prefer the
+      // credible display if it is used inside the retained route, or if
+      // the same aisle is revisited after leaving it.
+      const onAisle = line.map(p => path.slice(1).some((b, i) => project(p, path[i], b).offset <= .85));
+      const runs = onAisle.reduce((sum, on, i) => sum + Number(on && !onAisle[i - 1]), 0);
+      const terminal = runs === 1 && !(onAisle[0] && onAisle.at(-1)) &&
+        (onAisle[0] && onAisle[1] || onAisle.at(-1) && onAisle.at(-2));
+      terminalParking.set(ref.id, terminal);
+      return terminal;
+    }
     function record(reason, metres) {
       counts.sections[reason] = (counts.sections[reason] || 0) + metres;
     }
@@ -142,7 +157,7 @@ const ReferenceConfidence = (() => {
         if (edge.status !== 'eligible' || !directionAllowed(edge, from.t, to.t)) {
           restricted = true;
           if (Math.max(from.offset, to.offset) <= .45 &&
-              edge.ref.service === 'parking_aisle' && !granted.has(edge.ref.foot) &&
+              edge.ref.service === 'parking_aisle' && !granted.has(edge.ref.foot) && endsInParking(edge.ref) &&
               stations.some(p => distance(p, a) <= 120 && distance(p, b) <= 120))
             explicitlyExcluded = true;
           continue;

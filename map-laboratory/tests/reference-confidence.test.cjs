@@ -109,4 +109,10 @@ test('mapped station parking can be excluded while a public approach and remote 
   const publicWalk={...parking,foot:'designated'};
   const through=Coverage.accumulate(empty(),route,options(route,[pack([publicWalk,continuation],'loaded',{stations:[xy(35)]})],true));
   assert.equal(through.confidence.excluded,0);
+  const interior = trace([xy(-24),xy(0),xy(40),xy(70)],[continuation]);
+  const retained = Coverage.accumulate(empty(),interior,
+    options(interior,[pack([parking,continuation],'loaded',{stations:[xy(35)]})],true));
+  assert.equal(retained.confidence.excluded,0);
+  assert(retained.novel.some(part=>part.coverageState==='provisional'));
+  assert.deepEqual(keys(retained),keys(Coverage.accumulate(empty(),interior)));
 });
