@@ -183,7 +183,7 @@ function reconcile(route, coverage) {
   }, {})};
 }
 
-async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOnly = false) {
+async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOnly = false, {networkSequence = false, checkpoint = null} = {}) {
  const local = file => require(path.join(labRoot, file + '.js'));
  const [bulk, routeFirst, network, rail, routeLed] =
   ['bulk-diagnostics', 'route-first', 'independent-road-network', 'rail-transition', 'route-led-coverage'].map(local);
@@ -236,9 +236,10 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   const journeyStarted = performance.now();
   const source = await load(index);
   const route = pair ? await pair.forReplay(index, surface(source), zip.journeys, load) : surface(source);
-  const coverage = routeLed.accumulate(ledger, route);
+  const coverage = routeLed.accumulate(ledger, route, {networkSequence});
   ledger = coverage.next;
   const mileage = await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,coverage);
+  if(checkpoint)await checkpoint({index,metadata,source,route,coverage});
   const mode = metadata.mode || 'unknown';
   if (reconcileOnly) {
    if (!hashes.has(mode)) hashes.set(mode,createHash('sha256'));
@@ -250,7 +251,10 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
     novelSections:coverage.novel.length,repeatSections:coverage.repeat.length,
     elapsedMs:metres(performance.now()-journeyStarted),
     rendered:metres(length(coverage.novel)+length(coverage.repeat)),
-    sourceComponents:source.parts.length,referenceRevision:route.rail?.referenceRevision,
+    sourceComponents:source.parts.length,
+    geometryFingerprint:createHash('sha256').update(JSON.stringify(coverage.novel.concat(coverage.repeat))).digest('hex'),
+    savedFallbackMetres:metres(length(coverage.novel.concat(coverage.repeat).filter(edge=>edge.id.startsWith('saved:')))),
+    referenceRevision:route.rail?.referenceRevision,
     ...(route.rail?{referenceLimited:route.referenceLimited,transport:route.rail.transport}:{}),
     reconciliation:route.rail ? {...route.rail.counts,
      correctedComponents:route.rail.parts.length, canonicalComponents:topology(coverage).components} :
@@ -258,6 +262,8 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
        Object.entries(Object.groupBy(coverage.held||[],row=>row.reason)).map(([reason,items])=>
         [reason,metres(items.reduce((sum,item)=>sum+(item.metres||0),0))])),
       promotions:(coverage.centrelinePromotions||[]).map(row=>row.kind||'centreline'),
+      fallbackValidation:coverage.reconciliation?.fallbackValidation,
+      components:topology(coverage).components,
       ownerRedraw:!!source.ownerRedraw}});
    continue;
   }
@@ -309,7 +315,8 @@ if(require.main === module) {
  if(!archive) {
   process.stderr.write('Usage: node archive-audit.cjs PRIVATE_ARCHIVE.zip [LAB_DIRECTORY] [KNOWN_ZIP_ORDINAL ...]\n');
   process.exitCode = 2;
- } else run(path.resolve(archive), labRoot && path.resolve(labRoot),process.env.ROADPRINTS_RECONCILE==='1').then(report => {
+ } else run(path.resolve(archive), labRoot && path.resolve(labRoot),process.env.ROADPRINTS_RECONCILE==='1',
+  {networkSequence:process.env.ROADPRINTS_NETWORK_SEQUENCE==='1'}).then(report => {
   if (process.env.ROADPRINTS_RECONCILE==='1') {
    process.stdout.write(JSON.stringify(report)+'\n');
    return;

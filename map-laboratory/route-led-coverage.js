@@ -4,6 +4,8 @@
  */
 const CentrelinePromotion=typeof module!=='undefined'?require('./roadside-centreline.js'):RoadsideCentreline;
 const PublicRoadSource=typeof module!=='undefined'?require('./independent-road-network.js'):IndependentRoadNetwork;
+const ConnectedSequence=typeof module!=='undefined'?require('./network-sequence.js'):
+ typeof NetworkSequence!=='undefined'?NetworkSequence:null;
 const RouteEdits=typeof module!=='undefined'?require('./route-first.js'):RouteFirst;
 const RouteLedCoverage=(()=>{
  const M=111320,D=Math.PI/180,STEP=8;
@@ -1827,7 +1829,8 @@ const RouteLedCoverage=(()=>{
    reconciliation};
  }
 
- function accumulate(history,route){
+ function accumulate(history,route,{networkSequence=false}={}){
+
   if (route.rail) return accumulateRail(history, route.rail);
   if (route.ownerRedraw) return accumulateRedraw(history, route);
   const removed=ref=>RouteEdits.isRemovedRoad(ref,route.removedRoadIds);
@@ -1851,6 +1854,19 @@ const RouteLedCoverage=(()=>{
   const edges=pinnedEdges(paired?.refs||route.independentRoadReferences);
   const footways=paired?pinnedEdges(paired.refs.filter(ref=>!road.test(ref.kind)),true):publicFootways(route);
   const prepared=cleanup(route,footways,edges);
+  const validateFallback=networkSequence&&ConnectedSequence&&!paired&&route.onFoot&&
+   route.source==='saved match'&&route.sourceType==='timeline_import'&&!route.corrected&&
+   !route.reviewedRoute&&!route.removedRoadIds?.size&&!route.removedEdges?.length&&
+   !route.networkUnavailable&&route.independentRoadReferences?.length&&!route.railTransitions?.length;
+  const fallbackParts=[];
+  let fallbackLine=null;
+  function extendFallback(a,b){
+   if(!fallbackLine||distance(fallbackLine.at(-1),a)>1e-5){
+    fallbackLine=[a];
+    fallbackParts.push(fallbackLine);
+   }
+   fallbackLine.push(b);
+  }
   const canonicalPaths=!paired&&route.onFoot&&!route.corrected&&!route.removedRoadIds?.size&&
    route.source==='saved match'&&route.sourceType==='timeline_import'&&!route.railTransitions?.length?
    pinnedEdges((route.independentRoadReferences||[]).filter(ref=>surface(ref)&&
@@ -1876,14 +1892,24 @@ const RouteLedCoverage=(()=>{
   // matches still use their exact lanes where changing sides could
   // disconnect an approach that has no verified crossing.
   const useEditedCarriageway=!paired&&route.onFoot&&route.source==='saved match'&&route.removedRoadIds?.size;
+  const attributed=validateFallback?new Map():null;
+  const creditRoad=span=>{
+   if(attributed){
+    const {edge,from,to}=span;
+    if(!attributed.has(edge.id))attributed.set(edge.id,[]);
+    attributed.get(edge.id).push([Math.min(from,to),Math.max(from,to)]);
+   }
+   attributeRoad(span,previousRoads,next.roads,novel,repeat);
+  };
   const attribute=span=>{
    for(const fork of forks?streetForkSpans(span,forks.aliases):[span])
     for(const mapped of useEditedCarriageway?
      walkingCarriagewaySpans(fork,edges,route.removedEdges):[fork])
-     attributeRoad(mapped,previousRoads,next.roads,novel,repeat);
+     creditRoad(mapped);
   };
   let ownerExcludedMetres=0;
   const addSource=(a,b)=>{
+   if(validateFallback)return extendFallback(a,b);
    if(!excluded.length)return creditSource(a,b);
    const held=excluded.flatMap(edges=>roadSpans(a,b,edges))
     .sort((x,y)=>x.start-y.start);
@@ -1911,6 +1937,7 @@ const RouteLedCoverage=(()=>{
   const junctionTrace=route.onFoot&&!route.corrected&&pavements.length?
    CentrelinePromotion.junctionContinuation(route.independentRoadReferences):null;
   for(const line of prepared.parts||[]){
+   fallbackLine=null;
    const legs=line.slice(1).map((b,i)=>{
     const a=line[i];
     if(!supportedLeg(route,a,b)){
@@ -1990,7 +2017,7 @@ const RouteLedCoverage=(()=>{
     if(!legs[i]||seams?.omitted.has(i))continue;
     const join=useEditedCarriageway&&carriagewayJoin(legs[i-1],legs[i],legs[i+1],edges,route.removedEdges);
     if(join){
-     for(const span of join)attributeRoad(span,previousRoads,next.roads,novel,repeat);
+     for(const span of join)creditRoad(span);
      continue;
     }
     const a=line[i],b=line[i+1],{seam,endcap,entryLinked}=legs[i];
@@ -2009,6 +2036,57 @@ const RouteLedCoverage=(()=>{
     if(at<1&&!endcap)addSource(point(a,b,at),b);
    }
   }
+  let fallbackValidation;
+  if(fallbackParts.length){
+   const roadRefs=new Set(edges.map(edge=>edge.ref));
+   const graph=[...edges,...pinnedEdges(route.independentRoadReferences.filter(ref=>!roadRefs.has(ref)),true)];
+   const recovered=new Map();
+   fallbackValidation=ConnectedSequence.infer(fallbackParts,graph,span=>{
+    const {edge,from,to}=span;
+    const a=point(edge.a,edge.b,from),b=point(edge.a,edge.b,to);
+    const mapped=edge.id.startsWith('footway:')&&edge.ref.kind==='footway'?
+     pavementRoadSpans(a,b,pavements,pavementRoads):[];
+    // Never drop a fraction at the boundary of a sidewalk alias.
+    const complete=mapped.length&&mapped[0].start<1e-6&&mapped.at(-1).end>1-1e-6&&
+     mapped.every((item,i)=>!i||item.start<=mapped[i-1].end+1e-6);
+    for(const piece of complete?mapped:[span]){
+     for(const fork of forks?streetForkSpans(piece,forks.aliases):[piece]){
+      for(const canonical of walkingCarriagewaySpans(fork,edges)){
+       const {edge,from,to}=canonical;
+       if(!recovered.has(edge.id))recovered.set(edge.id,{edge,ranges:[]});
+       recovered.get(edge.id).ranges.push([Math.min(from,to),Math.max(from,to)]);
+      }
+     }
+    }
+   });
+   if(fallbackValidation){
+    // A recovered span can overlap an already mapped section of this
+    // journey. Split against that union first, then classify the remainder
+    // by prior journeys, without using history in graph inference.
+    for(const ranges of attributed.values())ranges.sort((a,b)=>a[0]-b[0]);
+    for(const {edge,ranges} of recovered.values()){
+     const union=[];
+     for(const [lo,hi] of ranges.sort((a,b)=>a[0]-b[0])){
+      const last=union.at(-1);
+      if(last&&lo<=last[1]+1e-7)last[1]=Math.max(last[1],hi);
+      else union.push([lo,hi]);
+     }
+     for(const [from,to] of union){
+      for(const [lo,hi,alreadyAttributed] of splitCoverage(from,to,attributed.get(edge.id)||[]))
+       if(!alreadyAttributed)attributeRoad({edge,from:lo,to:hi},previousRoads,next.roads,novel,repeat);
+     }
+    }
+    unresolved.sections+=fallbackValidation.sections;
+    unresolved.metres+=fallbackValidation.metres;
+   }else{
+    const metres=fallbackParts.reduce((total,line)=>total+line.reduce((length,b,i)=>
+     i?length+distance(line[i-1],b):length,0),0);
+    const sections=fallbackParts.reduce((total,line)=>total+line.length-1,0);
+    fallbackValidation={sections,metres,reasons:{'network-sequence-budget-or-reference':metres}};
+    unresolved.sections+=sections;
+    unresolved.metres+=metres;
+   }
+  }
   if(pavementMetres)prepared.centrelinePromotions.push({kind:'pavement-ledger-projection',metres:pavementMetres});
   if(ownerExcludedMetres)
    prepared.held.push({reason:'owner-excluded-road',metres:ownerExcludedMetres});
@@ -2017,7 +2095,7 @@ const RouteLedCoverage=(()=>{
     metres:route.removedEdges.reduce((sum,[a,b])=>sum+distance(a,b),0)});
   return {novel:[...novel.values()],repeat:[...repeat.values()],next,held:prepared.held,
    centrelinePromotions:prepared.centrelinePromotions,roadEvidence:prepared.roadEvidence,links:prepared.links,accessLinks,
-   reconciliation:{...unresolved,reason:"unsupported-surface-leg"},
+   reconciliation:{...unresolved,reason:"unsupported-surface-leg",...(fallbackValidation?{fallbackValidation}:{})},
    sourceSegments:(route?.parts||[]).reduce((sum,line)=>sum+Math.max(0,(line?.length||0)-1),0)};
  }
  function evidence(route){
