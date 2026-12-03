@@ -2703,7 +2703,7 @@ async function loadZipRoute(index){
  const route={...RouteFirst.reconstruct(journey),provenance:{id:journey.journey_id,revision:journey.revision,startedAt:journey.started_at}};
  if(diagnosticsZip.journeys?.[index]?.isRail){
   const evidence=RailCoverage.evidence(journey);
-  const {rail,limited,unavailable}=await zipRailMatcher(route,evidence);
+  const {rail,limited,unavailable}=await zipRailMatcher(route,evidence,{reconcileCorridors:explorationMode});
   const raw=RouteFirst.lines(journey.raw_capture_geometry);
   if(!unavailable)rememberRailTransport(index,rail.transport);
   return {...route,recorded:raw.length?raw:route.recorded,rail,
@@ -2768,17 +2768,18 @@ async function showZipJourney(n,keepViewport=false) {
    let routed,display;
    if(explorationMode){
     routed=unifiedEngine.apply(walkingRoute,confidence,transportMode,{choose:ExplorationFirst.choose,
-     referenceVersion:'logical-corridors-v1',provenance:walkingRoute.provenance});
+     referenceVersion:'logical-corridors-v1',provenance:walkingRoute.provenance,
+     resolveDriving:await zipRoadMileage.prepare(walkingRoute,transportMode)});
     display=routed;
    }else{
     routed=RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute,{confidence});
     zipRouteLedLedger=routed.next;
     display=corridorMode?logicalEngine.apply(routed,walkingRoute,transportMode):routed;
    }
-   const mileage=await zipRoadMileage(zipMileageLedger,route.roadMileageEvidence,routed);
+   const mileage=explorationMode?undefined:await zipRoadMileage(zipMileageLedger,route.roadMileageEvidence,routed);
    zipRouteLedCache.set(index,{corridor:display.corridor,confidence:display.confidence,novel:display.novel,
     repeat:display.repeat,evidence:display.evidence,held:routed.held,railDisplay:routed.railDisplay,transport:routed.transport,
-    centrelinePromotions:routed.centrelinePromotions,exploration:routed.exploration,roadEvidence:routed.roadEvidence,mileage,
+    centrelinePromotions:routed.centrelinePromotions,exploration:routed.exploration,roadEvidence:routed.roadEvidence,mileage,roadIntervals:routed.roadIntervals,
     networkStatus:route.networkStatus,networkUnavailable:walkingRoute.networkUnavailable,links:routed.links,
     accessLinks:routed.accessLinks,reconciliation:routed.reconciliation});
    zipRouteCache.set(index,route.parts);
@@ -2952,6 +2953,8 @@ function updateZip(){
    Math.round(v.mileage.unresolvedMetres)+' m unresolved A-road evidence · ':'')+
    (v?.mileage?.motorway?v.mileage.motorway.newSections+' new motorway reference sections · '+
     v.mileage.motorway.repeatedSections+' repeated · ':'')+
+   Object.entries(v?.roadIntervals||{}).map(([kind,totals])=>Math.round(totals.newMetres)+' m new '+kind+
+    ' · '+Math.round(totals.repeatedMetres)+' m repeated · ').join('')+
    (v?.novel.length||0)+' new saved-match segments · '+(v?.repeat.length||0)+' repeated source segments · '+(v?.held.length||0)+' withheld route sections · '+(v?.reconciliation?.sections||0)+' unresolved sections · '+Math.round((v?.centrelinePromotions||[]).reduce((m,p)=>m+p.metres,0))+' metres aligned to road centrelines'+
   ((v?.centrelinePromotions?.length||0)?'':' — NO centreline correction achieved')+
   ' · '+v?.networkStatus+
@@ -2960,7 +2963,7 @@ function updateZip(){
   ' · nearest candidates: '+
   (v?.roadEvidence?.roads||[]).slice(0,3).map(x=>x.name+' ('+x.sampledMetres+'m source, up to '+x.maxOffsetMetres+'m offset, '+x.meanHeading+' directional agreement)').join('; ')+
   (v?.corridor?' · '+Math.round(v.corridor.mappedMetres)+' m consolidated onto logical axes · '+
-    Math.round(v.corridor.uniqueNew)+' m new within the corridor catalogue':'')+
+    Math.round(v.corridor.uniqueNew)+' m new · '+Math.round(railMetres(v.repeat))+' m repeated':'')+
   (v?.confidence&&!v?.corridor?' · '+Math.round(v.confidence.verifiedNew)+' m new verified fractions · '+
     Math.round(v.confidence.provisionalDisplay)+' m provisional display · '+
     Math.round(v.confidence.excluded)+' m station parking excluded · '+

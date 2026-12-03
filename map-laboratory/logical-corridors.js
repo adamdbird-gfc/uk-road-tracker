@@ -140,6 +140,7 @@ const LogicalCorridors=(()=>{
       }
       collect(record,novel,repeat,metrics);
       let within=0;
+      const roads={};
       const touched=new Set();
       for(const [k,{axis,ranges,direction}] of walk){
         const spans=union(ranges),old=state.get(k)||{axis,all:[],modes:new Map(),direction:new Map()};
@@ -148,8 +149,13 @@ const LogicalCorridors=(()=>{
         for(const [a,b,seen] of difference(spans,old.all)){
           const line={id:axis.id+'@'+axis.key+':'+a.toFixed(7)+':'+b.toFixed(7),corridorId:axis.independent?undefined:axis.id,
             corridorLabel:axis.label,a:point(axis.a,axis.b,a),b:point(axis.a,axis.b,b),
+            ...(axis.roadClass?{roadClass:axis.roadClass}:{}),
             modes:[mode],directions:[...direction].sort(),
             ...(axis.family==='rail'?{type:'rail',networkId:axis.edgeId,from:a,to:b,lineRef:axis.label,routeRelations:axis.relations}:{})};
+          if(axis.roadClass){
+            const totals=roads[axis.roadClass]??={newMetres:0,repeatedMetres:0};
+            totals[seen?'repeatedMetres':'newMetres']+=metres(a,b);
+          }
           if(seen)repeat.push(line);
           else{novel.push(line);metrics.uniqueNew+=metres(a,b);}
         }
@@ -162,6 +168,7 @@ const LogicalCorridors=(()=>{
       metrics.logicalCorridors=touched.size;
       metrics.duplicateMetres=Math.max(0,metrics.projectedMetres-within);
       return {...coverage,novel,repeat,corridor:metrics,
+        ...(Object.keys(roads).length?{roadIntervals:roads}:{}),
         ...(coverage.confidence?{confidence:{...coverage.confidence,
           provisionalDisplay:novel.concat(repeat).reduce((n,p)=>n+(p.coverageState?distance(p.a,p.b):0),0)}}:{})};
     }

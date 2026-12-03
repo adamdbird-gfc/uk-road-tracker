@@ -248,7 +248,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   const route = routeFirst.reconstruct(journey);
   if (zip.journeys[index].isRail && railCoverage) {
    const evidence = railCoverage.evidence(journey);
-   const {graph,rail,unavailable,limited} = await (railMatcher||railNetwork)(route,evidence);
+   const {graph,rail,unavailable,limited} = await (railMatcher||railNetwork)(route,evidence,{reconcileCorridors:unified});
    return {...route,provenance,sourceType:journey.source?.type,networkUnavailable:unavailable,referenceLimited:!!limited,
     rail:rail||railCoverage.reconstruct(graph,route,evidence)};
   }
@@ -276,9 +276,9 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   let attribution, policy, physical, coverage, mileage;
   if (integrated) {
    coverage=integrated.apply(route,assessConfidence,metadata.mode,{choose:directModel.choose,
-    referenceVersion:'logical-corridors-v1',provenance:source.provenance});
+    referenceVersion:'logical-corridors-v1',provenance:source.provenance,
+    resolveDriving:await countRoadMileage?.prepare(route,metadata.mode)});
    policy={direct:coverage.exploration?.replacement};
-   mileage=await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,coverage);
   } else {
    attribution = direct && assessConfidence && direct.attribute(route, assessConfidence, metadata.mode);
    policy = directModel ? directModel.choose(route, attribution) : {route,direct:false,terminalEvidence:[]};
@@ -298,6 +298,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
     coverage.novel,coverage.repeat,coverage.evidence,coverage.links,coverage.accessLinks,coverage.held]));
    rows.push({zip:metadata.archiveOrdinal,mode,source:source.source,sourceType:source.sourceType,networkUnavailable:!!route.networkUnavailable,
     mileage:mileage?.classifiedMetres||mileage?.motorway?mileage:undefined,
+    roadIntervals:coverage.roadIntervals,
     novel:metres(length(coverage.novel)),repeat:metres(length(coverage.repeat)),
     novelSections:coverage.novel.length,repeatSections:coverage.repeat.length,
     elapsedMs:metres(performance.now()-journeyStarted),

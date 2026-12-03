@@ -87,7 +87,7 @@ const RailCoverage = (() => {
  // National tiles retain individual track IDs. Share only the portion
  // within one sustained, same-grade parallel corridor. Keep the travelled
  // track for rendering and route selection. Exact existing aliases win.
- function nationalCorridorSpans(graph, leg) {
+ function nationalCorridorSpans(graph, leg, reconcile = false) {
   const [edge,from,to]=leg;
   const original=canonical(graph,leg);
   if(edge.physical>=0||original.edge!==edge||!edge.wayId||edge.crossover||edge.length<3)
@@ -98,8 +98,9 @@ const RailCoverage = (() => {
   const along=p=>{const [u,v]=vector(a,p);return (x*u+y*v)/den;};
   const lo=Math.min(from,to),hi=Math.max(from,to),corridors=[];
   const mid=point(a,b,.5);
-  for(const {edge:axis} of nearby(graph,mid,edge.length/2+7)){
-   if(axis.physical>=0||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
+  for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile?13:7))){
+   const sameLine=reconcile&&edge.ref&&axis.ref===edge.ref&&axis.kind===edge.kind;
+   if((axis.physical>=0&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
       axis.tunnel!==edge.tunnel||(edge.ref&&axis.ref&&edge.ref!==axis.ref))continue;
    const [u,v]=vector(axis.a,axis.b);
    if(Math.abs(x*u+y*v)<.992*Math.sqrt(den)*Math.hypot(u,v))continue;
@@ -109,7 +110,7 @@ const RailCoverage = (() => {
    const tf=(start-startAxis)/(endAxis-startAxis),tt=(end-startAxis)/(endAxis-startAxis);
    const offsetStart=metres(point(a,b,start),point(axis.a,axis.b,tf));
    const offsetEnd=metres(point(a,b,end),point(axis.a,axis.b,tt));
-   if(Math.max(offsetStart,offsetEnd)>6||Math.min(offsetStart,offsetEnd)<.7)continue;
+   if(Math.max(offsetStart,offsetEnd)>(sameLine?12:6)||Math.min(offsetStart,offsetEnd)<.7)continue;
    corridors.push({axis,start,end,tf,tt,length:(end-start)*edge.length,
     offset:(offsetStart+offsetEnd)/2});
   }
@@ -143,7 +144,10 @@ const RailCoverage = (() => {
    if(spanEnd-spanStart<1e-7)continue;
    if(spanStart>cursor)result.push({edge,from:cursor,to:spanStart,track:null});
    const t=at=>tf+(tt-tf)*(at-start)/(end-start);
-   result.push({edge:axis,from:t(spanStart),to:t(spanEnd),track:[point(a,b,spanStart),point(a,b,spanEnd)]});
+   const selected=reconcile?canonical(graph,[axis,t(spanStart),t(spanEnd)]):
+    {edge:axis,from:t(spanStart),to:t(spanEnd)};
+   result.push({...selected,
+    track:[point(a,b,spanStart),point(a,b,spanEnd)]});
    cursor=spanEnd;
   }
   if(cursor<hi)result.push({edge,from:cursor,to:hi,track:null});
@@ -516,7 +520,7 @@ const RailCoverage = (() => {
   return elapsed>=3 && length/elapsed<=2 && start.speed>=0 && start.speed<=2 && end.speed>=0 && end.speed<=2;
  }
 
- function reconstruct(graph, route, metadata) {
+ function reconstruct(graph, route, metadata, reconcileCorridors = false) {
   const spans = [], corrected = [], unresolved = [], ambiguous = [], stations = [...metadata.stations];
   const passed = new Set();
   const counts = {sourceMetres: 0, supportedSourceMetres: 0, unresolvedMetres: 0,
@@ -568,7 +572,7 @@ const RailCoverage = (() => {
       previousLeg = null;
      }
      part.push(q);
-     for(const span of nationalCorridorSpans(graph,leg))
+     for(const span of nationalCorridorSpans(graph,leg,reconcileCorridors))
       spans.push({...span, confidence: inferred || edge.tunnel ? 'inferred' : 'observed-alignment',
        trackId: edge.id, infrastructureType: edge.kind, serviceEvidence: edge.metadata});
      const start = from===0?edge.u:from===1?edge.v:null;
@@ -807,13 +811,13 @@ const RailCoverage = (() => {
 
  function createMatcher(request=fetch, urbanRoot='./reference-network/rail-modes-v1/') {
   const original=createNetwork(request), urban=createUrbanNetwork(request,urbanRoot);
-  return async (route,evidence) => {
+  return async (route,evidence,{reconcileCorridors=false}={}) => {
    const classification=evidence.transport;
    const subtype=classification?.subtype||'rail';
    const base=await original(route,evidence);
    const isGeneric=subtype==='rail';
    const isConventional=isGeneric||subtype==='heavy_rail';
-   const baseline=isConventional ? reconstruct(forSubtype(base.graph,subtype),route,evidence) : null;
+   const baseline=isConventional ? reconstruct(forSubtype(base.graph,subtype),route,evidence,reconcileCorridors) : null;
    const source=baseline?.counts.sourceMetres||0;
    // Keep established, well-supported conventional rail results. A legacy
    // generic label may be recovered only from strong within-journey evidence.

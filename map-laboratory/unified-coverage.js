@@ -136,9 +136,11 @@ const UnifiedCoverage = (() => {
         const railDisplay=physicalRailDisplay(spans);
         evidence=[...novel,...repeat].map(item=>item.coverageState?item:
           {...item,coverageState:'provisional',coverageReason:'unkeyed-source-evidence'});
+        const driving=options.resolveDriving?.(evidence,ledger.axes);
+        if(driving)evidence=driving.evidence;
         evidence.push(...policy.terminalEvidence);
         const supported=retainEditedFrontage(route,spans,evidence);
-        coverage=ledger.settle(claimsFor(supported,aliases),[],mode,
+        coverage=ledger.settle(claimsFor(supported,aliases).concat(driving?.claims||[]),[],mode,
           {...metadata,railDisplay});
       }
       const {corridor}=coverage;
