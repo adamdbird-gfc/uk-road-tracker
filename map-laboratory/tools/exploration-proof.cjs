@@ -28,7 +28,7 @@ async function checkpoint({metadata,source,coverage,physical,neighbourhoods,attr
       confidence:coverage.confidence,corridor:coverage.corridor,alternate:policy.direct?'replacement':'preservation',
       references:[...new Map([...(source.independentRoadReferences||[]),...neighbourhoods.flatMap(n=>n.refs)]
         .map(r=>[r.id,r])).values()].map(({id,coords,name,kind,layer,service})=>({id,coords,name,kind,layer,service})),
-      withheld:attribution?.decisions.filter(d=>d.exclusion).map(d=>[d.a,d.b])});
+      withheld:attribution?.decisions?.filter(d=>d.exclusion).map(d=>[d.a,d.b])});
     if (engine === 'corridor') line.confidenceRepeat = compact((physical.railDisplay || physical).repeat);
   }
   if (!out.write(JSON.stringify(line)+'\n')) await once(out,'drain');
