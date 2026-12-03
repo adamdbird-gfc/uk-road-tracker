@@ -299,7 +299,7 @@ test('ZIP UI keeps canonical and route-led models isolated',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const page=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
  assert(page.includes('route-led-coverage.js'));
- assert(page.includes('RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute)'));
+ assert(page.includes('RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute,{networkSequence:useNetworkSequence})'));
  assert(page.includes("mode==='routeLed'||diagnosticsZip.journeys[n]?.isRail?zipRouteLedCache.get(n):zipCoverageCache.get(n)"));
  assert(page.includes("zipRouteLedCache.clear();zipRouteLedLedger.clear()"));
  assert(page.includes('LAB r504')&&page.includes('>PR #504</a>'));

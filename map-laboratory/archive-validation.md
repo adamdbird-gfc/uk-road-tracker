@@ -75,3 +75,32 @@ evidence before transferring rules that rely on those tags. Track confirmed
 unresolved gaps separately from missing evidence. Test the exact candidate
 source before signing an owner APK, then verify the package ID, increasing
 version code and established signer before in-place installation.
+
+## Compare connected-network fallback attribution with r504
+
+This prototype runs only on unedited Timeline walks and runs with pinned
+surface references. It takes the same prepared evidence and preserves the
+already-attributed network intervals. It appends adjacent previously unkeyed
+legs to ordered runs and passes them through a graph of eligible public
+references. Transitions require shared reference nodes and must fit the
+observed direction and length. Tied or disconnected candidates remain
+unresolved. Only accepted fractions enter the existing coverage ledger.
+Owner edits, station-transition holds and rail replay use the r504 path.
+
+On the prototype branch, open **Compare other views** and choose **Compare
+connected network**. The Lab replays the same ZIP prefix at the same zoom.
+Use **Return to LAB r504** to compare the baseline. The Lab holds one engine's
+replay in memory and can pause a comparison between journeys.
+
+To reproduce the paired offline replay, use the same Node version and checkout
+for both commands. Keep both reports private.
+
+```sh
+ROADPRINTS_RECONCILE=1 node map-laboratory/tools/archive-audit.cjs PRIVATE_ARCHIVE.zip map-laboratory > baseline.json
+ROADPRINTS_RECONCILE=1 ROADPRINTS_NETWORK_SEQUENCE=1 node map-laboratory/tools/archive-audit.cjs PRIVATE_ARCHIVE.zip map-laboratory > candidate.json
+```
+
+The audit records unkeyed saved geometry, geometry fingerprints, connectivity
+signals and metres held by reason. Unkeyed coverage is a diagnostic category.
+An absent reference can withhold genuine travel and a mapped edge can still be
+the wrong corridor. Check both with the recorded evidence and pinned references.
