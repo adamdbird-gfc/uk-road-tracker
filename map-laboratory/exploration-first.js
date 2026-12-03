@@ -304,10 +304,10 @@ const ExplorationFirst = (() => {
     return {...route,parts:[line]};
   }
 
-  function choose(route, plan) {
+  function choose(route, plan, maximumUnresolvedFraction = .05) {
     if (!plan) return {route, direct:false, terminalEvidence:[]};
     const m = plan.metrics;
-    if (m.sourceMetres && (m.provisionalMetres-m.unsupportedTerminalMetres) / m.sourceMetres <= .05)
+    if (m.sourceMetres && (m.provisionalMetres-m.unsupportedTerminalMetres) / m.sourceMetres <= maximumUnresolvedFraction)
       return {route,direct:true,terminalEvidence:[]};
     // The replacement needs enough reference support to cover the route.
     // Preserve the confidence-led path outside the independently supported

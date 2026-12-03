@@ -184,7 +184,7 @@ function reconcile(route, coverage) {
 }
 
 async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOnly = false, {
- confidenceMode = 'baseline', supplementRoot = null, checkpoint = null, journeyOverride = null, corridorCatalogue = null, throughOrdinal = Infinity, isolatedOrdinals = null, exploration = false
+ confidenceMode = 'baseline', supplementRoot = null, checkpoint = null, journeyOverride = null, corridorCatalogue = null, throughOrdinal = Infinity, isolatedOrdinals = null, exploration = false, unified = false
 } = {}) {
  const local = file => require(path.join(labRoot, file + '.js'));
  const [bulk, routeFirst, network, rail, routeLed] =
@@ -229,8 +229,9 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   logical=local('logical-corridors').create(JSON.parse(text));
   logical.initializationMs=performance.now()-started;
  }
- const directModel = exploration && local('exploration-first');
+ const directModel = (exploration || unified) && local('exploration-first');
  const direct = directModel && directModel.create(logical);
+ const integrated = unified && local('unified-coverage').create(logical,direct,routeLed);
  let ledger = routeLed.createLedger();
  const history = new Map(), rows = [], groups = new Map();
  const hashes = new Map();
@@ -272,15 +273,23 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
    if (supplement) neighbourhoods.push(await supplement.neighbourhood(route, route.independentRoadReferences));
   }
   const assessConfidence = neighbourhoods.length ? confidence.create(route, neighbourhoods, confidenceMode === 'competing') : null;
-  const attribution = direct && assessConfidence && direct.attribute(route, assessConfidence, metadata.mode);
-  const policy = directModel ? directModel.choose(route, attribution) : {route,direct:false,terminalEvidence:[]};
-  const physical = policy.direct ? null : routeLed.accumulate(ledger, policy.route, {confidence: assessConfidence});
-  if (physical) ledger = physical.next;
-  const mileage = physical && await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,physical);
-  let coverage = policy.direct ? attribution.accept() : logical?.apply(physical,route,metadata.mode) || physical;
-  if (attribution && !policy.direct) coverage = {...coverage, novel:[...coverage.novel,...policy.terminalEvidence],
-    exploration:{...attribution.metrics,replacement:false,terminalPreserved:policy.terminalEvidence.length}};
-  else if (policy.direct) coverage.exploration.replacement = true;
+  let attribution, policy, physical, coverage, mileage;
+  if (integrated) {
+   coverage=integrated.apply(route,assessConfidence,metadata.mode,{choose:directModel.choose,
+    referenceVersion:'logical-corridors-v1',provenance:source.provenance});
+   policy={direct:coverage.exploration?.replacement};
+   mileage=await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,coverage);
+  } else {
+   attribution = direct && assessConfidence && direct.attribute(route, assessConfidence, metadata.mode);
+   policy = directModel ? directModel.choose(route, attribution) : {route,direct:false,terminalEvidence:[]};
+   physical = policy.direct ? null : routeLed.accumulate(ledger, policy.route, {confidence: assessConfidence});
+   if (physical) ledger = physical.next;
+   mileage = physical && await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,physical);
+   coverage = policy.direct ? attribution.accept() : logical?.apply(physical,route,metadata.mode) || physical;
+   if (attribution && !policy.direct) coverage = {...coverage, novel:[...coverage.novel,...policy.terminalEvidence],
+     exploration:{...attribution.metrics,replacement:false,terminalPreserved:policy.terminalEvidence.length}};
+   else if (policy.direct) coverage.exploration.replacement = true;
+  }
   if (checkpoint) await checkpoint({index,metadata,source,route,coverage,physical,neighbourhoods,attribution,policy});
   const mode = metadata.mode || 'unknown';
   if (reconcileOnly) {

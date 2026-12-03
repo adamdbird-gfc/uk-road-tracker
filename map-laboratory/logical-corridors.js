@@ -148,7 +148,8 @@ const LogicalCorridors=(()=>{
         for(const [a,b,seen] of difference(spans,old.all)){
           const line={id:axis.id+'@'+axis.key+':'+a.toFixed(7)+':'+b.toFixed(7),corridorId:axis.independent?undefined:axis.id,
             corridorLabel:axis.label,a:point(axis.a,axis.b,a),b:point(axis.a,axis.b,b),
-            modes:[mode],directions:[...direction].sort()};
+            modes:[mode],directions:[...direction].sort(),
+            ...(axis.family==='rail'?{type:'rail',networkId:axis.edgeId,from:a,to:b,lineRef:axis.label,routeRelations:axis.relations}:{})};
           if(seen)repeat.push(line);
           else{novel.push(line);metrics.uniqueNew+=metres(a,b);}
         }
@@ -177,8 +178,8 @@ const LogicalCorridors=(()=>{
       return {version:data.version,referenceDigest:data.referenceDigest,corridors:new Set(rows.map(row=>row[0])).size,
         unique,modeMetres,rows};
     }
-    function settle(claims,evidence,mode){
-      return attribute({novel:[],repeat:[],links:[],accessLinks:[],held:[]},mode,(record,novel,repeat,metrics)=>{
+    function settle(claims,evidence,mode,metadata={}){
+      return attribute({novel:[],repeat:[],links:[],accessLinks:[],held:[],...metadata},mode,(record,novel,repeat,metrics)=>{
         novel.push(...evidence);
         for(const {axis,from,to,sourceMetres} of claims)if(record(axis,from,to)){
           metrics.mappedMetres+=sourceMetres;
@@ -186,7 +187,10 @@ const LogicalCorridors=(()=>{
         }
       });
     }
-    return {apply,settle,axes,sources,snapshot,clear:()=>state.clear()};
+    function splits(key,from,to) {
+      return difference(union([[from,to]]),state.get(key)?.all||[]);
+    }
+    return {apply,settle,splits,axes,sources,snapshot,clear:()=>state.clear()};
   }
   return {create,union};
 })();

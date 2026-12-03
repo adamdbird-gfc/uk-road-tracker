@@ -1413,7 +1413,8 @@ const RouteLedCoverage=(()=>{
   if(start<hi-epsilon)parts.push([start,hi,false]);
   return from<to?parts:parts.toReversed();
  }
- function attributeRoad({edge,from,to},previous,next,novel,repeat){
+ function attributeRoad({edge,from,to},previous,next,novel,repeat,contribute){
+  if(contribute){contribute({edge,from,to});return;}
   const lo=Math.min(from,to),hi=Math.max(from,to),epsilon=1e-7;
   for(const [a,b,seen] of splitCoverage(from,to,previous.get(edge.id)||[])){
    const id=edge.id+':'+a.toFixed(7)+':'+b.toFixed(7);
@@ -1743,7 +1744,7 @@ const RouteLedCoverage=(()=>{
  // A redraw is journey evidence. Every credited fragment still needs a
  // public network edge. In particular, a drawable line across an open block
  // is never a coverage interval on its own.
- function accumulateRedraw(history,route){
+ function accumulateRedraw(history,route,contribute){
   const previous=history?.roads||new Map(),next=createLedger(history,true);
   const novel=new Map(),repeat=new Map(),travelled=new Map();
   const refs=(route.independentRoadReferences||[]).filter(ref=>
@@ -1820,16 +1821,16 @@ const RouteLedCoverage=(()=>{
     if(last&&from<=last[1]+1e-7)last[1]=Math.max(last[1],to);
     else union.push([from,to]);
    }
-   for(const [from,to] of union)attributeRoad({edge,from,to},previous,next.roads,novel,repeat);
+   for(const [from,to] of union)attributeRoad({edge,from,to},previous,next.roads,novel,repeat,contribute);
   }
   return {novel:[...novel.values()],repeat:[...repeat.values()],next,held:[],links:[],accessLinks:[],
    centrelinePromotions:alignedMetres?[{kind:'validated-manual-network',metres:alignedMetres}]:[],
    reconciliation};
  }
 
- function accumulate(history,route,{confidence=null}={}){
+ function accumulate(history,route,{confidence=null,contribute=null}={}){
   if (route.rail) return accumulateRail(history, route.rail);
-  if (route.ownerRedraw) return accumulateRedraw(history, route);
+  if (route.ownerRedraw) return accumulateRedraw(history, route, contribute);
   const removed=ref=>RouteEdits.isRemovedRoad(ref,route.removedRoadIds);
   const denied=[];
   if(route.removedRoadIds?.size){
@@ -1884,7 +1885,7 @@ const RouteLedCoverage=(()=>{
     if(!acceptedFractions.has(edge.id))acceptedFractions.set(edge.id,{edge,ranges:[]});
     acceptedFractions.get(edge.id).ranges.push([Math.min(from,to),Math.max(from,to)]);
    }
-   attributeRoad(span,previousRoads,next.roads,novel,repeat);
+   attributeRoad(span,previousRoads,next.roads,novel,repeat,contribute);
   };
   const attribute=span=>{
    const reason=confidence?.keyed(span);
@@ -1933,7 +1934,7 @@ const RouteLedCoverage=(()=>{
     }
     const target=previousSources?.has(part.id)?repeat:novel;
     if(!target.has(part.id))target.set(part.id,part);
-    next.sources.add(part.id);
+    if(!contribute)next.sources.add(part.id);
    }
   };
   const accessLinks=[];
@@ -2082,11 +2083,18 @@ const RouteLedCoverage=(()=>{
    ...(confidence?{confidence:confidence.counts}:{}),
    sourceSegments:(route?.parts||[]).reduce((sum,line)=>sum+Math.max(0,(line?.length||0)-1),0)};
  }
+ function contributions(route,{confidence=null}={}){
+  if(route.rail)return {spans:route.rail.spans, novel:[], repeat:[], held:[],
+   transport:route.rail.transport, referenceRevision:route.rail.referenceRevision};
+  const spans=[];
+  const {next,...coverage}=accumulate(null,route,{confidence,contribute:span=>spans.push(span)});
+  return {...coverage,spans};
+ }
  function evidence(route){
   const referenceRoute=route.independentRoadReferences?.length?
    {...route,refs:PublicRoadSource.merge(route.refs,route.independentRoadReferences)}:route;
   return CentrelinePromotion.evidence(referenceRoute);
  }
- return {intervals,accumulate,cleanup,evidence,key,createLedger};
+ return {intervals,accumulate,contributions,cleanup,evidence,key,createLedger};
 })();
 if(typeof module!=='undefined')module.exports=RouteLedCoverage;

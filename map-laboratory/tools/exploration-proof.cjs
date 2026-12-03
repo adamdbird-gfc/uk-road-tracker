@@ -6,11 +6,11 @@ const path = require('node:path');
 const {once} = require('node:events');
 const {run} = require('./archive-audit.cjs');
 
-const [archive, assetRoot, output, engine, overrideFile] = process.argv.slice(2);
+const [archive, assetRoot, output, engine, overrideFile, limit] = process.argv.slice(2);
 const fixtures = new Set([25,27,29,64,65,66,166,202,204,209,212,221,224,228,234,250,255,264,271]);
-const supported = ['r504', 'corridor', 'exploration'];
+const supported = ['r504', 'corridor', 'exploration', 'unified'];
 assert(archive && assetRoot && output && supported.includes(engine),
-  'Usage: node exploration-proof.cjs PRIVATE.zip REFERENCE_NETWORK OUTPUT_DIR r504|corridor|exploration [EDIT.json]');
+  'Usage: node exploration-proof.cjs PRIVATE.zip REFERENCE_NETWORK OUTPUT_DIR r504|corridor|exploration|unified [EDIT.json]');
 const root = path.resolve(assetRoot);
 fs.mkdirSync(output, {recursive:true,mode:0o700});
 const out = fs.createWriteStream(path.join(output,engine+'.ndjson'), {mode:0o600});
@@ -41,10 +41,11 @@ async function checkpoint({metadata,source,coverage,physical,neighbourhoods,attr
     corridorCatalogue:engine==='r504'?null:path.join(root,'logical-corridors-v1.json.gz'),
     journeyOverride:overrideFile?JSON.parse(fs.readFileSync(overrideFile)).journey:null,
     exploration:engine==='exploration',
-    throughOrdinal:271,
+    unified:engine==='unified',
+    throughOrdinal:limit?Number(limit):271,
     checkpoint
   });
-  assert.equal(report.rows.at(-1).zip,271,'The early proof must stop at J271');
+  assert.equal(report.rows.at(-1).zip,limit?Number(limit):271,'The proof must stop at the designated checkpoint');
   out.end();
   await once(out,'finish');
   fs.writeFileSync(path.join(output,engine+'.json'),JSON.stringify(report),{mode:0o600});
