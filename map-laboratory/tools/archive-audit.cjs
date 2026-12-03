@@ -183,22 +183,32 @@ function reconcile(route, coverage) {
   }, {})};
 }
 
-async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOnly = false) {
+async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOnly = false, {
+ confidenceMode = 'baseline', supplementRoot = null, checkpoint = null, journeyOverride = null
+} = {}) {
  const local = file => require(path.join(labRoot, file + '.js'));
  const [bulk, routeFirst, network, rail, routeLed] =
   ['bulk-diagnostics', 'route-first', 'independent-road-network', 'rail-transition', 'route-led-coverage'].map(local);
  const page = fs.readFileSync(path.join(labRoot, 'index.html'), 'utf8');
  const pair = page.includes('PairedWalk.forReplay(') ? local('paired-walk') : null;
+ const confidence = confidenceMode === 'baseline' ? null : local('reference-confidence');
  const referenceReads = new Map();
+ let referenceBytes = 0;
  const request = async file => {
   referenceReads.set(file,(referenceReads.get(file)||0)+1);
-  try {return new Response(await fs.promises.readFile(path.join(labRoot, file)));}
+  try {
+   const data = await fs.promises.readFile(path.resolve(labRoot, file));
+   referenceBytes += data.length;
+   return new Response(data);
+  }
   catch(error) {
    if(error.code !== 'ENOENT')throw error;
    return new Response(null, {status: 404});
   }
  };
  const roads = network.create(request);
+ const supplement = supplementRoot && network.create(request,
+  path.resolve(supplementRoot) + '/', Date.now, false, {confidencePack:true});
  const roadMileage = fs.existsSync(path.join(labRoot,'road-mileage.js')) ? local('road-mileage') : null;
  const countRoadMileage = roadMileage?.create(request), mileageLedger = new Map();
  const driving = network.create(request, './reference-network/driving-v1/', Date.now, true);
@@ -215,18 +225,25 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
  const hashes = new Map();
  const surface = route => route.surfaceParts ? {...route, parts: route.surfaceParts} : route;
  async function load(index) {
-  const {journey} = await zip.read(index);
+  const {journey: stored} = await zip.read(index);
+  const override = journeyOverride?.journey_id === stored.journey_id ? journeyOverride : null;
+  if (override && (!Number.isSafeInteger(override.revision) || override.revision <= stored.revision ||
+      override.started_at !== stored.started_at)) throw Error('Invalid fixture revision override');
+  const journey = override || stored;
+  const provenance = {id: journey.journey_id || zip.journeys[index].journey_id,
+   revision: journey.revision, startedAt: journey.started_at,
+   fingerprint: createHash('sha256').update(JSON.stringify(journey)).digest('hex')};
   const route = routeFirst.reconstruct(journey);
   if (zip.journeys[index].isRail && railCoverage) {
    const evidence = railCoverage.evidence(journey);
    const {graph,rail,unavailable,limited} = await (railMatcher||railNetwork)(route,evidence);
-   return {...route,sourceType:journey.source?.type,networkUnavailable:unavailable,referenceLimited:!!limited,
+   return {...route,provenance,sourceType:journey.source?.type,networkUnavailable:unavailable,referenceLimited:!!limited,
     rail:rail||railCoverage.reconstruct(graph,route,evidence)};
   }
   const pinned = route.onFoot && (route.source === 'saved match' || route.ownerRedraw) ? await roads.lookup(route) : {refs: []};
   const drive = route.roadSteps?.length && route.sourceType === 'timeline_import' ?
    await driving.lookup(route) : null;
-  return transitions({...route, independentRoadReferences: pinned.refs,
+  return transitions({...route, provenance, independentRoadReferences: pinned.refs,
    displayRoadReferences: pinned.displayRoads, forkContext: pinned.forkContext,
    drivingReferences: drive?.refs, roadMileageEvidence:roadMileage?.evidence(journey), networkUnavailable: !!(pinned.unavailable || drive?.unavailable)}, zip.journeys[index]);
  }
@@ -236,9 +253,16 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
   const journeyStarted = performance.now();
   const source = await load(index);
   const route = pair ? await pair.forReplay(index, surface(source), zip.journeys, load) : surface(source);
-  const coverage = routeLed.accumulate(ledger, route);
+  let neighbourhoods = [];
+  if (confidence?.eligible(route)) {
+   neighbourhoods.push(await roads.neighbourhood(route, route.independentRoadReferences));
+   if (supplement) neighbourhoods.push(await supplement.neighbourhood(route, route.independentRoadReferences));
+  }
+  const assessConfidence = neighbourhoods.length ? confidence.create(route, neighbourhoods, confidenceMode === 'competing') : null;
+  const coverage = routeLed.accumulate(ledger, route, {confidence: assessConfidence});
   ledger = coverage.next;
   const mileage = await countRoadMileage?.(mileageLedger,route.roadMileageEvidence,coverage);
+  if(checkpoint)await checkpoint({index,metadata,source,route,coverage,neighbourhoods});
   const mode = metadata.mode || 'unknown';
   if (reconcileOnly) {
    if (!hashes.has(mode)) hashes.set(mode,createHash('sha256'));
@@ -250,7 +274,11 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
     novelSections:coverage.novel.length,repeatSections:coverage.repeat.length,
     elapsedMs:metres(performance.now()-journeyStarted),
     rendered:metres(length(coverage.novel)+length(coverage.repeat)),
-    sourceComponents:source.parts.length,referenceRevision:route.rail?.referenceRevision,
+    sourceComponents:source.parts.length,provenance:source.provenance,
+    geometryFingerprint:createHash('sha256').update(JSON.stringify(
+      [...coverage.novel,...coverage.repeat].map(({a,b})=>[a,b]))).digest('hex'),
+    pinnedWays: route.independentRoadReferences?.length || 0,
+    confidence:coverage.confidence,referenceRevision:route.rail?.referenceRevision,
     ...(route.rail?{referenceLimited:route.referenceLimited,transport:route.rail.transport}:{}),
     reconciliation:route.rail ? {...route.rail.counts,
      correctedComponents:route.rail.parts.length, canonicalComponents:topology(coverage).components} :
@@ -280,7 +308,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
  return {archiveRecords: zip.archiveCount, hiddenRail: zip.railHidden,
   elapsedSeconds: Math.round((performance.now() - started) / 1000),
   ...(reconcileOnly ? {referenceReads:{total:[...referenceReads.values()].reduce((sum,n)=>sum+n,0),
-   distinctFiles:referenceReads.size},peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024),
+   distinctFiles:referenceReads.size,bytes:referenceBytes},peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024),
    fingerprints:Object.fromEntries([...hashes].map(([mode,hash])=>[mode,hash.digest('hex')]))} : {}),
   rows};
 }
@@ -309,7 +337,12 @@ if(require.main === module) {
  if(!archive) {
   process.stderr.write('Usage: node archive-audit.cjs PRIVATE_ARCHIVE.zip [LAB_DIRECTORY] [KNOWN_ZIP_ORDINAL ...]\n');
   process.exitCode = 2;
- } else run(path.resolve(archive), labRoot && path.resolve(labRoot),process.env.ROADPRINTS_RECONCILE==='1').then(report => {
+ } else run(path.resolve(archive), labRoot && path.resolve(labRoot),process.env.ROADPRINTS_RECONCILE==='1',{
+  confidenceMode:process.env.ROADPRINTS_CONFIDENCE || 'baseline',
+  supplementRoot:process.env.ROADPRINTS_REFERENCE_PACK || null,
+  journeyOverride:process.env.ROADPRINTS_JOURNEY_OVERRIDE ?
+    JSON.parse(fs.readFileSync(process.env.ROADPRINTS_JOURNEY_OVERRIDE,'utf8')).journey : null
+ }).then(report => {
   if (process.env.ROADPRINTS_RECONCILE==='1') {
    process.stdout.write(JSON.stringify(report)+'\n');
    return;
