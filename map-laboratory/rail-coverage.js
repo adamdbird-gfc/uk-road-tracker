@@ -87,6 +87,10 @@ const RailCoverage = (() => {
  // National tiles retain individual track IDs. Share only the portion
  // within one sustained, same-grade parallel corridor. Keep the travelled
  // track for rendering and route selection. Exact existing aliases win.
+ function lineReference(ref) {
+  const value=ref?.trim();
+  return /^[A-Z]{2,4}\s*\d{1,2}[A-Z]?$/i.test(value)?value.replace(/\s+/g,'').toUpperCase():null;
+ }
  function nationalCorridorSpans(graph, leg, reconcile = false, anchor = null) {
   const [edge,from,to]=leg;
   const original=canonical(graph,leg);
@@ -97,11 +101,19 @@ const RailCoverage = (() => {
   const [x,y]=vector(a,b),den=x*x+y*y;
   const along=p=>{const [u,v]=vector(a,p);return (x*u+y*v)/den;};
   const lo=Math.min(from,to),hi=Math.max(from,to),corridors=[];
-  const mid=point(a,b,.5);
+  const mid=point(a,b,.5),grade=reconcile&&graph.grades?.get(edge.wayId);
+  const ref=reconcile?lineReference(grade?.[2]||edge.ref):edge.ref;
   for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile?13:7))){
-   const sameLine=reconcile&&edge.ref&&axis.ref===edge.ref&&axis.kind===edge.kind;
-   if((anchor&&!sameLine)||(axis.physical>=0&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
-      axis.tunnel!==edge.tunnel||(edge.ref&&axis.ref&&edge.ref!==axis.ref))continue;
+   const otherGrade=reconcile&&graph.grades?.get(axis.wayId);
+   const otherRef=reconcile?lineReference(otherGrade?.[2]||axis.ref):axis.ref;
+   const sameGrade=grade&&otherGrade&&grade[1]===otherGrade[1];
+   const sameName=sameGrade&&grade[3]&&grade[3]===otherGrade[3];
+   const sameLine=reconcile&&(ref&&otherRef?ref===otherRef:sameName)&&
+    (axis.kind||'rail')===(edge.kind||'rail');
+   if((grade&&otherGrade&&!sameGrade)||(anchor&&!sameLine)||
+      (axis.physical>=0&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
+      axis.tunnel!==edge.tunnel||(ref&&otherRef&&ref!==otherRef)||
+      (reconcile&&!sameLine&&edge.ref&&axis.ref&&edge.ref!==axis.ref))continue;
    const [u,v]=vector(axis.a,axis.b);
    if(Math.abs(x*u+y*v)<.992*Math.sqrt(den)*Math.hypot(u,v))continue;
    const startAxis=along(axis.a),endAxis=along(axis.b);
@@ -113,7 +125,7 @@ const RailCoverage = (() => {
    if(Math.max(offsetStart,offsetEnd)>(sameLine?12:6)||Math.min(offsetStart,offsetEnd)<.7)continue;
    if(anchor&&[point(axis.a,axis.b,tf),point(axis.a,axis.b,tt)]
     .some(p=>projection(p,anchor.a,anchor.b).offset>18))continue;
-   corridors.push({axis,start,end,tf,tt,length:(end-start)*edge.length,
+   corridors.push({axis,start,end,tf,tt,sameLine,length:(end-start)*edge.length,
     offset:(offsetStart+offsetEnd)/2});
   }
   // A tagging boundary can split one axis into separate way IDs.
@@ -141,7 +153,7 @@ const RailCoverage = (() => {
    return [{...original,track:null}];
   const result=[];
   let cursor=lo;
-  for(const {axis,start,end,tf,tt} of best.spans.sort((p,q)=>p.start-q.start)){
+  for(const {axis,start,end,tf,tt,sameLine} of best.spans.sort((p,q)=>p.start-q.start)){
    const spanStart=Math.max(cursor,start),spanEnd=Math.min(hi,end);
    if(spanEnd-spanStart<1e-7)continue;
    if(spanStart>cursor)result.push({edge,from:cursor,to:spanStart,track:null});
@@ -151,7 +163,7 @@ const RailCoverage = (() => {
    const track=[point(a,b,spanStart),point(a,b,spanEnd)];
    // Multi-track lines must reach the same final key even if one track is
    // only directly adjacent to another non-canonical track.
-   if(reconcile&&edge.ref&&edge.ref===axis.ref&&selected.edge===axis&&selected.from!==selected.to){
+   if(sameLine&&selected.edge===axis&&selected.from!==selected.to){
     for(const next of nationalCorridorSpans(graph,[axis,selected.from,selected.to],true,anchor||edge)){
      const display=p=>point(track[0],track[1],Math.max(0,Math.min(1,projection(p,
       point(axis.a,axis.b,selected.from),point(axis.a,axis.b,selected.to)).t)));
@@ -822,13 +834,26 @@ const RailCoverage = (() => {
 
  function createMatcher(request=fetch, urbanRoot='./reference-network/rail-modes-v1/') {
   const original=createNetwork(request), urban=createUrbanNetwork(request,urbanRoot);
+  let gradeReference;
+  async function grades() {
+   gradeReference??=request('./reference-network/rail-grade-v1.json.gz',{signal:AbortSignal.timeout(5000)})
+    .then(async response=>{
+     if(!response.ok)return null;
+     const data=await readGraphResponse(response);
+     return data.version===1&&data.source==='OpenStreetMap contributors'?
+      new Map(data.ways.map(row=>[row[0],row])):null;
+    }).catch(()=>null);
+   return gradeReference;
+  }
   return async (route,evidence,{reconcileCorridors=false}={}) => {
    const classification=evidence.transport;
    const subtype=classification?.subtype||'rail';
    const base=await original(route,evidence);
    const isGeneric=subtype==='rail';
    const isConventional=isGeneric||subtype==='heavy_rail';
-   const baseline=isConventional ? reconstruct(forSubtype(base.graph,subtype),route,evidence,reconcileCorridors) : null;
+   const gradeMap=reconcileCorridors&&isConventional&&base.graph&&await grades();
+   const network=gradeMap?{...base.graph,grades:gradeMap}:base.graph;
+   const baseline=isConventional ? reconstruct(forSubtype(network,subtype),route,evidence,reconcileCorridors) : null;
    const source=baseline?.counts.sourceMetres||0;
    // Keep established, well-supported conventional rail results. A legacy
    // generic label may be recovered only from strong within-journey evidence.

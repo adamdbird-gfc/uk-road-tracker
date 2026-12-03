@@ -263,7 +263,7 @@ const RoadMileage=(()=>{
  function create(request=fetch){
   const cache=new Map();
   let motorways;
-  const tiles=new Map(),directedAxes=new Map();
+  const compressedTiles=new Map(),tiles=new Map(),directedAxes=new Map();
   function retain(cache,key,value,limit){
    cache.delete(key);
    cache.set(key,value);
@@ -274,15 +274,19 @@ const RoadMileage=(()=>{
    const qualified=region+':'+ref;
    if(directedAxes.has(qualified))return retain(directedAxes,qualified,directedAxes.get(qualified),32);
    const bucket=(Number(ref.match(/\d+/)[0])+(ref.startsWith('M')?32:0))%64,key=region+'-'+bucket;
-   const source=retain(tiles,key,tiles.get(key)||request('./reference-network/driving-corridors-v1/'+key+'.json.gz',
-    {signal:AbortSignal.timeout(5000)}).then(async response=>{
-     if(!response.ok)return null;
-     const bytes=await response.arrayBuffer(),header=new Uint8Array(bytes,0,2);
-     const body=new Response(bytes);
-     const data=await (header[0]===31&&header[1]===139?
-      new Response(body.body.pipeThrough(new DecompressionStream('gzip'))):body).json();
-     return data.version===1&&data.source==='OpenStreetMap contributors'?data.roads:null;
-    }).catch(()=>null),12);
+   if(!compressedTiles.has(key)){
+    compressedTiles.set(key,request('./reference-network/driving-corridors-v1/'+key+'.json.gz',
+     {signal:AbortSignal.timeout(5000)})
+     .then(response=>response.ok?response.arrayBuffer():null)
+     .catch(()=>null));
+   }
+   const source=retain(tiles,key,tiles.get(key)||compressedTiles.get(key).then(async bytes=>{
+    if(!bytes)return null;
+    const header=new Uint8Array(bytes,0,2),body=new Response(bytes);
+    const data=await (header[0]===31&&header[1]===139?
+     new Response(body.body.pipeThrough(new DecompressionStream('gzip'))):body).json();
+    return data.version===1&&data.source==='OpenStreetMap contributors'?data.roads:null;
+   }).catch(()=>null),12);
    const ways=(await source)?.[qualified];
    return retain(directedAxes,qualified,ways?directedCorridor(ways,qualified):null,32);
   }
