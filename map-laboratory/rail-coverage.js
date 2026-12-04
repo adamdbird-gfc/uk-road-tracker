@@ -103,7 +103,7 @@ const RailCoverage = (() => {
   const lo=Math.min(from,to),hi=Math.max(from,to),corridors=[];
   const mid=point(a,b,.5),grade=reconcile&&graph.grades?.get(edge.wayId);
   const ref=reconcile?lineReference(grade?.[2]||edge.ref):edge.ref;
-  for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile?13:7))){
+  for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile?19:7))){
    const otherGrade=reconcile&&graph.grades?.get(axis.wayId);
    const otherRef=reconcile?lineReference(otherGrade?.[2]||axis.ref):axis.ref;
    const sameGrade=grade&&otherGrade&&grade[1]===otherGrade[1];
@@ -122,7 +122,7 @@ const RailCoverage = (() => {
    const tf=(start-startAxis)/(endAxis-startAxis),tt=(end-startAxis)/(endAxis-startAxis);
    const offsetStart=metres(point(a,b,start),point(axis.a,axis.b,tf));
    const offsetEnd=metres(point(a,b,end),point(axis.a,axis.b,tt));
-   if(Math.max(offsetStart,offsetEnd)>(sameLine?12:6)||Math.min(offsetStart,offsetEnd)<.7)continue;
+   if(Math.max(offsetStart,offsetEnd)>(sameLine&&sameGrade&&ref===otherRef&&ref?18:sameLine?12:6)||Math.min(offsetStart,offsetEnd)<.7)continue;
    if(anchor&&[point(axis.a,axis.b,tf),point(axis.a,axis.b,tt)]
     .some(p=>projection(p,anchor.a,anchor.b).offset>18))continue;
    corridors.push({axis,start,end,tf,tt,sameLine,length:(end-start)*edge.length,
@@ -176,6 +176,36 @@ const RailCoverage = (() => {
   if(cursor<hi)result.push({edge,from:cursor,to:hi,track:null});
   return from<to?result:result.toReversed().map(span=>({...span,from:span.to,to:span.from,
    track:span.track?.toReversed()||null}));
+ }
+
+ // The public network proposes competing track intervals. Prior
+ // settlement can withhold a duplicate candidate without proving an alias.
+ function parallelAlternatives(graph,edge,from,to) {
+  if(edge.crossover||!edge.wayId)return [];
+  const a=point(edge.a,edge.b,Math.min(from,to)),b=point(edge.a,edge.b,Math.max(from,to));
+  const length=metres(a,b),scale=Math.cos(a[1]*Math.PI/180);
+  if(length<.5)return [];
+  const x=(b[0]-a[0])*scale,y=b[1]-a[1],den=x*x+y*y;
+  const along=p=>(x*(p[0]-a[0])*scale+y*(p[1]-a[1]))/den;
+  const grade=graph.grades?.get(edge.wayId)?.[1];
+  const alternatives=[];
+  for(const {edge:axis} of nearby(graph,point(a,b,.5),length/2+30)){
+   const otherGrade=graph.grades?.get(axis.wayId)?.[1];
+   if(axis.id===edge.id||axis.wayId===edge.wayId||axis.crossover||
+      axis.tunnel!==edge.tunnel||grade&&otherGrade&&grade!==otherGrade||
+      (axis.kind||'rail')!==(edge.kind||'rail'))continue;
+   const u=(axis.b[0]-axis.a[0])*scale,v=axis.b[1]-axis.a[1];
+   if(Math.abs(x*u+y*v)<.992*Math.sqrt(den)*Math.hypot(u,v))continue;
+   const startAxis=along(axis.a),endAxis=along(axis.b);
+   const start=Math.max(0,Math.min(startAxis,endAxis)),end=Math.min(1,Math.max(startAxis,endAxis));
+   if((end-start)*length<Math.min(7,length*.7))continue;
+   const cf=(start-startAxis)/(endAxis-startAxis),ct=(end-startAxis)/(endAxis-startAxis);
+   if(Math.max(metres(point(a,b,start),point(axis.a,axis.b,cf)),
+               metres(point(a,b,end),point(axis.a,axis.b,ct)))>30)continue;
+   const target=canonical(graph,[axis,cf,ct]);
+   if(target.edge.id!==edge.id)alternatives.push({...target,start,end});
+  }
+  return alternatives;
  }
 
  class Queue {
@@ -664,6 +694,7 @@ const RailCoverage = (() => {
   for (const stationId of passed) stations.push({stationId, name:graph.stopNames?.get(stationId),
    event: 'traversed', status: 'inferred'});
   return {parts: corrected, spans, unresolved, ambiguous, counts, stations, referenceRevision: graph?.revision,
+   ...(reconcileCorridors&&graph?{parallelAlternatives:(edge,from,to)=>parallelAlternatives(graph,edge,from,to)}:{}),
    pathReceipt: metadata.pathReceipt};
  }
 
@@ -693,9 +724,18 @@ const RailCoverage = (() => {
   const sources = [regional,...tiles].filter(Boolean);
   if (!sources.length) return null;
   if (sources.length === 1) return sources[0];
-  const find = field => ({get: id => {
+  // The path search revisits the same merged grid cells and vertices.
+  // Retain entries only for the lifetime of this journey's merged graph.
+  const memo = read => {
+   const values = new Map();
+   return {get(id) {
+    if (!values.has(id)) values.set(id,read(id));
+    return values.get(id);
+   }};
+  };
+  const find = field => memo(id => {
    for (const graph of sources) if (graph[field].has(id)) return graph[field].get(id);
-  }});
+  });
   const nodes = find('nodes');
   const compatible = edge => metres(edge.a,nodes.get(edge.u))<=3 && metres(edge.b,nodes.get(edge.v))<=3;
   const tracks = (lists, unwrap) => {
@@ -711,8 +751,8 @@ const RailCoverage = (() => {
   };
   return {revision:sources.map(graph=>graph.revision).filter((value,i,all)=>all.indexOf(value)===i).join('+'),
    nodes,edges:find('edges'),trackKeys:find('trackKeys'),stopNames:find('stopNames'),
-   grid:{get:id=>tracks(sources.map(graph=>graph.grid.get(id)),edge=>edge)},
-   adjacency:{get:id=>tracks(sources.map(graph=>graph.adjacency.get(id)),item=>item[0])},
+   grid:memo(id=>tracks(sources.map(graph=>graph.grid.get(id)),edge=>edge)),
+   adjacency:memo(id=>tracks(sources.map(graph=>graph.adjacency.get(id)),item=>item[0])),
    stops:{get:id=>new Set(sources.flatMap(graph=>[...(graph.stops.get(id)||[])]))}};
  }
 

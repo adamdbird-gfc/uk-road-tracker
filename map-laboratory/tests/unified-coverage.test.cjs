@@ -114,3 +114,19 @@ test('unverified driving stays visible without restoring excluded terminal geome
  assert.equal(Unified.evidenceVisibility({coverageReason:'corridor-identity-unverified'},false,false),true);
  assert.equal(Unified.evidenceVisibility({coverageReason:'outside-observed-terminal-extent'},false,true),false);
 });
+
+test('parallel railway uncertainty withholds only the shared verified extent',()=>{
+ const {apply,ledger}=setup();
+ const outbound={id:'rail:out',a:p(0),b:p(100)};
+ const returning={id:'rail:return',a:p(0,10),b:p(100,10)};
+ apply(route('fallback',[span(outbound,.2,.7)],{onFoot:false,rail:{}}),'train');
+ const result=apply(route('fallback',[span(returning,1,0)],{onFoot:false,rail:{
+  parallelAlternatives:()=>[{edge:outbound,from:0,to:1,start:0,end:1}]
+ }}),'train');
+ short(result.corridor.uniqueNew,50);
+ short(ledger.snapshot().unique,100);
+ assert.equal(result.evidence.length,1);
+ assert.equal(result.evidence[0].coverageReason,'unresolved-parallel-rail-corridor');
+ short(result.evidence[0].a[0]*111320,20);
+ short(result.evidence[0].b[0]*111320,70);
+});

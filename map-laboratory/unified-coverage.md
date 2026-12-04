@@ -1,20 +1,20 @@
 # Unified coverage settlement
 
-The integration starts at draft PR #508. The protected production source
-remains LAB r504. The prior #506 reference-confidence and #507 public
-corridor catalogue are retained. The unified comparison is opt-in at
-`/map-laboratory/?referencePack=expanded&exploration=1`. Install the versioned
-public reference assets from #507 beneath `map-laboratory/reference-network/`.
+LAB r510 opens the unified ledger with its pinned public reference pack.
+Use `/map-laboratory/?exploration=0` for the r504 comparison, or
+`/map-laboratory/?v=510&journey=271` to resume at archive ordinal 271 after
+loading or restoring a private ZIP. The ZIP stays in the browser.
 
-The direct adapter uses #508 to propose fractions. The fallback and redraw
-adapters use the existing route-led attribution to emit reference fractions
-without settling against a physical history. A single fractional union
-classifies verified new and repeated coverage. Axis identity uses the
-catalogue where coordinates agree, otherwise a physical reference key.
-Rail uses the same settlement with novelty displayed on the traversed
-track. Its matching, eligibility and subtype are unchanged. The existing
-classified A-road and motorway audit remains a regression control with its
-own measurement semantics and is not added to unified totals.
+The direct, fallback and redraw adapters submit supported fractions to one
+ledger. Road mileage uses pinned directional axes where available. The pack
+includes the public ODbL OpenStreetMap catalogue and confidence tiles used for
+acceptance. The r504 comparison retains its original measurement behavior.
+
+Rail reconstruction preserves the aligned track, subtype and station exclusions.
+Strong same-line, same-grade parallel correspondence shares a ledger key. The
+public graph identifies competing intervals. Existing settlement can withhold
+a conflicting novel fraction as unresolved evidence, while any change in its
+identity still needs public proof. Existing coverage never chooses a track.
 
 Unkeyed geometry remains as provisional evidence. The clean map keeps
 evidence-only journeys visible as a dashed trace. Neither an uncertainty

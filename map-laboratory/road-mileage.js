@@ -31,6 +31,11 @@ const RoadMileage=(()=>{
  }
  const axisFraction=(hit,t)=>hit.from+(hit.to-hit.from)*(t-hit.start)/(hit.end-hit.start);
  function uniqueSpans(hits,start=0,end=1,margin=1){
+  if(!hits.length)return [];
+  if(hits.length===1){
+   const hit=hits[0],lo=Math.max(start,hit.start),hi=Math.min(end,hit.end);
+   return hi>lo?[{axis:hit.axis,start:lo,end:hi,from:axisFraction(hit,lo),to:axisFraction(hit,hi)}]:[];
+  }
   const cuts=[...new Set([start,end,...hits.flatMap(hit=>[hit.start,hit.end])
    .filter(t=>t>start&&t<end)])].sort((a,b)=>a-b);
   const spans=[];
@@ -272,7 +277,7 @@ const RoadMileage=(()=>{
   }
   async function directedReference(region,ref){
    const qualified=region+':'+ref;
-   if(directedAxes.has(qualified))return retain(directedAxes,qualified,directedAxes.get(qualified),32);
+   if(directedAxes.has(qualified))return retain(directedAxes,qualified,directedAxes.get(qualified),48);
    const bucket=(Number(ref.match(/\d+/)[0])+(ref.startsWith('M')?32:0))%64,key=region+'-'+bucket;
    if(!compressedTiles.has(key)){
     compressedTiles.set(key,request('./reference-network/driving-corridors-v1/'+key+'.json.gz',
@@ -288,7 +293,7 @@ const RoadMileage=(()=>{
     return data.version===1&&data.source==='OpenStreetMap contributors'?data.roads:null;
    }).catch(()=>null),12);
    const ways=(await source)?.[qualified];
-   return retain(directedAxes,qualified,ways?directedCorridor(ways,qualified):null,32);
+   return retain(directedAxes,qualified,ways?directedCorridor(ways,qualified):null,48);
   }
   async function reference(ref){
    let pending=cache.get(ref);

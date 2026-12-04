@@ -4,7 +4,7 @@
 <style>
 :root{color-scheme:dark;--navy:#0c1c4c;--muted:#c0cbea;--mint:#45b9a6}*{box-sizing:border-box}body{margin:0;background:var(--navy);color:#fff;font:14px system-ui,Arial,sans-serif}header{padding:12px 14px 9px}#labBuild{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:11px;font-weight:650;color:#b8f3e5;line-height:1.4}#labBuild a{color:#b8f3e5;text-decoration:underline;text-underline-offset:2px}#replaceFile:not([hidden]){display:inline-block;margin-bottom:9px}#labBuild .buildDot{color:#b9c9e8}#labBuild strong{color:#fff}h1{font-size:19px;margin:0 0 3px}h1 span{color:#54dac0}small,.muted{color:var(--muted)}#status{flex:1;padding:7px 12px;background:#172b61;min-height:30px;font-size:12px}#map{height:calc(100dvh - 330px);min-height:clamp(96px,24dvh,200px);background:#e1ebec}.leaflet-container{background:#e1ebec}.leaflet-control-attribution{font-size:9px!important}footer{padding:10px 13px 14px;background:var(--navy)}.row{display:flex;gap:8px;align-items:center}.between{justify-content:space-between}button,label.import{border:1px solid #6784c0;background:#28467d;color:white;border-radius:11px;font:inherit;padding:11px 12px;cursor:pointer}button.primary,label.import{background:#36af9f;color:#001e39;border-color:#36af9f;font-weight:700}button:disabled{opacity:.45}input[type=range]{width:100%;accent-color:#54d9bc;margin:13px 0}#buttons{padding:8px 13px 0;display:grid;grid-template-columns:1fr 1fr 1fr 44px;gap:8px}#buttons button{padding:13px 4px;font-weight:700}#mode{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0;align-items:center}#mode button,#advancedMode button{padding:9px;font-size:12px}#legacyModeControls{display:flex;gap:7px;flex-wrap:wrap}#zipModeControls>button{font-weight:700}#zipCompare{display:inline-block;margin-left:10px;color:#c0cbea;font-size:12px}#zipCompare summary{cursor:pointer;display:inline-block;text-decoration:underline;text-underline-offset:3px}#zipCompare .comparisonModes{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}#legacyModeControls[hidden],#zipModeControls[hidden]{display:none!important}#advanced{margin:6px 0 10px;border:1px solid #375491;border-radius:9px;padding:8px 10px}#advanced summary{cursor:pointer;color:#c0cbea;font-size:12px}#advancedMode{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}#experimentalCoverage[aria-pressed="true"]{background:#36af9f;color:#001e39;border-color:#36af9f;font-weight:700}.advancedLegend{display:none}body:has(#advanced[open]) .advancedLegend{display:inline}#mode .muted{margin-left:auto;font-size:11px}#title{font-weight:700}#count{background:#203d78;border-radius:16px;padding:5px 10px;white-space:nowrap}#meta{margin:4px 0;color:var(--muted);font-size:12px}#legend{display:flex;gap:10px;margin-top:10px;font-size:11px;flex-wrap:wrap}.chip{display:inline-block;width:19px;height:6px;border-radius:6px;margin-right:4px;vertical-align:middle}#setup{padding:14px;border:1px solid #375491;border-radius:12px;margin:10px 0}#setup p{margin:6px 0 10px;color:var(--muted)}input[type=file]{display:none}#error{display:none;padding:10px;background:#59333a;color:#fff;border-radius:8px;margin:6px 0}#detail{font-size:11px;color:#c8d8fc;min-height:14px}#inspectPanel{display:none;margin-top:8px;border:1px solid #496eae;border-radius:9px;padding:10px;background:#1b356a}#inspectPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;line-height:1.35;max-height:150px;overflow:auto}#inspectPanel button{padding:8px 12px;font-size:12px}#inspect.active{background:#ebbd53;color:#15233c}#shadowRoads[aria-pressed="true"]{background:#00bcd4;color:#08263b;border-color:#00bcd4;font-weight:700}#gapMode[aria-pressed="true"]{background:#efb84c;color:#15233c;border-color:#efb84c;font-weight:700}#connectedShadow[aria-pressed="true"]{background:#f45cba;color:#231129;border-color:#f45cba;font-weight:700}#roadFirstShadow[aria-pressed="true"]{background:#f0cf64;color:#19264e;border-color:#f0cf64;font-weight:700}#independentRoads[aria-pressed="true"]{background:#60a5fa;color:#061731;border-color:#60a5fa;font-weight:700}
 </style></head>
-<body><header><h1>Roadprints <span>Map Laboratory</span></h1><small>Hosted experiment · original journeys stay on your device</small><div id="labBuild" aria-label="Laboratory code revision loaded in this browser"><strong>LAB r504</strong><span class="buildDot">·</span><span>1 Dec 2026</span><span class="buildDot">·</span><a href="https://github.com/adamdbird-gfc/uk-road-tracker/pull/504" target="_blank" rel="noopener noreferrer">PR #504</a><span class="buildDot">·</span><span>Loaded page version · Logical corridor prototype</span></div></header>
+<body><header><h1>Roadprints <span>Map Laboratory</span></h1><small>Hosted experiment · original journeys stay on your device</small><div id="labBuild" aria-label="Laboratory code revision loaded in this browser"><strong>LAB r510</strong><span class="buildDot">·</span><span>4 Dec 2026</span><span class="buildDot">·</span><a href="https://github.com/adamdbird-gfc/uk-road-tracker/pull/509" target="_blank" rel="noopener noreferrer">PR #509</a><span class="buildDot">·</span><span>Loaded page version · Logical corridor prototype</span></div></header>
 <div class="row between"><div id="status" role="status">Import your private journey file to begin.</div><button id="pauseConfidence" hidden type="button">Pause replay</button></div><div id="map"></div>
 <div id="buttons"><button id="back">◀ Previous</button><button class="primary" id="next">Next ▶</button><button id="play">▶ Play</button><button id="focus" aria-label="Fit route to map">⌖</button></div>
 <footer><div id="setup"><b>Load your private journeys</b><p>Choose a Roadprints journey diagnostics ZIP or a legacy Laboratory journey file. Diagnostics are read locally.</p><label class="import" for="file">Choose journey file</label><input id="file" type="file" accept=".zip,.gz,.json,application/zip,application/gzip,application/json"></div>
@@ -28,11 +28,11 @@
 <script src="reference-confidence.js?rev=exploration-1"></script>
 <script src="route-led-coverage.js?rev=unified-1"></script>
 <script src="logical-corridors.js?rev=unified-transport-1"></script>
-<script src="unified-coverage.js?rev=unified-transport-1"></script>
+<script src="unified-coverage.js?rev=510"></script>
 <script src="exploration-first.js?rev=exploration-1"></script>
-<script src="road-mileage.js?rev=unified-transport-1"></script>
+<script src="road-mileage.js?rev=510"></script>
 <script src="rail-transition.js?rev=504"></script>
-<script src="rail-coverage.js?rev=unified-transport-1"></script>
+<script src="rail-coverage.js?rev=510"></script>
 <script>
 'use strict';
 const $=x=>document.getElementById(x),D=Math.PI/180,M=111320;
@@ -40,7 +40,10 @@ let androidMatchedEvidence=null,showAndroidOverlay=false,data=null,step=0,isolat
 let diagnosticsZip=null,diagnosticRoute=null,activeRouteReview=null,backgroundTiles,zipRouteCache=new Map(),zipCoverageCache=new Map(),zipCoverageLedger=new Set(),zipRouteLedCache=new Map(),zipRouteLedLedger=RouteLedCoverage.createLedger(),currentCoverageAudit=null;
 let confidenceMode=false,pauseConfidenceReplay=false;
 let corridorMode=false,explorationMode=false,logicalEngine=null,explorationEngine=null,unifiedEngine=null,visibleCorridors=[],selectedCorridorId=null;
-const enableExploration=new URLSearchParams(window.location.search).get('exploration')==='1';
+const labOptions=new URLSearchParams(window.location.search);
+const labBaseline=labOptions.get('exploration')==='0';
+const requestedJourney=Number(labOptions.get('journey'));
+const initialZipJourney=()=>Math.max(1,diagnosticsZip.journeys.findIndex(row=>row.archiveOrdinal===requestedJourney)+1);
 async function loadLogicalCatalogue(){
  if(logicalEngine)return logicalEngine;
  const response=await fetch('./reference-network/logical-corridors-v1.json.gz',{signal:AbortSignal.timeout(8000)});
@@ -2479,7 +2482,7 @@ if(diagnosticsZip){
    };
    for(const part of display.novel)drawPart(part,destination);
    for(const part of display.repeat)drawPart(part,repeat);
-   for(const part of display.evidence||[])drawPart(part,null);
+   for(const part of attribution.evidence||[])drawPart(part,null);
    for(const line of attribution.accessLinks||[])
     for(let i=1;i<line.length;i++)if(inside(line[i-1],line[i]))access.push([line[i-1],line[i]]);
   }
@@ -2671,7 +2674,12 @@ function configureZip(zip) {
 
 async function installZip(file) {
  const zip=BulkDiagnostics.replay(await BulkDiagnostics.open(file));
+ if(!labBaseline)await loadLogicalCatalogue();
  configureZip(zip);
+ if(!labBaseline){
+  confidenceMode=corridorMode=explorationMode=true;
+  $('showUncertainty').checked=false;
+ }
  step=0;isolated=true;gapMode=false;showAndroidOverlay=false;androidMatchedEvidence=null;
  roads=[];roadIds.clear();regions=[];resetAttribution();
  data={journeys:zip.journeys.map(item=>[item.started_at,item.title||item.mode||'Saved journey',item.mode,[],null]),segments:[]};
@@ -2685,7 +2693,7 @@ async function installZip(file) {
 }
 
 const zipReferenceNetwork=IndependentRoadNetwork.create();
-const zipConfidenceSupplement=new URLSearchParams(window.location.search).get('referencePack')==='expanded'?
+const zipConfidenceSupplement=!labBaseline||labOptions.get('referencePack')==='expanded'?
  IndependentRoadNetwork.create(fetch,'./reference-network/confidence-v1/',Date.now,false,{confidencePack:true}):null;
 async function confidenceFor(route){
  if(!confidenceMode||!ReferenceConfidence.eligible(route))return null;
@@ -2828,7 +2836,7 @@ async function showZipJourney(n,keepViewport=false) {
     const result=zipRouteLedCache.get(step-1);
     const shifted=Math.round((result?.centrelinePromotions||[]).reduce((sum,run)=>sum+run.metres,0));
     const why=result?.roadEvidence?.reasons?.[0];
-    tell((explorationMode?'Unified ledger comparison':corridorMode?'Logical corridor comparison':confidenceMode?'Reference confidence comparison':'Cumulative ZIP replay')+' · '+step+' / '+data.journeys.length+' journeys · '+
+    tell((explorationMode?'Cumulative exploration map':corridorMode?'Logical corridor comparison':confidenceMode?'Reference confidence comparison':'Cumulative ZIP replay')+' · '+step+' / '+data.journeys.length+' journeys · '+
      (mode==='routeLed'&&diagnosticRoute.reviewedLine?'reviewed route (browser only)':diagnosticRoute.source)+
      (diagnosticRoute.rail?' · rail':mode==='routeLed'&&diagnosticRoute.reviewedLine?'':' · centreline '+shifted+'m'+
      (shifted?'':' (not corrected)'))+' · '+(result?.networkStatus||'No network status')+
@@ -2900,14 +2908,14 @@ function updateZip(){
  $('referenceConfidence').textContent=confidenceMode&&!corridorMode?'Return to LAB r504':'Compare reference confidence';
  $('corridorPrototype').disabled=busy||(!step&&!corridorMode);
  $('corridorPrototype').setAttribute('aria-pressed',String(corridorMode&&!explorationMode));
- $('explorationPrototype').hidden=!enableExploration;
+ $('explorationPrototype').hidden=false;
  $('explorationPrototype').disabled=busy||(!step&&!explorationMode);
  $('explorationPrototype').setAttribute('aria-pressed',String(explorationMode));
  $('explorationPrototype').textContent=explorationMode?'Return to LAB r504':'Compare unified ledger';
  $('corridorPrototype').textContent=corridorMode&&!explorationMode?'Return to LAB r504':'Compare logical corridors';
  $('uncertaintyOption').hidden=!corridorMode;
  $('canonicalMode').hidden=explorationMode;
- $('routeLedMode').textContent=explorationMode?'Unified ledger · comparison':corridorMode?'Logical corridors · comparison':confidenceMode?'Reference confidence · comparison':'Cumulative map';
+ $('routeLedMode').textContent=explorationMode?'Cumulative map':corridorMode?'Logical corridors · comparison':confidenceMode?'Reference confidence · comparison':'Cumulative map';
  $('railCorrected').hidden=!diagnosticRoute?.rail;
  $('zipExisting').hidden=!!diagnosticRoute?.rail;
  $('routeFirst').textContent=diagnosticRoute?.rail&&diagnosticRoute.source!=='saved match'?'Source route':'Saved route';
@@ -2942,6 +2950,7 @@ function updateZip(){
  const railMetres=parts=>Math.round((parts||[]).reduce((sum,p)=>sum+metres(p.a,p.b),0));
  $('detail').textContent=!diagnosticRoute?'':rail&&['routeLed','canonical','railCorrected'].includes(mode)?
   railMetres(coverage?.novel)+' m new railway · '+railMetres(coverage?.repeat)+' m repeated · '+
+  (coverage?.evidence?.length?railMetres(coverage.evidence)+' m unresolved corridor evidence · ':'')+
   (rail.counts.wholeRouteComponents?'Whole route inferred · ':'')+
   (rail.counts.ambiguousTrackMetres?Math.round(rail.counts.ambiguousTrackMetres)+' m of uncertain track (purple dashes) · ':'')+
   Math.round(rail.counts.unresolvedMetres)+' m of source unresolved · '+
@@ -3171,7 +3180,7 @@ $('androidOverlay').onclick=()=>{
  }catch(err){problem(err.message||String(err))}
  finally{e.target.value='';busy=false;controls()}
  if(reviewStep)await showZipJourney(reviewStep);
- else if(openZip&&data.journeys.length)await showZipJourney(1);
+ else if(openZip&&data.journeys.length)await showZipJourney(initialZipJourney());
 };
 $('clearRouteReview').onclick=async()=>{
  if(!activeRouteReview||busy)return;
@@ -3197,7 +3206,7 @@ if(savedZip){
   tell('Restoring the locally stored diagnostics ZIP…');
   await installZip(savedZip);
   $('zipStorageNotice').textContent='Diagnostic ZIP restored from this browser, not uploaded. Use Forget stored ZIP to remove it.';
-  if(data.journeys.length)await showZipJourney(1);
+  if(data.journeys.length)await showZipJourney(initialZipJourney());
  }catch(zipError){
   $('zipStorageNotice').hidden=false;
   $('zipStorageNotice').textContent='Stored ZIP could not be reopened; choose the diagnostics file again. '+(zipError.message||zipError);

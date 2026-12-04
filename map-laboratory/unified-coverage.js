@@ -121,6 +121,45 @@ const UnifiedCoverage = (() => {
       return display;
     }
 
+    function eligibleRail(spans, alternatives, evidence) {
+      const supported=[];
+      for(const span of spans){
+        const {edge,from,to,track}=span,axis=physicalAxis(edge);
+        const lo=Math.min(from,to),hi=Math.max(from,to);
+        const travelled=t=>track?point(track[0],track[1],(t-from)/(to-from)):point(edge.a,edge.b,t);
+        const keep=(a,b)=>{
+          if(b-a<1e-7)return;
+          const [start,end]=from<to?[a,b]:[b,a];
+          supported.push({...span,from:start,to:end,track:track?[travelled(start),travelled(end)]:null});
+        };
+        const conflicts=[];
+        for(const [u,v,seen] of ledger.splits(axis.key,lo,hi)){
+          if(seen)continue;
+          for(const option of alternatives(edge,u,v)){
+            if(option.from===option.to)continue;
+            const source=t=>u+(v-u)*(option.start+(option.end-option.start)*(t-option.from)/(option.to-option.from));
+            for(const [a,b,verified] of ledger.splits(physicalAxis(option.edge).key,option.from,option.to)){
+              if(!verified)continue;
+              const first=source(a),second=source(b);
+              conflicts.push([Math.max(u,Math.min(first,second)),Math.min(v,Math.max(first,second))]);
+            }
+          }
+        }
+        if(!conflicts.length){supported.push(span);continue;}
+        let cursor=lo;
+        for(const [start,end] of conflicts.sort((a,b)=>a[0]-b[0])){
+          const a=Math.max(cursor,start);
+          if(end-a<1e-7)continue;
+          keep(cursor,a);
+          evidence.push({id:edge.id+':unresolved:'+a+':'+end,a:travelled(a),b:travelled(end),
+            coverageState:'ambiguous',coverageReason:'unresolved-parallel-rail-corridor'});
+          cursor=end;
+        }
+        keep(cursor,hi);
+      }
+      return supported;
+    }
+
     function apply(route, confidence, mode, options={}) {
       const plan=confidence&&exploration.attribute(route,confidence,mode);
       // A mostly matched route can still have an interior coverage hole.
@@ -134,13 +173,14 @@ const UnifiedCoverage = (() => {
         const {spans,novel,repeat,...metadata}=routeLed.contributions(policy.route,{confidence});
         const aliases=route.onFoot&&!route.ownerRedraw&&!route.corrected&&!route.reviewedRoute&&
           !route.removedRoadIds?.size&&!route.removedEdges?.length;
-        const railDisplay=physicalRailDisplay(spans);
         evidence=[...novel,...repeat].map(item=>item.coverageState?item:
           {...item,coverageState:'provisional',coverageReason:'unkeyed-source-evidence'});
         const driving=options.resolveDriving?.(evidence,ledger.axes);
         if(driving)evidence=driving.evidence;
         evidence.push(...policy.terminalEvidence);
-        const supported=retainEditedFrontage(route,spans,evidence);
+        const supported=route.rail?.parallelAlternatives?
+          eligibleRail(spans,route.rail.parallelAlternatives,evidence):retainEditedFrontage(route,spans,evidence);
+        const railDisplay=physicalRailDisplay(supported);
         coverage=ledger.settle(claimsFor(supported,aliases).concat(driving?.claims||[]),[],mode,
           {...metadata,railDisplay});
       }
