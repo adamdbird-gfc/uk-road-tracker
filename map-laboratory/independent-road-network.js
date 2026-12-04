@@ -60,7 +60,7 @@ const IndependentRoadNetwork = (() => {
     return false;
   }
 
-  function create(request = fetch, root = './reference-network/v1/', now = Date.now, driving = false) {
+  function create(request = fetch, root = './reference-network/v1/', now = Date.now, driving = false, {confidencePack = false} = {}) {
     const cache = new Map();
 
     async function read(name, retry) {
@@ -87,6 +87,10 @@ const IndependentRoadNetwork = (() => {
           throw error;
         });
       cache.set(name, entry);
+      if (confidencePack && cache.size > 13) {
+        const oldestTile = [...cache.keys()].find(key => key.endsWith('.gz'));
+        if (oldestTile) cache.delete(oldestTile);
+      }
       return entry.promise;
     }
 
@@ -95,7 +99,10 @@ const IndependentRoadNetwork = (() => {
       ref.nodes.length === ref.coords.length && ref.nodes.every(Number.isSafeInteger);
 
     function readIndex() {
-      return cached(driving ? 'r2-index.json' : 'r9-index.json', data => {
+      return cached(confidencePack ? 'index.json' : driving ? 'r2-index.json' : 'r9-index.json', data => {
+        if (confidencePack && (data?.profile !== 'confidence-v1' || !Array.isArray(data.requestedTiles) ||
+            !Array.isArray(data.stations) || !data.stations.every(valid)))
+          throw Error('Invalid confidence pack');
         if (data?.schema !== 1 || data.cellsPerDegree !== 50 || !Array.isArray(data.tiles) ||
             !data.tiles.every(key => /^-?\d+_-?\d+$/.test(key))) throw Error('Invalid network index');
         const corridors = driving ? [] : data.displayCorridors || [];
@@ -126,7 +133,7 @@ const IndependentRoadNetwork = (() => {
           for (const id of parallel) walkingCarriageways.set(id, {name, representative});
         }
 
-        return {scale: data.cellsPerDegree, available: new Set(data.tiles), displayRoads, displayPavements, pavementSections, walkingCarriageways,
+        return {scale: data.cellsPerDegree, available: new Set(data.tiles), requested: new Set(data.requestedTiles || []), stations: confidencePack ? data.stations : [], displayRoads, displayPavements, pavementSections, walkingCarriageways,
           sharedCrossings: new Set(Array.isArray(data.sharedCrossings)?data.sharedCrossings:[])};
       });
     }
@@ -134,7 +141,7 @@ const IndependentRoadNetwork = (() => {
     function readTile(key) {
       return cached(key + '.json.gz', data => {
         if (!Array.isArray(data) || !data.every(ref => validRef(ref) &&
-            (ROAD.test(ref.kind) || PATH.test(ref.kind) || driving && ref.kind === 'service'))) throw Error('Invalid network tile');
+            (ROAD.test(ref.kind) || PATH.test(ref.kind) || (driving || confidencePack) && ref.kind === 'service' || confidencePack && ref.kind === 'track'))) throw Error('Invalid network tile');
         return data;
       });
     }
@@ -186,7 +193,60 @@ const IndependentRoadNetwork = (() => {
         return {refs: [], status: 'Pinned network index unavailable · own references', unavailable: true};
       }
     }
-    return {lookup};
+    // Load a bounded neighbourhood with the original tile membership
+    // retained. An advertised, downloaded tile only describes the extract.
+    // Missing neighbours and ways in a regional cut remain possible.
+    async function neighbourhood(route, baselineRefs = []) {
+      const tiles = new Map(), refs = new Map();
+      const budget = 16;
+      const haloMetres = driving ? 100 : 60;
+      const keyFor = (x, y) => x + '_' + y;
+      let index;
+      try { index = await readIndex(); }
+      catch { return {tiles, refs: [], unavailable: true, profile: confidencePack ? 'confidence-v1' : 'r9'}; }
+      const expected = routeWindows(route, index.scale, {has: () => true}, haloMetres);
+      const existing = new Set(baselineRefs.map(ref => ref.id));
+      let reads = 0, vertices = 0;
+      for (const [key, boxes] of expected) {
+        if (!index.available.has(key)) {
+          tiles.set(key, index.requested.has(key) ? 'requested-no-exported-ways' : 'outside-index');
+          continue;
+        }
+        if (reads >= budget || vertices >= 24000) {
+          tiles.set(key, 'reference-budget');
+          continue;
+        }
+        reads++;
+        try {
+          const ways = await readTile(key);
+          tiles.set(key, 'loaded');
+          for (const ref of ways) {
+            if (refs.has(ref.id) || !intersects(ref.coords, boxes)) continue;
+            if (vertices + ref.coords.length > 24000) {
+              tiles.set(key, 'reference-budget');
+              break;
+            }
+            vertices += ref.coords.length;
+            // Baseline aliases describe corridor identity and remain in the
+            // pinned r504 result. Preserve raw access tags in the supplement.
+            refs.set(ref.id, {...ref, selectedByBaseline: existing.has(ref.id)});
+          }
+        } catch {
+          tiles.set(key, 'tile-unavailable');
+        }
+      }
+      function footprint(a, b, padding) {
+        const box = windowFor(a, b, padding);
+        if (!box) return ['unsupported-window'];
+        const states = new Set();
+        for (let x = Math.floor(box[0] * index.scale); x <= Math.floor(box[2] * index.scale); x++)
+          for (let y = Math.floor(box[1] * index.scale); y <= Math.floor(box[3] * index.scale); y++)
+            states.add(tiles.get(keyFor(x, y)) || 'outside-window');
+        return [...states];
+      }
+      return {tiles, refs: [...refs.values()], footprint, stations: index.stations, profile: confidencePack ? 'confidence-v1' : driving ? 'r2-driving' : 'r9'};
+    }
+    return {lookup, neighbourhood};
   }
 
   return {create, merge, isRoad: kind => ROAD.test(kind)};

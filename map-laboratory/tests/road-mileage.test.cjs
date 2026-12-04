@@ -36,3 +36,38 @@ test('opposite motorway carriageways share nationwide reference sections without
  const extension=await run([p(130,-8),p(250,-8)]);
  assert.equal(extension.motorway.newSections,1);
 });
+
+test('the shared ledger settles exact motorway fractions and holds uncertain source evidence', async()=>{
+ const Logical=require('../logical-corridors.js');
+ const {gzipSync}=require('node:zlib');
+ const ways=[
+  [100,true,['0','no','no'],[[1,...p(0)],[2,...p(60)],[3,...p(150)]]],
+  [200,true,['0','no','no'],[[4,...p(150,12)],[5,...p(85,12)]]],
+  [205,true,['0','no','no'],[[5,...p(85,12)],[6,...p(0,12)]]],
+  [400,true,['1','yes','no'],[[7,...p(150,20)],[8,...p(0,20)]]],
+ ];
+ const request=async()=>new Response(gzipSync(JSON.stringify({version:1,source:'OpenStreetMap contributors',
+  roads:{'GB:M1':ways}})));
+ const mileage=RoadMileage.create(request),ledger=Logical.create({schema:1,version:'logical-corridors-v1',
+  referenceDigest:'a'.repeat(64),corridors:[],aliases:[]});
+ const settle=async (line,ref='M1')=>{
+  const feature=row(line);
+  feature.properties.road_ref=ref;
+  const roadMileageEvidence=RoadMileage.evidence({mode:'driving',
+   processing_result:{motorway_geojson:{features:[feature]}}});
+  const resolve=await mileage.prepare({source:'saved match',roadMileageEvidence},'driving');
+  const {claims,evidence}=resolve(collect(line).novel,ledger.axes);
+  return {...ledger.settle(claims,[],'driving'),evidence};
+ };
+ const first=await settle([p(10),p(100)]);
+ assert(Math.abs(first.corridor.uniqueNew-90)<.01);
+ const returned=await settle([p(140,12),p(55,12)]);
+ assert(Math.abs(returned.corridor.uniqueNew-40)<.01);
+ assert(Math.abs(returned.repeat.reduce((sum,p)=>sum+(p.b[0]-p.a[0])*111320,0)-45)<.01);
+ const independent=await settle([p(100,20),p(20,20)]);
+ assert(Math.abs(independent.corridor.uniqueNew-80)<.01);
+ const unresolved=await settle([p(0,50),p(100,50)],'M2');
+ assert.equal(unresolved.corridor.uniqueNew,0);
+ assert.equal(unresolved.evidence.length,1);
+ assert.equal(unresolved.evidence[0].coverageReason,'corridor-identity-unverified');
+});

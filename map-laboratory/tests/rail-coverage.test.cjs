@@ -330,3 +330,60 @@ test('national corridor mileage shares partial reverse traversal when segment bo
  assert.deepEqual(partitioned.next.roads,reverse.next.roads);
  assert(credit(reverse.next,spans(-6,0,1)).novel.length>0);
 });
+
+test('adjacent same-line tracks reach one stable ledger key while independent routes stay separate',()=>{
+ const data=Rail.index({
+  revision:'synthetic',stations:[],axes:{},
+  nodes:[0,8,16,21,24].flatMap(y=>[0,50,100,150].map(x=>point(x,y))),
+  nodeIds:Array.from({length:20},(_,i)=>i+100),
+  ways:{1:['Running line','SH3','rail',[],false],2:['Running line','SH3','rail',[],false],
+   3:['Running line','SH 3','rail',[],false],4:['Branch','BR','rail',[],false],
+   5:['Running line tunnel','SH3','rail',[],false]},
+  edges:[1,2,3,4,5].flatMap((way,n)=>[0,1,2].map(i=>[
+   -1-n*3-i,way,n*4+i,n*4+i+1,Number(way===5),null]))
+ });
+ const middle=way=>[...data.edges.values()].find(edge=>edge.wayId===way&&edge.u%4===1);
+ const original=middle(1),parallel=middle(3),branch=middle(4),tunnel=middle(5);
+ const spans=Rail.nationalCorridorSpans(data,[parallel,.8,.2],true);
+ assert.equal(spans.length,1);
+ assert.equal(spans[0].edge,original);
+ assert(Math.abs(spans[0].from-.8)<.0001&&Math.abs(spans[0].to-.2)<.0001);
+ assert(spans[0].track.every(p=>p[1]===point(0,16)[1]));
+ assert.equal(Rail.nationalCorridorSpans(data,[branch,0,1],true)[0].edge,branch);
+ assert.equal(Rail.nationalCorridorSpans(data,[tunnel,0,1],true)[0].edge,tunnel);
+});
+
+test('same signed running line on a different public structure retains separate coverage',()=>{
+ const data=Rail.index({
+  revision:'synthetic',stations:[],axes:{},
+  nodes:[0,8].flatMap(y=>[0,50,100,150].map(x=>point(x,y))),
+  nodeIds:Array.from({length:8},(_,i)=>i+100),
+  ways:{1:['Main line','ML1','rail',[],false],2:['Main line','ML1','rail',[],false]},
+  edges:[1,2].flatMap((way,n)=>[0,1,2].map(i=>[-1-n*3-i,way,n*4+i,n*4+i+1,0,null]))
+ });
+ data.grades=new Map([[1,[1,'0:0:0','ML1','Main line']],[2,[2,'1:1:0','ML1','Main line']]]);
+ const track=[...data.edges.values()].find(edge=>edge.wayId===2&&edge.u===105);
+ assert.equal(Rail.nationalCorridorSpans(data,[track,.25,.75],true)[0].edge,track);
+});
+
+test('regional running tracks share coverage only with public line and grade agreement',()=>{
+ const data=Rail.index({
+  revision:'synthetic regional',stations:[],axes:{},
+  nodes:[0,10,12,16].flatMap(y=>[0,50,100,150].map(x=>point(x,y))),
+  nodeIds:Array.from({length:16},(_,i)=>i+100),
+  ways:{1:['Main line','MAIN','rail',[],false],2:['Main line','MAIN','rail',[],false],
+   3:['Branch','SIDE','rail',[],false],4:['Main line','MAIN','rail',[],false]},
+  edges:[1,2,3,4].flatMap((way,n)=>[0,1,2].map(i=>[1+n*3+i,way,n*4+i,n*4+i+1,0,null]))
+ });
+ data.grades=new Map([[1,[1,'0:0:0','MAIN','Main line']],[2,[2,'0:0:0','MAIN','Main line']],
+  [3,[3,'0:0:0','SIDE','Branch']],[4,[4,'1:1:0','MAIN','Main line']]]);
+ const base=data.edges.get(2),returnTrack=data.edges.get(5);
+ const credit=(edge,reconcile)=>Rail.nationalCorridorSpans(data,[edge,.8,.2],reconcile);
+ assert.equal(credit(returnTrack,false)[0].edge,returnTrack);
+ const [merged]=credit(returnTrack,true);
+ assert.equal(merged.edge,base);
+ assert(merged.track.every(p=>p[1]===returnTrack.a[1]));
+ for(const id of [8,11])assert.equal(credit(data.edges.get(id),true)[0].edge,data.edges.get(id));
+ data.grades.delete(2);
+ assert.equal(credit(returnTrack,true)[0].edge,returnTrack);
+});

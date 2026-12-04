@@ -10,7 +10,7 @@ assert(page.includes('if(diagnosticsZip){')&&page.includes("if(mode==='canonical
 assert(/function clearZipReplay\(\)\{[^}]*zipRouteCache\.clear\(\)[^}]*zipRouteLedLedger\.clear\(\)/.test(page)&&
  /function configureZip\(zip\)\s*\{[^]*?clearZipReplay\(\)/.test(page),
  'changing input resets previously replayed route history');
-assert(page.includes('LAB r504')&&page.includes('>PR #504</a>'));
+assert(page.includes('LAB r510')&&page.includes('>PR #509</a>'));
 assert(!page.includes('PairedWalk.forReplay('),'live reconstruction never borrows another journey');
 const seen=[];
 const zip={journeys:Array.from({length:4},()=>({mode:"walking"})),read:async index=>{seen.push(index);return {journey:{index}};}};
@@ -21,6 +21,8 @@ const reconstruct=journey=>({
 });
 const createHarness=new Function('zip','reconstruct','outage',`
  let diagnosticsZip=zip,diagnosticRoute=null,activeRouteReview=null,zipRouteCache=new Map(),busy=false,step=0,isolated=false,mode='routeLed';
+ let confidenceMode=false,pauseConfidenceReplay=false,corridorMode=false,explorationMode=false;
+ const confidenceFor=async()=>null;
  let data={journeys:Array.from({length:4},(_,i)=>['date'+i,'walk','walking',[],null])};
  let roads=[],roadIds=new Map(),cache=new Map(),messages=[];
  const RouteFirst={reconstruct};

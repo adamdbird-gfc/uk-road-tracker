@@ -4,7 +4,7 @@ const page=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 assert(page.includes("tr.objectStore('files').put(file,'diagnostics-zip')"),'persist compressed ZIP File, not extracted JSON');
 assert(page.includes("objectStore('files').get('diagnostics-zip')"),'restore locally stored ZIP on reload');
 assert(page.includes("objectStore('files').delete('diagnostics-zip')"),'explicit local deletion available');
-assert(page.includes("await installZip(savedZip)")&&page.includes("await showZipJourney(1)"),'restore the file through the normal validated importer');
+assert(page.includes("await installZip(savedZip)")&&page.includes("await showZipJourney(initialZipJourney())"),'restore the file through the normal validated importer');
 assert(page.includes('await saveZipLocal(file)'),'save after a successful ZIP import');
 assert(page.includes('await forgetZipLocal()'),'clearing or replacing the stored ZIP supported');
 assert(page.includes('ZIP loaded for this session, but browser storage failed'),'storage quota failure does not prevent current session import');
@@ -12,5 +12,5 @@ assert(page.includes('id="forgetZip"')&&page.includes('id="zipStorageNotice"'),'
 assert(!page.includes('fetch(file)'),'private ZIP never uploaded by the persistence path');
 assert(page.includes("mode=zip?'routeLed':'center'"),'route-led cumulative map is the default');
 assert(page.includes("if(mode==='canonical'||mode==='routeLed')")&&page.includes("ctx.setLineDash([4,5])"),'unsupported network intervals remain visible only as dashed source evidence');
-assert(page.includes('LAB r504')&&page.includes('>PR #504</a>'),'revision visible to the owner');
+assert(page.includes('LAB r510')&&page.includes('>PR #509</a>'),'revision visible to the owner');
 console.log('PASS: persistent private ZIP storage, validated automatic restore, deletion, graceful quota handling, route-first default');
