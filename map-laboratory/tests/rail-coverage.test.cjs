@@ -365,3 +365,25 @@ test('same signed running line on a different public structure retains separate 
  const track=[...data.edges.values()].find(edge=>edge.wayId===2&&edge.u===105);
  assert.equal(Rail.nationalCorridorSpans(data,[track,.25,.75],true)[0].edge,track);
 });
+
+test('regional running tracks share coverage only with public line and grade agreement',()=>{
+ const data=Rail.index({
+  revision:'synthetic regional',stations:[],axes:{},
+  nodes:[0,10,12,16].flatMap(y=>[0,50,100,150].map(x=>point(x,y))),
+  nodeIds:Array.from({length:16},(_,i)=>i+100),
+  ways:{1:['Main line','MAIN','rail',[],false],2:['Main line','MAIN','rail',[],false],
+   3:['Branch','SIDE','rail',[],false],4:['Main line','MAIN','rail',[],false]},
+  edges:[1,2,3,4].flatMap((way,n)=>[0,1,2].map(i=>[1+n*3+i,way,n*4+i,n*4+i+1,0,null]))
+ });
+ data.grades=new Map([[1,[1,'0:0:0','MAIN','Main line']],[2,[2,'0:0:0','MAIN','Main line']],
+  [3,[3,'0:0:0','SIDE','Branch']],[4,[4,'1:1:0','MAIN','Main line']]]);
+ const base=data.edges.get(2),returnTrack=data.edges.get(5);
+ const credit=(edge,reconcile)=>Rail.nationalCorridorSpans(data,[edge,.8,.2],reconcile);
+ assert.equal(credit(returnTrack,false)[0].edge,returnTrack);
+ const [merged]=credit(returnTrack,true);
+ assert.equal(merged.edge,base);
+ assert(merged.track.every(p=>p[1]===returnTrack.a[1]));
+ for(const id of [8,11])assert.equal(credit(data.edges.get(id),true)[0].edge,data.edges.get(id));
+ data.grades.delete(2);
+ assert.equal(credit(returnTrack,true)[0].edge,returnTrack);
+});

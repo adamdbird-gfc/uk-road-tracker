@@ -84,7 +84,7 @@ const RailCoverage = (() => {
   return axis ? {edge: axis, from: start+(end-start)*from, to: start+(end-start)*to} : {edge, from, to};
  }
 
- // National tiles retain individual track IDs. Share only the portion
+ // The tiles retain individual track IDs. Share only the portion
  // within one sustained, same-grade parallel corridor. Keep the travelled
  // track for rendering and route selection. Exact existing aliases win.
  function lineReference(ref) {
@@ -94,24 +94,29 @@ const RailCoverage = (() => {
  function nationalCorridorSpans(graph, leg, reconcile = false, anchor = null) {
   const [edge,from,to]=leg;
   const original=canonical(graph,leg);
-  if(edge.physical>=0||original.edge!==edge||!edge.wayId||edge.crossover||edge.length<3)
+  const regional = edge.physical >= 0;
+  const grade = reconcile && graph.grades?.get(edge.wayId);
+  if((regional&&!grade)||original.edge!==edge||!edge.wayId||edge.crossover||edge.length<3)
    return [{...original,track:original.edge===edge?null:[point(edge.a,edge.b,from),point(edge.a,edge.b,to)]}];
   const a=edge.a,b=edge.b,s=Math.cos(a[1]*Math.PI/180);
   const vector=(p,q)=>[(q[0]-p[0])*s,q[1]-p[1]];
   const [x,y]=vector(a,b),den=x*x+y*y;
   const along=p=>{const [u,v]=vector(a,p);return (x*u+y*v)/den;};
   const lo=Math.min(from,to),hi=Math.max(from,to),corridors=[];
-  const mid=point(a,b,.5),grade=reconcile&&graph.grades?.get(edge.wayId);
+  const mid=point(a,b,.5);
   const ref=reconcile?lineReference(grade?.[2]||edge.ref):edge.ref;
   for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile?19:7))){
    const otherGrade=reconcile&&graph.grades?.get(axis.wayId);
    const otherRef=reconcile?lineReference(otherGrade?.[2]||axis.ref):axis.ref;
    const sameGrade=grade&&otherGrade&&grade[1]===otherGrade[1];
+   const publicRef=grade?.[2]?.replace(/\s+/g,'').toUpperCase();
+   const otherPublicRef=otherGrade?.[2]?.replace(/\s+/g,'').toUpperCase();
    const sameName=sameGrade&&grade[3]&&grade[3]===otherGrade[3];
-   const sameLine=reconcile&&(ref&&otherRef?ref===otherRef:sameName)&&
+   const samePublicLine=sameGrade&&(publicRef&&otherPublicRef?publicRef===otherPublicRef:sameName);
+   const sameLine=reconcile&&(regional?samePublicLine:ref&&otherRef?ref===otherRef:sameName)&&
     (axis.kind||'rail')===(edge.kind||'rail');
    if((grade&&otherGrade&&!sameGrade)||(anchor&&!sameLine)||
-      (axis.physical>=0&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
+      ((regional||axis.physical>=0)&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
       axis.tunnel!==edge.tunnel||(ref&&otherRef&&ref!==otherRef)||
       (reconcile&&!sameLine&&edge.ref&&axis.ref&&edge.ref!==axis.ref))continue;
    const [u,v]=vector(axis.a,axis.b);
