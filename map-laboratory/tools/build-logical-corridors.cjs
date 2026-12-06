@@ -38,12 +38,12 @@ function* cells(a,b,padding){
     for(let j=Math.floor((Math.min(a[1],b[1])-y)/cell);j<=Math.floor((Math.max(a[1],b[1])+y)/cell);j++)
       yield i+':'+j;
 }
-function fit(source,axis,limit){
+function fit(source,axis,limit,requireParallel=true){
   const {a,b}=source,[x,y]=vector(a,b),[u,v]=vector(axis.a,axis.b);
-  if(Math.abs(x*u+y*v)<.94*source.metres*axis.metres)return null;
+  if(requireParallel&&Math.abs(x*u+y*v)<.94*source.metres*axis.metres)return null;
   const f=fraction(a,b,axis.a),t=fraction(a,b,axis.b);
   const start=Math.max(0,Math.min(f,t)),end=Math.min(1,Math.max(f,t));
-  if((end-start)*source.metres<.12)return null;
+  if(!(end>start)||(end-start)*source.metres<.12)return null;
   const from=(start-f)/(t-f),to=(end-f)/(t-f);
   const offset=Math.max(distance(point(a,b,start),point(axis.a,axis.b,from)),
     distance(point(a,b,end),point(axis.a,axis.b,to)));
@@ -235,12 +235,14 @@ function build(ways,referenceDigest){
       const radius=deck?24:explicit&&name(way)?15:11;
       const nearby=new Set([...cells(e.a,e.b,radius)].flatMap(k=>grid.get(k)||[]));
       const matches=[];
+      const unaligned=[];
       for(const axis of nearby){
         if(axis.way.kind==='pedestrian'||grade(way)!==grade(axis.way)||name(way)&&name(way)!==name(axis.way))continue;
         const f=fit(e,axis,radius);
         if(f)matches.push({...f,group:groupOf.get(axis.id)});
+        else if(explicit&&!deck&&name(way))unaligned.push(axis);
       }
-      portions.push([e,matches]);
+      portions.push([e,matches,unaligned,radius]);
       for(const group of new Set(matches.map(f=>f.group))){
         let end=0,covered=0;
         for(const f of matches.filter(f=>f.group===group).sort((a,b)=>a.start-b.start)){
@@ -302,16 +304,32 @@ function build(ways,referenceDigest){
       }
       if(!inferred.size)continue;
     }
-    for(const [e,candidates] of portions){
+    for(const [e,candidates,unaligned,radius] of portions){
       const same=candidates.filter(f=>explicit?
         f.group===group||namedPavement&&scores.get(f.group)>=5:inferred.has(f.group));
+      const bends=[];
+      // A straight mapped sidewalk can span a bend at a carriageway fork.
+      // Require the connected, already aligned sections on both ends of
+      // the bend to follow this same sidewalk edge in traversal order.
+      for(const axis of unaligned){
+        const f=fit(e,axis,radius,false);
+        if(!f)continue;
+        const [entry,exit]=f.from<f.to?[axis.u,axis.v]:[axis.v,axis.u];
+        const enters=same.some(a=>a.end===f.start&&
+          (a.from<a.to?a.axis.v:a.axis.u)===entry);
+        const leaves=same.some(a=>a.start===f.end&&
+          (a.from<a.to?a.axis.u:a.axis.v)===exit);
+        if(enters&&leaves)bends.push({...f,group:groupOf.get(axis.id)});
+      }
       const marks=[...new Set(same.flatMap(f=>[f.start,f.end]))].sort((a,b)=>a-b);
       for(let i=1;i<marks.length;i++){
         const lo=marks[i-1],hi=marks[i];
-        if((hi-lo)*e.metres<.12)continue;
-        const f=same.filter(f=>f.start<=lo+1e-9&&f.end>=hi-1e-9)
+        const best=options=>options.filter(f=>f.start<=lo+1e-9&&f.end>=hi-1e-9)
           .sort((a,b)=>a.offset-b.offset||a.axis.id.localeCompare(b.axis.id))[0];
-        if(!f||candidates.some(g=>g.group!==f.group&&paired.get(f.group)?.peer!==g.group&&
+        const parallel=(hi-lo)*e.metres>=.12?best(same):undefined;
+        const f=parallel||best(bends);
+        const alternatives=parallel?candidates:candidates.concat(bends);
+        if(!f||rounded(lo)===rounded(hi)||alternatives.some(g=>g.group!==f.group&&paired.get(f.group)?.peer!==g.group&&
           g.start<hi&&g.end>lo&&g.offset<=f.offset+1.5))continue;
         const at=t=>f.from+(f.to-f.from)*(t-f.start)/(f.end-f.start);
         aliases.push([e.id,e.a,e.b,rounded(lo),rounded(hi),f.axis.id,rounded(at(lo)),rounded(at(hi)),
