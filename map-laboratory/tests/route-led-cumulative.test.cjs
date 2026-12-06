@@ -303,7 +303,7 @@ test('ZIP UI keeps canonical and route-led models isolated',()=>{
  assert(page.includes('RouteLedCoverage.accumulate(zipRouteLedLedger,walkingRoute,{confidence})'));
  assert(page.includes("mode==='routeLed'||diagnosticsZip.journeys[n]?.isRail?zipRouteLedCache.get(n):zipCoverageCache.get(n)"));
  assert(page.includes("zipRouteLedCache.clear();zipRouteLedLedger.clear()"));
- assert(page.includes('LAB r510')&&page.includes('>PR #509</a>'));
+ assert(page.includes('LAB r511')&&page.includes('>PR #510</a>'));
  assert(page.includes('id="zipCompare"')&&page.includes('id="zipModeControls" hidden')&&page.includes("mode=zip?'routeLed':'center'"));
 });
 

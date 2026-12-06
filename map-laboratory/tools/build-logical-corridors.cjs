@@ -131,7 +131,7 @@ function build(ways,referenceDigest){
     groups.set(id,{label:first.way.name,edges:queue});
     for(const e of queue)groupOf.set(e.id,id);
   }
-  function attachment(origin,group,source,fromGroup){
+  function attachment(origin,group,source,fromGroup,bridgeApproach=false){
     const queue=[[origin,0,0]],seen=new Set([origin]);
     for(let i=0;i<queue.length&&i<90;i++){
       const [n,metres,hops]=queue[i];
@@ -139,8 +139,10 @@ function build(ways,referenceDigest){
       if(hops>=6)continue;
       for(const e of walkNodes.get(n)||[]){
         const other=e.u===n?e.v:e.u;
+        const sameStructure=grade(e.way)===grade(source);
         if(e.way===source||fromGroup&&groupOf.get(e.id)===fromGroup||
-           grade(e.way)!==grade(source)||seen.has(other)||metres+e.metres>38)continue;
+           !sameStructure&&!(bridgeApproach&&grade(e.way)==='surface')||
+           seen.has(other)||metres+e.metres>38)continue;
         seen.add(other);queue.push([other,metres+e.metres,hops+1]);
       }
     }
@@ -150,9 +152,22 @@ function build(ways,referenceDigest){
   const directed=edge=>['yes','1','-1'].includes(edge.way.oneway);
   const orientation=edge=>(edge.way.nodes.indexOf(edge.u)<edge.way.nodes.indexOf(edge.v)?1:-1)*
     (edge.way.oneway==='-1'?-1:1);
+  const groupEnds=new Map([...groups].map(([id,group])=>{
+    const counts=new Map();
+    for(const e of group.edges)for(const [n,p] of [[e.u,e.a],[e.v,e.b]]){
+      const prior=counts.get(n);
+      counts.set(n,{p,degree:(prior?.degree||0)+1});
+    }
+    return [id,new Map([...counts].filter(([,item])=>item.degree===1).map(([n,item])=>[n,item.p]))];
+  }));
+  function sharedForkEnds(id,peer){
+    const a=groupEnds.get(id),b=groupEnds.get(peer);
+    const common=[...a].filter(([n])=>b.has(n));
+    return common.length===2&&distance(common[0][1],common[1][1])>=22;
+  }
   const paired=new Map();
   for(const [id,group] of groups){
-    const matches=new Map();
+    const matches=new Map(),commonEnds=new Map();
     for(const edge of group.edges.filter(directed)){
       const nearby=new Set([...cells(edge.a,edge.b,18)].flatMap(k=>grid.get(k)||[]));
       const [x,y]=vector(edge.a,edge.b);
@@ -160,8 +175,10 @@ function build(ways,referenceDigest){
         const peer=groupOf.get(axis.id);
         if(peer===id||!directed(axis)||name(axis.way)!==name(edge.way)||axis.way.kind!==edge.way.kind||
            grade(axis.way)!==grade(edge.way))continue;
+        if(!commonEnds.has(peer))commonEnds.set(peer,sharedForkEnds(id,peer));
         const [u,v]=vector(axis.a,axis.b);
-        if((x*u+y*v)*orientation(edge)*orientation(axis)>-.985*edge.metres*axis.metres)continue;
+        const alignment=commonEnds.get(peer) ? .96 : .985;
+        if((x*u+y*v)*orientation(edge)*orientation(axis)>-alignment*edge.metres*axis.metres)continue;
         const result=fit(edge,axis,18);
         if(result)append(matches,peer,{...result,edge});
       }
@@ -171,11 +188,19 @@ function build(ways,referenceDigest){
     for(const [peer,spans] of matches){
       const total=spans.reduce((n,f)=>n+(f.end-f.start)*f.edge.metres,0);
       const peerLength=groups.get(peer).edges.reduce((sum,e)=>sum+e.metres,0);
-      if(total<Math.max(30,Math.min(groupLength,peerLength)*.67))continue;
+      const fork=commonEnds.get(peer);
+      if(total<Math.max(30,Math.min(groupLength,peerLength)*(fork ? .60 : .67)))continue;
+      const onBridge=grade(spans[0].edge.way)!=='surface';
+      // The two lanes can meet at a mapped crossing on the deck or at
+      // a joined approach. Require distinct ends before sharing a deck.
+      const minimumSeparation=onBridge?Math.min(120,Math.min(groupLength,peerLength)*.5):22;
+      const peerNodes=new Set(groups.get(peer).edges.flatMap(e=>[e.u,e.v]));
+      const common=group.edges.filter(e=>peerNodes.has(e.u)||peerNodes.has(e.v));
       let first;
-      const connected=spans.some(({edge})=>[ [edge.u,edge.a],[edge.v,edge.b] ].some(([n,p])=>{
-        if(first&&distance(first,p)<22)return false;
-        if(!attachment(n,peer,edge.way,id))return false;
+      const endpoints=onBridge?group.edges:spans.map(span=>span.edge).concat(common);
+      const connected=fork||endpoints.some(edge=>[[edge.u,edge.a],[edge.v,edge.b]].some(([n,p])=>{
+        if(first&&distance(first,p)<minimumSeparation)return false;
+        if(!attachment(n,peer,edge.way,id,onBridge))return false;
         if(first)return true;
         first=p;
         return false;

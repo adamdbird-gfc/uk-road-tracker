@@ -115,3 +115,16 @@ test('classified and named road geometry share only the supported fractional ext
   close(result.corridor.uniqueNew,20);
   close(result.roadIntervals['A-road'].repeatedMetres,20);
 });
+
+test('opposing carriageways share a bridge when both mapped landings connect',()=>{
+ const tags={name:'Main Bridge',oneway:'yes',bridge:'yes',layer:'1'};
+ const east=way(91,'primary',[201,202],[xy(0),xy(180)],tags);
+ const west=way(92,'primary',[204,203],[xy(180,9),xy(0,9)],tags);
+ const crossing=way(93,'footway',[202,204],[xy(180),xy(180,9)],
+   {footway:'crossing',bridge:'yes',layer:'1'});
+ const approach=way(94,'primary',[201,203],[xy(0),xy(0,9)],{name:'Approach'});
+ const catalogue=build([east,west,crossing,approach],digest);
+ assert.equal(catalogue.roadAliases.length,1);
+ assert.equal(catalogue.roadAliases[0][7],1);
+ assert.deepEqual(build([east,west,crossing],digest).roadAliases,[]);
+});
