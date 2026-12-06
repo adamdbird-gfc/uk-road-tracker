@@ -18,7 +18,7 @@ const UnifiedCoverage = (() => {
   function evidenceVisibility(part,enabled,evidenceOnly) {
     return enabled||part.coverageReason==='corridor-identity-unverified'||
       (evidenceOnly&&part.coverageReason!=='outside-observed-terminal-extent'&&
-      part.coverageReason!=='conflicts-with-owner-trace');
+      part.coverageReason!=='conflicts-with-owner-trace'&&part.coverageReason!=='station-infrastructure');
   }
 
   const vector=(a,b)=>[(b[0]-a[0])*111320*Math.cos(a[1]*Math.PI/180),(b[1]-a[1])*111320];
@@ -161,27 +161,44 @@ const UnifiedCoverage = (() => {
     }
 
     function apply(route, confidence, mode, options={}) {
-      const plan=confidence&&exploration.attribute(route,confidence,mode);
+      const plan=confidence&&!route.stationAreaMetres&&exploration.attribute(route,confidence,mode);
+      const aliases=route.onFoot&&!route.ownerRedraw&&!route.corrected&&!route.reviewedRoute&&
+        !route.removedRoadIds?.size&&!route.removedEdges?.length;
+      const projectRoad=claim=>{
+        const alternatives=[...ledger.roadClaims(claim,aliases)];
+        if(aliases)return alternatives;
+        const allowed=!alternatives.some(({axis,from,to})=>{
+          if(axis===claim.axis)return false;
+          if(route.removedRoadIds?.has('name:'+String(axis.label||'').trim().toLowerCase()))return true;
+          const a=point(axis.a,axis.b,from),b=point(axis.a,axis.b,to);
+          return route.removedEdges?.some(([u,v])=>parallel(a,b,u,v)&&[a,point(a,b,.5),b]
+            .some(p=>projection(p,u,v).offset<.5));
+        });
+        return allowed?alternatives:[claim];
+      };
+      const settle=(claims,metadata)=>ledger.settle(route.onFoot&&!route.reviewedRoute&&
+        ledger.roadClaims?claims.flatMap(projectRoad):claims,[],mode,metadata);
       // A mostly matched route can still have an interior coverage hole.
       // For replacement, allow only the deliberately withheld terminal.
       const policy=options.choose(route,plan,0);
       let coverage,evidence;
       if(policy.direct) {
         evidence=plan.evidence;
-        coverage=ledger.settle(plan.claims,[],mode);
+        coverage=settle(plan.claims);
       } else {
         const {spans,novel,repeat,...metadata}=routeLed.contributions(policy.route,{confidence});
-        const aliases=route.onFoot&&!route.ownerRedraw&&!route.corrected&&!route.reviewedRoute&&
-          !route.removedRoadIds?.size&&!route.removedEdges?.length;
         evidence=[...novel,...repeat].map(item=>item.coverageState?item:
           {...item,coverageState:'provisional',coverageReason:'unkeyed-source-evidence'});
         const driving=options.resolveDriving?.(evidence,ledger.axes);
         if(driving)evidence=driving.evidence;
         evidence.push(...policy.terminalEvidence);
+        for(const line of route.stationAreaParts||[])for(let i=1;i<line.length;i++)
+          evidence.push({id:'station-evidence:'+evidence.length,a:line[i-1],b:line[i],
+            coverageState:'ambiguous',coverageReason:'station-infrastructure'});
         const supported=route.rail?.parallelAlternatives?
           eligibleRail(spans,route.rail.parallelAlternatives,evidence):retainEditedFrontage(route,spans,evidence);
         const railDisplay=physicalRailDisplay(supported);
-        coverage=ledger.settle(claimsFor(supported,aliases).concat(driving?.claims||[]),[],mode,
+        coverage=settle(claimsFor(supported,aliases).concat(driving?.claims||[]),
           {...metadata,railDisplay});
       }
       const {corridor}=coverage;

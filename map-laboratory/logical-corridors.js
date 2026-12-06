@@ -48,6 +48,7 @@ const LogicalCorridors=(()=>{
       !/^[a-f0-9]{64}$/.test(data.referenceDigest)||!Array.isArray(data.corridors)||data.corridors.length>4000||
       !Array.isArray(data.aliases)||data.aliases.length>65000)throw Error('Unsupported logical corridor catalogue');
     const axes=new Map(),sources=new Map(),grid=new Map(), state=new Map();
+    const classifiedAxes=new Map(),classifiedAliases=new Map(),roadAliases=new Map();
     for(const [id,label,edges] of data.corridors)for(const [key,a,b] of edges){
       if(axes.has(key)||!(distance(a,b)>0))throw Error('Invalid logical corridor axis');
       axes.set(key,{key,a,b,id,label,metres:distance(a,b)});
@@ -63,6 +64,48 @@ const LogicalCorridors=(()=>{
         }
       }
       sources.get(key).spans.push({start,end,axis:axes.get(target),from,to,reason});
+    }
+    for(const [key,ref,a,b] of data.classifiedAxes||[]){
+      classifiedAxes.set(key,{key,id:'road:A-road:'+ref,label:ref.split(':').at(-1),
+        a,b,metres:distance(a,b),family:'road'});
+    }
+    function loadAliases(rows,targets,aliases){
+      for(const [key,a,b,start,end,target,from,to] of rows||[]){
+        const axis=targets.get(target);
+        if(!axis||!(end>start)||!(Math.abs(to-from)>epsilon))throw Error('Invalid road alias');
+        if(!aliases.has(key))aliases.set(key,{a,b,spans:[]});
+        aliases.get(key).spans.push({start,end,axis,from,to});
+      }
+    }
+    loadAliases(data.roadAliases,axes,roadAliases);
+    loadAliases(data.classifiedAliases,classifiedAxes,classifiedAliases);
+    function* projectRoadClaim(claim,lookup){
+      const {axis,from,to,sourceMetres}=claim;
+      const key=axis.key.replace(/^public:road:/,'');
+      const aliases=lookup.get(key);
+      if(!aliases||distance(axis.a,aliases.a)>.65||distance(axis.b,aliases.b)>.65){
+        yield claim;
+        return;
+      }
+      const lo=Math.min(from,to),hi=Math.max(from,to),reverse=from>to;
+      const projected=(a,b,axis,project)=>({axis,from:project(reverse?b:a),to:project(reverse?a:b),
+        sourceMetres:sourceMetres*(b-a)/(hi-lo)});
+      const identity=t=>t;
+      let cursor=lo;
+      for(const alias of aliases.spans){
+        const start=Math.max(cursor,alias.start),end=Math.min(hi,alias.end);
+        if(end-start<=epsilon)continue;
+        if(start>cursor+epsilon)yield projected(cursor,start,axis,identity);
+        yield projected(start,end,alias.axis,t=>alias.from+(t-alias.start)*(alias.to-alias.from)/(alias.end-alias.start));
+        cursor=end;
+      }
+      if(hi>cursor+epsilon)yield projected(cursor,hi,axis,identity);
+    }
+    function* roadClaims(claim,includeClassified=true){
+      for(const part of projectRoadClaim(claim,roadAliases)){
+        if(includeClassified)yield* projectRoadClaim(part,classifiedAliases);
+        else yield part;
+      }
     }
     function locateSaved(part){
       if(part.coverageState!=='provisional'||!part.id.startsWith('saved:')||outside.has(part.coverageReason))return [];
@@ -197,7 +240,7 @@ const LogicalCorridors=(()=>{
     function splits(key,from,to) {
       return difference(union([[from,to]]),state.get(key)?.all||[]);
     }
-    return {apply,settle,splits,axes,sources,snapshot,clear:()=>state.clear()};
+    return {apply,settle,splits,axes,sources,roadClaims,snapshot,clear:()=>state.clear()};
   }
   return {create,union};
 })();

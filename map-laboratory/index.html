@@ -2725,7 +2725,7 @@ async function loadZipRoute(index){
  return zipRailTransition({...route,reviewedLine:activeRouteReview?.index===index?activeRouteReview.line:undefined,independentRoadReferences:lookup.refs,displayRoadReferences:lookup.displayRoads,forkContext:lookup.forkContext,
   drivingReferences:driving?.refs,roadMileageEvidence:RoadMileage.evidence(journey),networkStatus:driving?.refs.length?driving.status:lookup.status,
   networkUnavailable:lookup.unavailable===true||driving?.unavailable===true},
-  diagnosticsZip.journeys?.[index]);
+  diagnosticsZip.journeys?.[index],journey);
 }
 
 // Route-led attribution is calculated once while the complete private source

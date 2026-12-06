@@ -169,13 +169,13 @@ const RailTransition = (() => {
     if(!internal&&!uncertain)return route;
     const stationAreaMetres=route.parts.reduce((sum,part)=>sum+
       part.slice(1).reduce((n,b,i)=>n+distance(part[i],b),0),0);
-    return {...route,surfaceParts:[],stationAreaMetres,
+    return {...route,surfaceParts:[],stationAreaParts:route.parts,stationAreaMetres,
       stationAreaReason:internal?'internal-station-transfer':'unresolved-station-transfer'};
   }
 
-  function clipStationAreas(route,areas) {
+  function clipStationAreas(route,areas,stationTransfer=false) {
     if(!route.onFoot||route.corrected||route.removedRoadIds?.size||route.source!=='saved match'||
-       route.sourceType!=='timeline_import')return route;
+       route.sourceType!=='timeline_import'&&!stationTransfer)return route;
     const fixes=(route.recorded||[]).flat().filter(valid);
     const witnessed=areas.filter(area=>fixes.some(p=>contains(p,area)));
     if(!witnessed.length)return route;
@@ -187,7 +187,7 @@ const RailTransition = (() => {
        .every(endpoint=>!contains(endpoint,area)&&
         fixes.some(fix=>!contains(fix,area)&&distance(fix,endpoint)<=25))));
     const publicEdges=publicWays.flatMap(ref=>ref.coords.slice(1).map((b,i)=>({a:ref.coords[i],b})));
-    const parts=[];
+    const parts=[],stationAreaParts=[];
     let held=0;
     for(const line of route.surfaceParts||route.parts){
       let part=[];
@@ -211,6 +211,7 @@ const RailTransition = (() => {
           if(candidates.some(area=>contains(lerp(a,b,(lo+hi)/2),area))&&
              !follows(lerp(a,b,lo),lerp(a,b,hi),publicEdges)){
             held+=(hi-lo)*distance(a,b);
+            stationAreaParts.push([lerp(a,b,lo),lerp(a,b,hi)]);
             if(part.length>1)parts.push(part);
             part=[];
           }else {
@@ -222,13 +223,22 @@ const RailTransition = (() => {
       if(part.length>1)parts.push(part);
     }
     if(!held)return route;
-    return {...route,surfaceParts:parts,stationAreaMetres:held};
+    return {...route,surfaceParts:parts,stationAreaParts,stationAreaMetres:held};
+  }
+
+  function sameStationTransfer(journey) {
+    if(journey?.source?.type!=='android_activity_capture')return false;
+    const stops=Array.isArray(journey.stops)?journey.stops:[];
+    const station=role=>stops.find(stop=>stop.role===role&&stop.kind==='station'&&
+      stop.identity?.position_supported&&stop.classification==='supported')?.place_id;
+    const departure=station('departure');
+    return Boolean(departure&&departure===station('arrival'));
   }
 
   function create(request=fetch,url='./reference-network/v1/station-entrances.json',
     areaUrl='./reference-network/v1/station-areas.json') {
     let cached, areas;
-    return async (route,context)=>{
+    return async (route,context,journey)=>{
       if(!route.onFoot||route.corrected||route.removedRoadIds?.size||
          !route.independentRoadReferences?.length)return route;
       if((context?.railBefore||context?.railAfter)&&
@@ -241,8 +251,9 @@ const RailTransition = (() => {
         }).catch(()=>[]);
         route=apply(route,context,await cached);
       }
-      if(route.railTransitions?.length||(!context?.railBefore&&!context?.railAfter)||
-         route.sourceType!=='timeline_import'||route.source!=='saved match')return route;
+      const stationTransfer=sameStationTransfer(journey);
+      if(route.railTransitions?.length||(!context?.railBefore&&!context?.railAfter&&!stationTransfer)||
+         route.sourceType!=='timeline_import'&&!stationTransfer||route.source!=='saved match')return route;
       areas??=request(areaUrl,{signal:AbortSignal.timeout(5000)}).then(async response=>{
         if(!response.ok)return [];
         const data=await response.json();
@@ -252,7 +263,7 @@ const RailTransition = (() => {
       }).catch(()=>{areas=undefined;return [];});
       const footprints=await areas;
       const classified=internalStationTransfer(route,footprints);
-      return classified===route?clipStationAreas(route,footprints):classified;
+      return classified===route?clipStationAreas(route,footprints,stationTransfer):classified;
     };
   }
   return {apply,create,clipStationAreas,internalStationTransfer};

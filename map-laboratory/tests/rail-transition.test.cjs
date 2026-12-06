@@ -118,3 +118,21 @@ test('a public path across a witnessed station footprint retains its surface cov
  const closed={...route,independentRoadReferences:[{...route.independentRoadReferences[0],access:'no'}]};
  assert(clipStationAreas(closed,[area]).stationAreaMetres>100);
 });
+
+test('a native walk with supported stops at the same station clips only its witnessed footprint',async()=>{
+ const ring=[p(20,-10),p(80,-10),p(80,10),p(20,10),p(20,-10)];
+ const area={bounds:[ring[0][0],ring[0][1],ring[2][0],ring[2][1]],rings:[ring]};
+ const transition=create(async()=>Response.json({schema:1,areas:[area]}));
+ const native={parts:[[p(0),p(25),p(65),p(100)]],recorded:[[p(2),p(42,4),p(97)]],
+  onFoot:true,sourceType:'android_activity_capture',source:'saved match',
+  independentRoadReferences:[{kind:'footway',coords:[p(25),p(65)]}]};
+ const stop=role=>({role,kind:'station',classification:'supported',place_id:'rail:XYZ',
+  identity:{position_supported:true}});
+ const journey={source:{type:native.sourceType},stops:[stop('departure'),stop('arrival')]};
+ const result=await transition(native,{},journey);
+ assert.equal(result.surfaceParts.length,2);
+ assert(Math.abs(result.stationAreaMetres-60)<.001);
+ assert.strictEqual(result.parts,native.parts);
+ journey.stops[1].place_id='rail:ABC';
+ assert.strictEqual(await transition(native,{},journey),native);
+});

@@ -85,3 +85,33 @@ test('the paired alignment abstraction unions precision fractions while preservi
     .map(span=>span.map(t=>t.toFixed(2))),[['0.05','0.35'],['0.55','0.88']]);
   assert.deepEqual(union([[.1,.25]]).map(span=>span.map(t=>t.toFixed(2))),[['0.10','0.25']]);
 });
+
+test('named sidewalks on the same bridge share deck credit while parallel crossings retain their identity',()=>{
+  const deck={name:'Main Bridge',bridge:'yes',layer:'1'};
+  const roadDeck=way(81,'primary',[101,102],[xy(0),xy(180)],deck);
+  const west=way(82,'footway',[103,104],[xy(0,7),xy(180,7)],{...deck,footway:'sidewalk'});
+  const east=way(83,'footway',[105,106],[xy(0,-7),xy(180,-7)],{...deck,footway:'sidewalk'});
+  const separate=way(84,'footway',[107,108],[xy(0,12),xy(180,12)],
+    {...deck,name:'Independent Bridge',footway:'sidewalk'});
+  const differentGrade=way(85,'footway',[109,110],[xy(0,8),xy(180,8)],{...deck,layer:'2',footway:'sidewalk'});
+  const catalogue=build([roadDeck,west,east,separate,differentGrade],digest);
+  assert.deepEqual(catalogue.aliases.map(row=>row[0]),['103:104','105:106']);
+  const ledger=create(catalogue);
+  close(apply(ledger,display(feature('footway:103:104:0:1',...west.coords))).corridor.uniqueNew,180);
+  close(apply(ledger,display(feature('footway:105:106:0:1',...east.coords))).corridor.uniqueNew,0);
+});
+
+test('classified and named road geometry share only the supported fractional extent',()=>{
+  const a=xy(0),b=xy(80);
+  const roadKey='road:os:GB:A1:0:1';
+  const ledger=create({...model(),classifiedAxes:[[roadKey,'GB:A1',a,b]],
+    classifiedAliases:[['1:2',xy(0),xy(40),0,1,roadKey,0,.5]]});
+  const street=ledger.axes.get('1:2');
+  const walking=[...ledger.roadClaims({axis:street,from:0,to:1,sourceMetres:40})];
+  close(ledger.settle(walking,[],'walking').corridor.uniqueNew,40);
+  const driving={axis:{id:'road:A-road:GB:A1',key:roadKey,a,b,metres:80,roadClass:'A-road'},
+    from:.25,to:.75,sourceMetres:40};
+  const result=ledger.settle([driving],[],'driving');
+  close(result.corridor.uniqueNew,20);
+  close(result.roadIntervals['A-road'].repeatedMetres,20);
+});
