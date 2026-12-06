@@ -72,6 +72,31 @@ test('a perpendicular saved segment cannot yield non-finite intersections',()=>{
   close(ledger.snapshot().unique,0);
 });
 
+test('a named sidewalk follows a bend between connected road sections at a fork',()=>{
+  const tags={name:'Market Street'};
+  const before=way(21,'tertiary',[21,22],[xy(0),xy(30)],tags);
+  const bend=way(22,'tertiary',[22,23],[xy(30),xy(42,6)],tags);
+  const after=way(23,'tertiary',[23,24],[xy(42,6),xy(72,6)],tags);
+  const fork=way(24,'tertiary',[23,25],[xy(42,6),xy(62,35)],tags);
+  const pavement=way(25,'footway',[26,27],[xy(0,-3),xy(72,-3)],{...tags,footway:'sidewalk'});
+  const crossing=way(26,'footway',[27,24],[xy(72,-3),xy(72,6)],{footway:'crossing'});
+  const reference=[before,bend,after,fork,pavement,crossing];
+  const catalogue=build(reference,digest);
+  assert(catalogue.aliases.some(row=>row[0]==='26:27'&&row[5]==='22:23'));
+  assert(!catalogue.aliases.some(row=>row[5]==='23:25'||row[0]==='24:27'));
+  const disconnected={...after,nodes:[28,24]};
+  assert(!build([before,bend,disconnected,fork,pavement,crossing],digest)
+    .aliases.some(row=>row[5]==='22:23'));
+
+  const ledger=create(catalogue);
+  apply(ledger,display(...[before,bend,after].map(road=>
+    feature('road:'+road.nodes.join(':')+':0:1',...road.coords))));
+  const result=apply(ledger,display(feature('footway:26:27:0:1',...pavement.coords)));
+  close(result.corridor.uniqueNew,0);
+  assert(result.repeat.some(row=>row.id.includes('@22:23:')));
+  assert.equal(result.novel.length,0);
+});
+
 test('edits, rail and independent short connections retain their physical geometry',()=>{
   const engine=create(model()),source=display(feature('footway:4:5:0:1',xy(0,4),xy(40,4)));
   for(const route of [{...foot,ownerRedraw:true},{...foot,corrected:true},{...foot,rail:{}},{onFoot:false}])
@@ -84,4 +109,47 @@ test('the paired alignment abstraction unions precision fractions while preservi
   assert.deepEqual(union([[.05,.35],[.55,.88],[.80,.55],[.30,.10]])
     .map(span=>span.map(t=>t.toFixed(2))),[['0.05','0.35'],['0.55','0.88']]);
   assert.deepEqual(union([[.1,.25]]).map(span=>span.map(t=>t.toFixed(2))),[['0.10','0.25']]);
+});
+
+test('named sidewalks on the same bridge share deck credit while parallel crossings retain their identity',()=>{
+  const deck={name:'Main Bridge',bridge:'yes',layer:'1'};
+  const roadDeck=way(81,'primary',[101,102],[xy(0),xy(180)],deck);
+  const west=way(82,'footway',[103,104],[xy(0,7),xy(180,7)],{...deck,footway:'sidewalk'});
+  const east=way(83,'footway',[105,106],[xy(0,-7),xy(180,-7)],{...deck,footway:'sidewalk'});
+  const separate=way(84,'footway',[107,108],[xy(0,12),xy(180,12)],
+    {...deck,name:'Independent Bridge',footway:'sidewalk'});
+  const differentGrade=way(85,'footway',[109,110],[xy(0,8),xy(180,8)],{...deck,layer:'2',footway:'sidewalk'});
+  const catalogue=build([roadDeck,west,east,separate,differentGrade],digest);
+  assert.deepEqual(catalogue.aliases.map(row=>row[0]),['103:104','105:106']);
+  const ledger=create(catalogue);
+  close(apply(ledger,display(feature('footway:103:104:0:1',...west.coords))).corridor.uniqueNew,180);
+  close(apply(ledger,display(feature('footway:105:106:0:1',...east.coords))).corridor.uniqueNew,0);
+});
+
+test('classified and named road geometry share only the supported fractional extent',()=>{
+  const a=xy(0),b=xy(80);
+  const roadKey='road:os:GB:A1:0:1';
+  const ledger=create({...model(),classifiedAxes:[[roadKey,'GB:A1',a,b]],
+    classifiedAliases:[['1:2',xy(0),xy(40),0,1,roadKey,0,.5]]});
+  const street=ledger.axes.get('1:2');
+  const walking=[...ledger.roadClaims({axis:street,from:0,to:1,sourceMetres:40})];
+  close(ledger.settle(walking,[],'walking').corridor.uniqueNew,40);
+  const driving={axis:{id:'road:A-road:GB:A1',key:roadKey,a,b,metres:80,roadClass:'A-road'},
+    from:.25,to:.75,sourceMetres:40};
+  const result=ledger.settle([driving],[],'driving');
+  close(result.corridor.uniqueNew,20);
+  close(result.roadIntervals['A-road'].repeatedMetres,20);
+});
+
+test('opposing carriageways share a bridge when both mapped landings connect',()=>{
+ const tags={name:'Main Bridge',oneway:'yes',bridge:'yes',layer:'1'};
+ const east=way(91,'primary',[201,202],[xy(0),xy(180)],tags);
+ const west=way(92,'primary',[204,203],[xy(180,9),xy(0,9)],tags);
+ const crossing=way(93,'footway',[202,204],[xy(180),xy(180,9)],
+   {footway:'crossing',bridge:'yes',layer:'1'});
+ const approach=way(94,'primary',[201,203],[xy(0),xy(0,9)],{name:'Approach'});
+ const catalogue=build([east,west,crossing,approach],digest);
+ assert.equal(catalogue.roadAliases.length,1);
+ assert.equal(catalogue.roadAliases[0][7],1);
+ assert.deepEqual(build([east,west,crossing],digest).roadAliases,[]);
 });

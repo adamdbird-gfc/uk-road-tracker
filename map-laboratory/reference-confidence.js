@@ -170,8 +170,11 @@ const ReferenceConfidence = (() => {
       }
       // Missing topology or competing windows may hide a parallel path.
       // They preserve display and can never award unique mileage here.
-      if (candidates.size === 1 && !restricted && !disconnected)
-        return {span: [...candidates.values()][0], reason: 'connected-exact-reference'};
+      if (candidates.size === 1 && !restricted && !disconnected) {
+        const [span] = candidates.values();
+        const reason = unwitnessedPath(span);
+        return reason ? {reason} : {span, reason: 'connected-exact-reference'};
+      }
       if (candidates.size > 1 || candidates.size && (disconnected || restricted))
         return {reason: 'competing-local-references'};
       if (compete && explicitlyExcluded && !disconnected && profiles.includes('confidence-v1'))
@@ -183,7 +186,21 @@ const ReferenceConfidence = (() => {
 
     const fixes = (route.recorded || []).flat(), candidateCache = new Map();
     const terminal = route.parts?.at(-1)?.at(-1), lastFix = fixes.at(-1);
+    function unwitnessedPath({edge,from,to}) {
+      if (!compete || route.sourceType !== 'timeline_import' || fixes.length < 2 || fixes.length > 3 ||
+          edge.ref.kind !== 'bridleway' || edge.ref.foot === 'designated') return null;
+      const line=route.parts?.length===1?route.parts[0]:null;
+      if(!line?.length)return null;
+      const a=point(edge.a,edge.b,from),b=point(edge.a,edge.b,to);
+      const boundaryOffPath=[line[0],line.at(-1)].some(endpoint=>
+        fixes.every(fix=>distance(fix,endpoint)>45)&&
+        edge.ref.coords.slice(1).some((p,i)=>project(endpoint,edge.ref.coords[i],p).offset<=1));
+      return boundaryOffPath&&fixes.every(fix=>project(fix,a,b).offset>18)?
+        'unwitnessed-sparse-path':null;
+    }
     function keyed({edge, from, to}) {
+      const pathHold=unwitnessedPath({edge,from,to});
+      if(pathHold)return pathHold;
       if (!compete || limited || route.sourceType !== 'timeline_import' || fixes.length < 2 || fixes.length > 3 || !terminal ||
           edge.ref.kind !== 'cycleway' || edge.ref.name) return null;
       const a = point(edge.a, edge.b, from), b = point(edge.a, edge.b, to);

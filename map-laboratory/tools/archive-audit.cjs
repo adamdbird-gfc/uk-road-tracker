@@ -257,7 +257,7 @@ async function run(archive, labRoot = path.resolve(__dirname, '..'), reconcileOn
    await driving.lookup(route) : null;
   return transitions({...route, provenance, independentRoadReferences: pinned.refs,
    displayRoadReferences: pinned.displayRoads, forkContext: pinned.forkContext,
-   drivingReferences: drive?.refs, roadMileageEvidence:roadMileage?.evidence(journey), networkUnavailable: !!(pinned.unavailable || drive?.unavailable)}, zip.journeys[index]);
+   drivingReferences: drive?.refs, roadMileageEvidence:roadMileage?.evidence(journey), networkUnavailable: !!(pinned.unavailable || drive?.unavailable)}, zip.journeys[index],journey);
  }
  for(const [index, metadata] of zip.journeys.entries()) {
   if (metadata.archiveOrdinal > throughOrdinal) break;

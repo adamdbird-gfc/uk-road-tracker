@@ -1314,6 +1314,40 @@ const RouteLedCoverage=(()=>{
   return pinnedEdges((route.independentRoadReferences||[]).filter(ref=>
    Number.isSafeInteger(ref.id)&&ref.kind==='footway'&&!ref.footway&&!ref.sharedCrossing&&surface(ref)),true);
  }
+ // A short lateral link from a pavement to the centreline of the same
+ // street can be a seam in an edited sparse match. Keep the saved trace
+ // for review without treating the seam as another explored branch.
+ function isUnwitnessedRoadSeam(span,route,roads){
+  const {edge,from,to}=span;
+  if(!route.onFoot||!route.corrected||route.sourceType!=='timeline_import'||
+     !edge.id.startsWith('footway:')||edge.ref.footway||edge.ref.name||!surface(edge.ref))return false;
+  const a=point(edge.a,edge.b,from),b=point(edge.a,edge.b,to);
+  if(distance(a,b)>8)return false;
+  const fixes=(route.recorded||[]).flat();
+  if(fixes.length<2||fixes.length>12||fixes.some(fix=>projection(fix,a,b).offset<20))return false;
+  const near=roads.filter(road=>road.ref.name&&surface(road.ref)&&
+   projection(point(a,b,.5),road.a,road.b).offset<8&&cosine(a,b,road.a,road.b)<.72);
+  return near.some(({ref})=>{
+   const street=roads.filter(road=>road.ref===ref);
+   return route.parts.some(line=>line.some((p,i)=>{
+    if(i<2||i>=line.length-1||projection(p,a,b).offset>1)return false;
+    for(const sign of [1,-1]){
+     const approach=Array.from({length:8},(_,n)=>line[i-(n+1)*sign]).find(q=>q&&distance(p,q)>=5);
+     if(!approach||!line[i+sign])continue;
+     const parallel=street.some(road=>projection(approach,road.a,road.b).offset<=8&&
+      cosine(approach,p,road.a,road.b)>.86);
+     if(!parallel)continue;
+     for(let k=i+sign;k>=1&&k<line.length-1&&Math.abs(k-i)<=8;k+=sign){
+      if(distance(p,line[k])>11)break;
+      const beyond=line[k+sign];
+      if(street.some(road=>projection(line[k],road.a,road.b).offset<.4&&
+         cosine(line[k],beyond,road.a,road.b)>.86))return true;
+     }
+    }
+    return false;
+   }));
+  });
+ }
  function legacyFootwaySpans(a,b,footways,roads){
   const spans=roadSpans(a,b,footways,5,.94);
   const way=spans[0]?.edge.ref.id;
@@ -1888,6 +1922,13 @@ const RouteLedCoverage=(()=>{
    attributeRoad(span,previousRoads,next.roads,novel,repeat,contribute);
   };
   const attribute=span=>{
+   if(isUnwitnessedRoadSeam(span,route,edges)){
+    const {edge,from,to}=span,a=point(edge.a,edge.b,from),b=point(edge.a,edge.b,to);
+    const reason='unwitnessed-short-junction-link',id=reason+':'+edge.id+':'+from+':'+to;
+    prepared.held.push({reason,metres:distance(a,b)});
+    novel.set(id,{id,a,b,coverageState:'ambiguous',coverageReason:reason});
+    return;
+   }
    const reason=confidence?.keyed(span);
    if(reason){
     const {edge,from,to}=span;
@@ -2084,7 +2125,7 @@ const RouteLedCoverage=(()=>{
    sourceSegments:(route?.parts||[]).reduce((sum,line)=>sum+Math.max(0,(line?.length||0)-1),0)};
  }
  function contributions(route,{confidence=null}={}){
-  if(route.rail)return {spans:route.rail.spans, novel:[], repeat:[], held:[],
+  if(route.rail)return {spans:route.rail.spans, novel:route.rail.networkUncertainty||[], repeat:[], held:[],
    transport:route.rail.transport, referenceRevision:route.rail.referenceRevision};
   const spans=[];
   const {next,...coverage}=accumulate(null,route,{confidence,contribute:span=>spans.push(span)});

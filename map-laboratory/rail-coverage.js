@@ -72,6 +72,18 @@ const RailCoverage = (() => {
   return matches.sort((a, b) => a.offset-b.offset || a.edge.physical-b.edge.physical);
  }
 
+ function compatibleService(first, second) {
+  if (!(first.metadata || second.metadata)) return first.kind===second.kind ||
+   (!first.kind || first.kind==='rail') && (!second.kind || second.kind==='rail');
+  const profiles=edgeProfiles(first);
+  if(!edgeProfiles(second).some(profile=>profiles.includes(profile)))return false;
+  const lines=edge=>new Set((edge.metadata?.services||[]).map(service=>
+   (service.ref||service.name?.split(':')[0])?.trim().toLowerCase()).filter(Boolean));
+  const a=lines(first),b=lines(second);
+  if(a.size&&b.size)return [...a].some(ref=>b.has(ref));
+  return first.wayId===second.wayId||Boolean(first.name&&first.name===second.name);
+ }
+
  function canonical(graph, [edge, from, to]) {
   const shared = graph.canonicalReference?.trackKeys.get(edge.trackKey);
   if (shared && metres(shared.a,shared.u===edge.u?edge.a:edge.b)<=3 &&
@@ -81,7 +93,8 @@ const RailCoverage = (() => {
   }
   const [id, start, end] = edge.alias || [];
   const axis = graph.edges.get(id);
-  return axis ? {edge: axis, from: start+(end-start)*from, to: start+(end-start)*to} : {edge, from, to};
+  return axis && compatibleService(edge,axis) ?
+   {edge: axis, from: start+(end-start)*from, to: start+(end-start)*to} : {edge, from, to};
  }
 
  // The tiles retain individual track IDs. Share only the portion
@@ -89,7 +102,17 @@ const RailCoverage = (() => {
  // track for rendering and route selection. Exact existing aliases win.
  function lineReference(ref) {
   const value=ref?.trim();
-  return /^[A-Z]{2,4}\s*\d{1,2}[A-Z]?$/i.test(value)?value.replace(/\s+/g,'').toUpperCase():null;
+  return /^[A-Z]{2,4}(?:\s*\d{1,2}[A-Z]?)?$/.test(value)?value.replace(/\s+/g,''):null;
+ }
+ function structurePair(grade,otherGrade,ref,otherRef) {
+  if(!grade||!otherGrade||!ref||ref!==otherRef||!grade[3]||grade[3]!==otherGrade[3])return null;
+  const [a,ab,at]=grade[1].split(':').map(Number);
+  const [b,bb,bt]=otherGrade[1].split(':').map(Number);
+  if(ab!==bb||at!==bt)return null;
+  if(at&&a===b&&a<0)return 'same-tunnel';
+  if(at&&Math.abs(a-b)===1)return 'tunnel-tag-disagreement';
+  if(Math.abs(a-b)===1)return 'layer-tag-disagreement';
+  return null;
  }
  function nationalCorridorSpans(graph, leg, reconcile = false, anchor = null) {
   const [edge,from,to]=leg;
@@ -105,17 +128,18 @@ const RailCoverage = (() => {
   const lo=Math.min(from,to),hi=Math.max(from,to),corridors=[];
   const mid=point(a,b,.5);
   const ref=reconcile?lineReference(grade?.[2]||edge.ref):edge.ref;
-  for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile?19:7))){
+  for(const {edge:axis} of nearby(graph,mid,edge.length/2+(reconcile&&edge.tunnel?37:reconcile?19:7))){
    const otherGrade=reconcile&&graph.grades?.get(axis.wayId);
    const otherRef=reconcile?lineReference(otherGrade?.[2]||axis.ref):axis.ref;
-   const sameGrade=grade&&otherGrade&&grade[1]===otherGrade[1];
+   const structure=structurePair(grade,otherGrade,ref,otherRef);
+   const sameGrade=grade&&otherGrade&&(grade[1]===otherGrade[1]||structure==='tunnel-tag-disagreement');
    const publicRef=grade?.[2]?.replace(/\s+/g,'').toUpperCase();
    const otherPublicRef=otherGrade?.[2]?.replace(/\s+/g,'').toUpperCase();
    const sameName=sameGrade&&grade[3]&&grade[3]===otherGrade[3];
    const samePublicLine=sameGrade&&(publicRef&&otherPublicRef?publicRef===otherPublicRef:sameName);
    const sameLine=reconcile&&(regional?samePublicLine:ref&&otherRef?ref===otherRef:sameName)&&
     (axis.kind||'rail')===(edge.kind||'rail');
-   if((grade&&otherGrade&&!sameGrade)||(anchor&&!sameLine)||
+   if((grade&&otherGrade&&!sameGrade)||(anchor&&!sameLine)||!compatibleService(edge,axis)||
       ((regional||axis.physical>=0)&&!sameLine)||!axis.wayId||axis.wayId>=edge.wayId||axis.crossover||
       axis.tunnel!==edge.tunnel||(ref&&otherRef&&ref!==otherRef)||
       (reconcile&&!sameLine&&edge.ref&&axis.ref&&edge.ref!==axis.ref))continue;
@@ -127,7 +151,10 @@ const RailCoverage = (() => {
    const tf=(start-startAxis)/(endAxis-startAxis),tt=(end-startAxis)/(endAxis-startAxis);
    const offsetStart=metres(point(a,b,start),point(axis.a,axis.b,tf));
    const offsetEnd=metres(point(a,b,end),point(axis.a,axis.b,tt));
-   if(Math.max(offsetStart,offsetEnd)>(sameLine&&sameGrade&&ref===otherRef&&ref?18:sameLine?12:6)||Math.min(offsetStart,offsetEnd)<.7)continue;
+   const tolerance=structure==='tunnel-tag-disagreement'?8:
+    structure==='same-tunnel'&&Math.min(edge.length,axis.length)>=35&&Math.abs(offsetStart-offsetEnd)<=5?36:
+    sameLine&&sameGrade&&ref===otherRef&&ref?18:sameLine?12:6;
+   if(Math.max(offsetStart,offsetEnd)>tolerance||Math.min(offsetStart,offsetEnd)<.7)continue;
    if(anchor&&[point(axis.a,axis.b,tf),point(axis.a,axis.b,tt)]
     .some(p=>projection(p,anchor.a,anchor.b).offset>18))continue;
    corridors.push({axis,start,end,tf,tt,sameLine,length:(end-start)*edge.length,
@@ -192,12 +219,14 @@ const RailCoverage = (() => {
   if(length<.5)return [];
   const x=(b[0]-a[0])*scale,y=b[1]-a[1],den=x*x+y*y;
   const along=p=>(x*(p[0]-a[0])*scale+y*(p[1]-a[1]))/den;
-  const grade=graph.grades?.get(edge.wayId)?.[1];
+  const grade=graph.grades?.get(edge.wayId);
   const alternatives=[];
   for(const {edge:axis} of nearby(graph,point(a,b,.5),length/2+30)){
-   const otherGrade=graph.grades?.get(axis.wayId)?.[1];
+   const otherGrade=graph.grades?.get(axis.wayId);
+   const structure=structurePair(grade,otherGrade,lineReference(grade?.[2]||edge.ref),
+    lineReference(otherGrade?.[2]||axis.ref));
    if(axis.id===edge.id||axis.wayId===edge.wayId||axis.crossover||
-      axis.tunnel!==edge.tunnel||grade&&otherGrade&&grade!==otherGrade||
+      axis.tunnel!==edge.tunnel||grade&&otherGrade&&grade[1]!==otherGrade[1]&&!structure||
       (axis.kind||'rail')!==(edge.kind||'rail'))continue;
    const u=(axis.b[0]-axis.a[0])*scale,v=axis.b[1]-axis.a[1];
    if(Math.abs(x*u+y*v)<.992*Math.sqrt(den)*Math.hypot(u,v))continue;
@@ -205,8 +234,9 @@ const RailCoverage = (() => {
    const start=Math.max(0,Math.min(startAxis,endAxis)),end=Math.min(1,Math.max(startAxis,endAxis));
    if((end-start)*length<Math.min(7,length*.7))continue;
    const cf=(start-startAxis)/(endAxis-startAxis),ct=(end-startAxis)/(endAxis-startAxis);
+   const tolerance=structure==='layer-tag-disagreement'&&grade[1][0]!=='-'&&otherGrade[1][0]!=='-'?8:30;
    if(Math.max(metres(point(a,b,start),point(axis.a,axis.b,cf)),
-               metres(point(a,b,end),point(axis.a,axis.b,ct)))>30)continue;
+               metres(point(a,b,end),point(axis.a,axis.b,ct)))>tolerance)continue;
    const target=canonical(graph,[axis,cf,ct]);
    if(target.edge.id!==edge.id)alternatives.push({...target,start,end});
   }
@@ -568,6 +598,8 @@ const RailCoverage = (() => {
    }
   }
   return {stations, duration, endpointSamples, sourceType:journey.source?.type,
+   accurateSamples:journey.source?.type==='android_activity_capture'?
+    (journey.capture_route_samples||[]).filter(sample=>Array.isArray(sample)&&sample[2]>0&&sample[2]<=12):[],
    transport:transport.classify(journey), pathReceipt: journey.railway_distance?.network_path_sha256 || null};
  }
 
@@ -578,8 +610,64 @@ const RailCoverage = (() => {
   return elapsed>=3 && length/elapsed<=2 && start.speed>=0 && start.speed<=2 && end.speed>=0 && end.speed<=2;
  }
 
+ function holdUnsupportedNetworks(graph,route,metadata,spans,tracks,counts,networkUncertainty) {
+  if(metadata.transport?.subtype!=='rail'||!spans.length)return spans;
+  const heavy=edge=>edgeProfiles(edge).includes('heavy_rail');
+  const aligned=spans.reduce((sum,span,i)=>sum+(heavy(tracks[i])?
+   span.edge.length*Math.abs(span.to-span.from):0),0);
+  const travelled=span=>span.track||[point(span.edge.a,span.edge.b,span.from),point(span.edge.a,span.edge.b,span.to)];
+  const native=metadata.sourceType==='android_activity_capture';
+  const stop=metadata.stations.some(item=>/^[A-Z]{3}$/.test(item.stationId));
+  const first=route.parts[0]?.[0],last=route.parts.at(-1)?.at(-1);
+  const endpointFitsHeavy=p=>nearby(graph,p,45).some(({edge})=>heavy(edge));
+  const conventional=native&&stop&&aligned>2000 || !native&&!counts.wholeRouteComponents&&
+   counts.supportedSourceMetres<counts.sourceMetres*.25&&first&&last&&endpointFitsHeavy(first)&&endpointFitsHeavy(last);
+  const held=new Set();
+  if(conventional){
+   for(const [i,edge] of tracks.entries())if(!heavy(edge))held.add(i);
+  }
+  // A short switch away from and back to one line needs its own witness.
+  // Disjoint route relations and disconnected graph ends identify a branch
+  // choice. Close geometry cannot fill in the missing physical connection.
+  const branch=edge=>heavy(edge)?lineReference(edge.ref):null;
+  if(native&&stop)for(let start=1;start<tracks.length-1;){
+   const ref=branch(tracks[start]), before=tracks[start-1], previous=branch(before);
+   if(!ref||!previous||previous===ref){start++;continue;}
+   let end=start+1;
+   while(end<tracks.length&&branch(tracks[end])===ref)end++;
+   const after=tracks[end];
+   const length=spans.slice(start,end).reduce((sum,span)=>sum+metres(...travelled(span)),0);
+   const connects=(a,b)=>a.u===b.u||a.u===b.v||a.v===b.u||a.v===b.v;
+   const shares=(a,b)=>a.relations?.some(relation=>b.relations?.includes(relation));
+   if(after&&branch(after)===previous&&length>=20&&length<=600&&
+      before.relations?.length&&tracks[start].relations?.length&&!shares(before,tracks[start])&&
+      !connects(before,tracks[start])&&!connects(tracks[end-1],after)){
+    const candidates=spans.slice(start,end).map(travelled);
+    const precise=(metadata.accurateSamples||[]).filter(sample=>
+     candidates.some(([a,b])=>projection(sample,a,b).offset<5)&&
+     !nearby(graph,sample,Math.max(9,sample[2])).some(({edge})=>branch(edge)===previous));
+    if(precise.length<2||metres(precise[0],precise.at(-1))<35)
+     for(let i=start;i<end;i++)held.add(i);
+   }
+   start=end;
+  }
+  if(!held.size)return spans;
+  return spans.filter((span,i)=>{
+   if(!held.has(i))return true;
+   const [a,b]=travelled(span);
+   const length=metres(a,b);
+   counts.ambiguousTrackMetres=(counts.ambiguousTrackMetres||0)+length;
+   const reason='unsupported-network-or-branch';
+   networkUncertainty.push({a,b,id:reason+':'+i,coverageState:'ambiguous',coverageReason:reason});
+   counts.reasons[reason]=(counts.reasons[reason]||0)+1;
+   counts.reasonMetres[reason]=(counts.reasonMetres[reason]||0)+length;
+   return false;
+  });
+ }
+
  function reconstruct(graph, route, metadata, reconcileCorridors = false) {
   const spans = [], corrected = [], unresolved = [], ambiguous = [], stations = [...metadata.stations];
+  const tracks=[],networkUncertainty=[];
   const passed = new Set();
   const counts = {sourceMetres: 0, supportedSourceMetres: 0, unresolvedMetres: 0,
    excludedMetres: 0, sourceSections: 0, supportedSections: 0, unresolvedSections: 0,
@@ -630,9 +718,11 @@ const RailCoverage = (() => {
       previousLeg = null;
      }
      part.push(q);
-     for(const span of nationalCorridorSpans(graph,leg,reconcileCorridors))
+     for(const span of nationalCorridorSpans(graph,leg,reconcileCorridors)){
       spans.push({...span, confidence: inferred || edge.tunnel ? 'inferred' : 'observed-alignment',
        trackId: edge.id, infrastructureType: edge.kind, serviceEvidence: edge.metadata});
+      if(reconcileCorridors)tracks.push(edge);
+     }
      const start = from===0?edge.u:from===1?edge.v:null;
      const end = to===0?edge.u:to===1?edge.v:null;
      if(start!==null && previousLeg?.end===start && previousLeg.edge!==edge)
@@ -698,7 +788,9 @@ const RailCoverage = (() => {
   }
   for (const stationId of passed) stations.push({stationId, name:graph.stopNames?.get(stationId),
    event: 'traversed', status: 'inferred'});
-  return {parts: corrected, spans, unresolved, ambiguous, counts, stations, referenceRevision: graph?.revision,
+  const supported=reconcileCorridors&&graph?holdUnsupportedNetworks(graph,route,metadata,spans,tracks,counts,networkUncertainty):spans;
+  return {parts: corrected, spans:supported, unresolved, ambiguous, counts, stations, referenceRevision: graph?.revision,
+   ...(networkUncertainty.length?{networkUncertainty}:{}),
    ...(reconcileCorridors&&graph?{parallelAlternatives:(edge,from,to)=>parallelAlternatives(graph,edge,from,to)}:{}),
    pathReceipt: metadata.pathReceipt};
  }

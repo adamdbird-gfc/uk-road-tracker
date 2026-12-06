@@ -387,3 +387,17 @@ test('regional running tracks share coverage only with public line and grade agr
  data.grades.delete(2);
  assert.equal(credit(returnTrack,true)[0].edge,returnTrack);
 });
+
+test('parallel metro services cannot borrow each other’s corridor key',()=>{
+ const service=ref=>({profiles:['metro'],services:[{ref}]});
+ const local=Rail.index({revision:'synthetic',nodes:[point(0),point(100),point(200),point(0,5),point(100,5),point(200,5)],
+  nodeIds:[10,11,12,13,14,15],stations:[],axes:{},
+  ways:{1:['Blue Line',null,'subway',[],false,service('Blue')],
+   2:['Red Line',null,'subway',[],false,service('Red')]},
+  edges:[[-1,1,0,1,0,null],[-2,1,1,2,0,null],[-3,2,3,4,0,[-1,0,1]],[-4,2,4,5,0,[-2,0,1]]]});
+ const red=local.edges.get(-3);
+ const [span]=Rail.nationalCorridorSpans(local,[red,0,1]);
+ assert.equal(span.edge,red);
+ assert.equal(span.from,0);
+ assert.equal(span.to,1);
+});
