@@ -135,13 +135,21 @@ class PedestrianEdgeCandidates:
             if time.monotonic() >= deadline:
                 raise TimeoutError("Pedestrian edge splitting exceeded deadline")
             a, b, _, feature = edges[edge_id]
+            forward = any(link[0] == b and link[2] == feature for link in adjacency.get(a, ()))
+            reverse = any(link[0] == a and link[2] == feature for link in adjacency.get(b, ()))
+            adjacency.setdefault(a, [])
+            adjacency.setdefault(b, [])
             adjacency[a] = [link for link in adjacency[a] if not (link[0] == b and link[2] == feature)]
             adjacency[b] = [link for link in adjacency[b] if not (link[0] == a and link[2] == feature)]
             ordered = [a] + sorted(projections, key=projections.get) + [b]
             for start, end in zip(ordered, ordered[1:]):
                 distance = length_metres(vertices[start], vertices[end])
-                adjacency.setdefault(start, []).append((end, distance, feature))
-                adjacency.setdefault(end, []).append((start, distance, feature))
+                adjacency.setdefault(start, [])
+                adjacency.setdefault(end, [])
+                if forward:
+                    adjacency[start].append((end, distance, feature))
+                if reverse:
+                    adjacency[end].append((start, distance, feature))
 
     def nearest(self, point, length_metres, radius=120.0, count=6):
         evidence_radius=min(radius,self.accuracy_radii.get(tuple(point),radius))
@@ -214,6 +222,10 @@ def compress_pedestrian_graph(adjacency, retained_vertices, deadline):
     Parallel links and junctions remain explicit anchors.
     """
     anchors = set(retained_vertices)
+    for start, edges in adjacency.items():
+        for end, _, feature in edges:
+            if not any(link[0] == start and link[2] == feature for link in adjacency.get(end, ())):
+                anchors.update((start, end))
     for key, edges in adjacency.items():
         if len(edges) != 2 or edges[0][0] == edges[1][0] or any(edge[0] == key for edge in edges):
             anchors.add(key)
@@ -256,7 +268,13 @@ class PedestrianGraphPaths:
         self.cache = OrderedDict()
         self.components = {}
         self.searches = self.cache_hits = self.settled_nodes = 0
-        for start in adjacency:
+        # Weak connectivity only is a valid early rejection for directed
+        # paths. The shortest-path search itself uses directed edges.
+        incoming = {}
+        for start, links in adjacency.items():
+            for end, _, _ in links:
+                incoming.setdefault(end, []).append(start)
+        for start in adjacency.keys() | incoming.keys():
             if start in self.components:
                 continue
             stack = [start]
@@ -265,7 +283,9 @@ class PedestrianGraphPaths:
                 if time.monotonic() >= deadline:
                     return
                 current = stack.pop()
-                for neighbour, _, _ in adjacency.get(current, ()):
+                neighbours = [node for node, _, _ in adjacency.get(current, ())]
+                neighbours.extend(incoming.get(current, ()))
+                for neighbour in neighbours:
                     if neighbour not in self.components:
                         self.components[neighbour] = start
                         stack.append(neighbour)

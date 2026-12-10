@@ -20,6 +20,8 @@ from pathlib import Path
 
 import osmium
 
+from pedestrian_topology import WALKABLE_HIGHWAYS, passable_node
+
 logger = logging.getLogger("roadprints.pedestrian_reference")
 
 
@@ -56,11 +58,6 @@ GEOFABRIK_INDEX_URL = "https://download.geofabrik.de/index-v1-nogeom.json"
 MAX_PBF_BLOB_HEADER_SIZE = 64 * 1024
 DOWNLOAD_ATTEMPTS = 3
 
-WALKABLE_HIGHWAYS = {
-    "bridleway", "corridor", "cycleway", "footway", "living_street", "path",
-    "pedestrian", "primary", "residential", "road", "secondary", "service",
-    "steps", "tertiary", "track", "unclassified",
-}
 
 
 
@@ -134,6 +131,7 @@ class WayCollector(osmium.SimpleHandler):
         self.reference_area = area
         self.rows = []
         self.rows_loaded = 0
+        self.nontraversable_nodes = set()
 
     def _flush(self):
         if not self.rows:
@@ -165,6 +163,10 @@ class WayCollector(osmium.SimpleHandler):
             )
         self.rows = []
 
+    def node(self, node):
+        if not passable_node(node.tags):
+            self.nontraversable_nodes.add(node.id)
+
     def way(self, way):
         kind = way.tags.get("highway")
         if kind not in WALKABLE_HIGHWAYS:
@@ -173,19 +175,18 @@ class WayCollector(osmium.SimpleHandler):
             coords = [[float(node.location.lon), float(node.location.lat)] for node in way.nodes]
         except osmium.InvalidLocationError:
             return
-        compact = [coords[0]] if coords else []
-        compact.extend(point for point in coords[1:] if point != compact[-1])
-        if len(compact) < 2:
+        if len(coords) < 2:
             return
-        public_tags = {
-            key: way.tags[key]
-            for key in ("highway", "name", "ref", "surface", "foot", "access")
-            if key in way.tags
+        nodes = [node.ref for node in way.nodes]
+        public_tags = {tag.k: tag.v for tag in way.tags}
+        public_tags["_roadprints_topology_v2"] = {
+            "nodes": nodes,
+            "passable": [node not in self.nontraversable_nodes for node in nodes],
         }
-        geometry = json.dumps({"type": "LineString", "coordinates": compact}, separators=(",", ":"))
+        geometry = json.dumps({"type": "LineString", "coordinates": coords}, separators=(",", ":"))
         self.rows.append((
             self.source_id, str(way.id), self.reference_area.area_code, kind,
-            json.dumps(public_tags, separators=(",", ":")), _length_metres(compact), geometry,
+            json.dumps(public_tags, separators=(",", ":")), _length_metres(coords), geometry,
         ))
         if len(self.rows) >= 1000:
             self._flush()
@@ -321,7 +322,7 @@ def _ensure_source(cursor, area: ReferenceArea) -> str:
 
 def _load_area(cursor, area: ReferenceArea) -> None:
     source_id = _ensure_source(cursor, area)
-    dataset_key = f"{area.key}_walkable_network_v1"
+    dataset_key = f"{area.key}_walkable_network_v2"
     cursor.execute(
         "SELECT row_count FROM reference_data_loads WHERE source_id = %s AND dataset_key = %s",
         (source_id, dataset_key),

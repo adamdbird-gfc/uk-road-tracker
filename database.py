@@ -9,6 +9,7 @@ from pathlib import Path
 
 import psycopg
 
+from pedestrian_topology import add_way, directions as walking_directions
 from pedestrian_reference import load_configured_pedestrian_references
 from matched_path_evidence import build_matched_path_evidence, public_way_reference
 from pedestrian_matching import PedestrianEdgeCandidates, PedestrianGraphPaths, compress_pedestrian_graph, match_reference_trajectory
@@ -570,6 +571,16 @@ def match_pedestrian_reference(points: list[dict]) -> dict | None:
                     FROM pedestrian_reference_segments AS segment
                     JOIN reference_sources AS source ON source.id = segment.source_id
                     WHERE segment.geometry && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
+                      AND (
+                        segment.tags ? '_roadprints_topology_v2'
+                        OR NOT EXISTS (
+                            SELECT 1 FROM reference_data_loads AS completed
+                            WHERE completed.source_id = segment.source_id
+                              AND right(completed.dataset_key, length('_walkable_network_v2')) = '_walkable_network_v2'
+                              AND completed.row_count > 0
+                        )
+                      )
+                    ORDER BY segment.source_feature_id, source.source_key
                     LIMIT 50001
                     """,
                     (west, south, east, north),
@@ -588,11 +599,6 @@ def match_pedestrian_reference(points: list[dict]) -> dict | None:
 
     from math import asin, cos, radians, sin, sqrt
 
-    def vertex_key(coord: list[float] | tuple[float, float]) -> tuple[int, int]:
-        # OSM node coordinates are shared exactly between adjoining ways; this
-        # stable key preserves those joins without an additional node table.
-        return (round(float(coord[0]) * 10_000_000), round(float(coord[1]) * 10_000_000))
-
     def length_metres(a, b) -> float:
         lat1, lat2 = radians(a[1]), radians(b[1])
         delta_lat, delta_lng = radians(b[1] - a[1]), radians(b[0] - a[0])
@@ -603,6 +609,8 @@ def match_pedestrian_reference(points: list[dict]) -> dict | None:
     adjacency: dict[tuple[int, int], list[tuple[tuple[int, int], float, str]]] = {}
     features: dict[str, dict] = {}
     reference_inputs = {}
+    identities = {}
+    way_versions = {}
     for source_key, source_version, source_feature_id, kind, tags, geometry_json in rows:
         feature_id = json.dumps([source_key, str(source_feature_id)], separators=(",", ":"))
         if time.monotonic() >= deadline:
@@ -612,7 +620,28 @@ def match_pedestrian_reference(points: list[dict]) -> dict | None:
         coords = geometry.get("coordinates") or []
         if len(coords) < 2:
             continue
-        reference_inputs[feature_id] = (source_key, source_version, source_feature_id, kind, tags, coords)
+        osm_way = str(source_feature_id)
+        attributes = tags or {}
+        topology = attributes.get("_roadprints_topology_v2")
+        if topology is None:
+            logger.warning("Incomplete pedestrian reference topology")
+            return None
+        way_version = (kind, coords, topology, walking_directions(kind, attributes),
+                       tuple(attributes.get(field) for field in ("layer", "level", "bridge", "tunnel")))
+        if osm_way in way_versions:
+            if way_versions[osm_way] != way_version:
+                logger.warning("Conflicting versions of a pedestrian reference way")
+                return None
+            continue
+        way_versions[osm_way] = way_version
+        # Keep the published matched-reference contract independent of graph
+        # storage metadata and preserve its v1 digest for unchanged ways.
+        historical_tags = {key: tags[key] for key in ("highway", "name", "ref", "surface", "foot", "access")
+                           if key in (tags or {})}
+        reference_coords = [coords[0]] + [point for previous, point in zip(coords, coords[1:])
+                                          if point != previous]
+        reference_inputs[feature_id] = (source_key, source_version, source_feature_id,
+                                       kind, historical_tags, reference_coords)
         features[feature_id] = {
             "type": "Feature",
             "properties": {
@@ -623,15 +652,9 @@ def match_pedestrian_reference(points: list[dict]) -> dict | None:
             },
             "geometry": geometry,
         }
-        for raw_a, raw_b in zip(coords, coords[1:]):
-            a, b = vertex_key(raw_a), vertex_key(raw_b)
-            if a == b:
-                continue
-            vertices.setdefault(a, [float(raw_a[0]), float(raw_a[1])])
-            vertices.setdefault(b, [float(raw_b[0]), float(raw_b[1])])
-            distance = length_metres(vertices[a], vertices[b])
-            adjacency.setdefault(a, []).append((b, distance, feature_id))
-            adjacency.setdefault(b, []).append((a, distance, feature_id))
+        if not add_way(vertices, adjacency, identities, feature_id, kind, tags or {}, coords, length_metres):
+            logger.warning("Incomplete or conflicting pedestrian reference topology")
+            return None
 
     if not vertices:
         return None
@@ -742,6 +765,7 @@ def match_pedestrian_reference(points: list[dict]) -> dict | None:
         "status": "ok",
         "matcher": "preloaded_pedestrian_network_v4",
         "pedestrian_selection_version": 7,
+        "pedestrian_topology_version": 2,
         "pedestrian_search_version": 2,
         "matcher_profile": profile,
         "matched_path_evidence": evidence,
