@@ -666,6 +666,10 @@ public class TimelineImportActivity extends Activity {
             if (points.isEmpty()) return null;
 
             String mode = modeFor(activity, semantic);
+            // Keep the legacy ID even when richer source evidence changes classification.
+            String legacyMode = mode;
+            if ("unknown".equals(mode) && TimelineSourceEvidence.railSubtype(
+                    TimelineSourceEvidence.activityType(activity, semantic)) != null) mode = "train";
             if ((roadMode(mode) && sourceRoutePoints < 2)
                     || ((footMode(mode) || MatchingCoordinator.isCycle(mode)) && points.size() < 2)) {
                 // Insufficient-evidence road and walking trips cannot be matched
@@ -674,8 +678,8 @@ public class TimelineImportActivity extends Activity {
             }
             double distance = distanceFor(activity, points);
             // Preserve the legacy ID used when Timeline FLYING labels were misclassified as unknown.
-            String idMode = ("unknown".equals(mode) || "plane".equals(mode))
-                    ? "driving" : mode;
+            String idMode = ("unknown".equals(legacyMode) || "plane".equals(legacyMode))
+                    ? "driving" : legacyMode;
             double[] firstPoint = points.get(0);
             double[] lastPoint = points.get(points.size() - 1);
             String stableEndpoints = firstPoint[0] + "," + firstPoint[1]
@@ -861,16 +865,7 @@ public class TimelineImportActivity extends Activity {
     }
 
     private String modeFor(JSONObject activity, boolean semantic) {
-        String value;
-        if (semantic) {
-            JSONObject candidate = activity.optJSONObject("topCandidate");
-            value = candidate == null
-                    ? activity.optString("topCandidate", "")
-                    : candidate.optString("type", "");
-        } else {
-            value = activity.optString("activityType", "");
-        }
-        String mode = value.toUpperCase(Locale.UK);
+        String mode = TimelineSourceEvidence.activityType(activity, semantic).toUpperCase(Locale.UK);
         if (mode.contains("WALK") || mode.contains("RUN") || mode.contains("PEDESTRIAN")) return "walking";
         if (mode.contains("IN_PASSENGER_VEHICLE") || mode.contains("IN_VEHICLE") || mode.equals("DRIVING")) return "driving";
         if (mode.contains("CYCL") || mode.contains("BICYCLE") || mode.equals("BIKING")) return "cycling";

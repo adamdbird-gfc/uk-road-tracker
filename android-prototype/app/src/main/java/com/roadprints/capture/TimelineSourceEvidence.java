@@ -1,5 +1,7 @@
 package com.roadprints.capture;
 
+import java.util.Locale;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -13,6 +15,28 @@ final class TimelineSourceEvidence {
     static final int MAX_TEXT = 256;
 
     private TimelineSourceEvidence() {}
+
+    static String railSubtype(String value) {
+        String key = value.trim().toLowerCase(Locale.ROOT).replaceAll("[\\s-]+", "_");
+        if ("in_train".equals(key)) return "heavy_rail";
+        if (key.startsWith("in_")) key = key.substring(3);
+        switch (key) {
+            case "train": case "rail": case "railway": return "rail";
+            case "heavy_rail": case "national_rail": return "heavy_rail";
+            case "metro": case "subway": case "underground": return "metro";
+            case "tram": case "streetcar": return "tram";
+            case "light_rail": return "light_rail";
+            case "heritage": case "heritage_rail": case "heritage_tram": return "heritage";
+            default: return null;
+        }
+    }
+
+    static String activityType(JSONObject activity, boolean semantic) {
+        if (activity == null) return "";
+        JSONObject candidate = semantic ? activity.optJSONObject("topCandidate") : null;
+        if (candidate != null) return candidate.optString("type", "");
+        return activity.optString(semantic ? "topCandidate" : "activityType", "");
+    }
 
     static JSONObject preserve(JSONObject segment, String mode, JSONArray times,
                                int routePoints, int sourcePoints, boolean endAppended)
@@ -40,6 +64,8 @@ final class TimelineSourceEvidence {
             copy(result, "activity_probability", activity, "probability");
             copy(result, "source_confidence", activity, "confidence");
         }
+        String subtype = railSubtype(result.optString("original_activity_type", ""));
+        if ("train".equals(mode) && subtype != null) result.put("rail_subtype", subtype);
         String status = !semantic ? "unavailable_in_imported_legacy_path"
                 : routePoints > MAX_POINTS ? "point_limit_exceeded"
                 : times == null || times.length() != routePoints ? "unaligned" : "preserved";
