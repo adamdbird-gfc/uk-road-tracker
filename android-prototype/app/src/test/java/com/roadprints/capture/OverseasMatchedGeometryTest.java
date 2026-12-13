@@ -115,4 +115,43 @@ public final class OverseasMatchedGeometryTest {
                 (longitude, latitude) -> false, truncated);
         assertTrue(truncated[0]);
     }
+
+    private static OverseasContinuation pack(List<JSONArray> lines, int fragments, int points,
+            OverseasMatchedGeometry.ReferenceProximity reference) throws Exception {
+        List<JSONArray> prefix = OverseasMatchedGeometry.unsupportedFragments(lines, fragments, points, reference);
+        org.json.JSONObject row = new org.json.JSONObject();
+        OverseasContinuation.encode(row, lines, prefix, reference);
+        return OverseasContinuation.decode("source", row.optString("continuation", null), OverseasContinuation.TOTAL);
+    }
+
+    @Test public void pointBudgetRetainsExactEndpointAndDoesNotDuplicatePrefix() throws Exception {
+        JSONArray route = new JSONArray();
+        for (int i = 0; i < 5248; i++) route.put(point(2 + i * .0001, 48));
+        OverseasContinuation tail = pack(Arrays.asList(route), 48, 350, (x,y) -> false);
+        assertEquals(5248 - 350, tail.size());
+        double y = .5 - MapRenderGeometry.y(48) / (2 * Math.PI * 6378137);
+        assertNotNull(tail.nearest((182 + .5247) / 360, y, 1e-9));
+        assertNotNull(tail.nearest((182 + .0349) / 360, y, 1e-9));
+        assertNull(tail.nearest(182.01 / 360, y, 1e-9));
+    }
+
+    @Test public void fragmentLimitNeverBridgesGapsOrTakesUkOrSeaLegs() throws Exception {
+        List<JSONArray> lines = Arrays.asList(line(2,50,2.01,50), line(2.02,50,2.03,50),
+                line(2.05,50,2.06,50,2.07,50,2.08,50), line(1,51,2,51));
+        OverseasContinuation tail = pack(lines, 1, 350, (x,y) -> x > 2.06 && x < 2.07);
+        assertEquals(3, tail.size());
+        double y = .5 - MapRenderGeometry.y(50) / (2 * Math.PI * 6378137);
+        for (double x : new double[]{2.015,2.04,2.065})
+            assertNull(tail.nearest((x+180)/360, y, 1e-9));
+    }
+
+    @Test public void overflowIsHeldAndNeverExceedsMapBudget() throws Exception {
+        JSONArray route = new JSONArray();
+        for (int i = 0; i < OverseasContinuation.PER_SOURCE + 3; i++)
+            route.put(point(2 + i * .00001, 48));
+        assertNull(pack(Arrays.asList(route), 48, 2, (x,y) -> false));
+        assertNull(OverseasContinuation.decode("source",
+                java.util.Base64.getEncoder().encodeToString(new byte[32]), 0));
+        assertNull(OverseasContinuation.decode("source", "invalid!", 12));
+    }
 }
