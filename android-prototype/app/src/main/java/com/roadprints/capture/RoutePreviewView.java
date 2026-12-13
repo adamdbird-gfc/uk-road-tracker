@@ -410,7 +410,18 @@ public class RoutePreviewView extends View {
         routeFitPending=coordinatesValid;invalidate();
     }
 
+    interface ContinuationTap { void onTap(double lat, double lon, List<String> ids); }
+    private List<OverseasContinuation> continuations = java.util.Collections.emptyList();
+    private ContinuationTap continuationTap;
+    void setContinuations(List<OverseasContinuation> lines, ContinuationTap listener) {
+        continuations = lines;
+        continuationTap = listener;
+        invalidate();
+    }
+
     public void setRouteData(JSONArray coordinates, List<JSONArray> sections) {
+        continuations = java.util.Collections.emptyList();
+        continuationTap = null;
         // A caller may republish a mutated array with the same point count.
         // Identity lookup avoids structural JSON hashing while retiring its old world path.
         java.util.IdentityHashMap<JSONArray,Boolean> previous=new java.util.IdentityHashMap<>();
@@ -788,6 +799,13 @@ public class RoutePreviewView extends View {
             } else if (travelVisible && hasRoutePoints(coordinates)) {
                 drawRoute(canvas, coordinates, routePaint,
                         flatRoadMapStyle ? null : routeHaloPaint);
+            }
+            if (travelVisible && !continuations.isEmpty()) {
+                double scale = mapTileSize() * Math.pow(2.0, cameraZoom);
+                double left = getWidth() / 2.0 - longitudeToUnitX(centerLongitude) * scale;
+                double top = getHeight() / 2.0 - latitudeToUnitY(centerLatitude) * scale;
+                for (OverseasContinuation part : continuations)
+                    part.draw(canvas, routePaint, left, top, scale, getWidth(), getHeight(), localRoadBatch);
             }
             if (travelVisible && ((localRoadLayer != null && !localRoadLayer.isEmpty())
                     || progressiveLocalRoadLayers.sectionCount() != 0)) {
@@ -1272,6 +1290,29 @@ public class RoutePreviewView extends View {
                     selectedLongitude = (ax + amount * (bx - ax)) * 360.0 - 180.0;
                     selectedLatitude = unitYToLatitude(ay + amount * (by - ay));
                 }
+            }
+        }
+        if (travelVisible && continuationTap != null && !continuations.isEmpty()
+                && (selectedLocalRoad == null || nearest > localRoadPaint.getStrokeWidth() / 2)) {
+            double world = mapTileSize() * Math.pow(2.0, cameraZoom);
+            double wx = longitudeToUnitX(centerLongitude) + (x - getWidth() / 2.0) / world;
+            double wy = latitudeToUnitY(centerLatitude) + (y - getHeight() / 2.0) / world;
+            double limit = Math.min(nearest, dp(42)) / world;
+            OverseasContinuation.Hit best = null;
+            List<String> ids = new ArrayList<>();
+            for (OverseasContinuation part : continuations) {
+                OverseasContinuation.Hit hit = part.nearest(wx, wy, limit);
+                if (hit == null) continue;
+                if (best == null || hit.distance() < limit) {
+                    best = hit;
+                    limit = hit.distance();
+                    ids.clear();
+                }
+                if (hit.x() == best.x() && hit.y() == best.y()) ids.add(hit.source());
+            }
+            if (best != null) {
+                continuationTap.onTap(unitYToLatitude(best.y()), best.x() * 360 - 180, ids);
+                return true;
             }
         }
         // Resolve from the closest point on the rendered road line, not the finger
