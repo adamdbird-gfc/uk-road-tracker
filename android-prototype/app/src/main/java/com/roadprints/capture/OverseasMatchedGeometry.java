@@ -66,19 +66,7 @@ final class OverseasMatchedGeometry {
             JSONArray current = null;
             for (int i = 1; i < line.length(); i++) {
                 JSONArray a = line.optJSONArray(i - 1), b = line.optJSONArray(i);
-                boolean accepted = false;
-                if (valid(a) && valid(b)) {
-                    double ax = a.optDouble(0), ay = a.optDouble(1);
-                    double bx = b.optDouble(0), by = b.optDouble(1);
-                    double metres = 111_195 * Math.hypot(
-                            (bx - ax) * Math.cos(Math.toRadians((ay + by) / 2)),
-                            by - ay);
-                    if (metres > 0 && metres <= MAX_SINGLE_LEG_METRES) {
-                        double midLon = (ax + bx) / 2, midLat = (ay + by) / 2;
-                        accepted = outsideReference(midLon, midLat)
-                                || !reference.nearUkReference(midLon, midLat);
-                    }
-                }
+                boolean accepted = eligibleLeg(a, b, reference);
                 if (!accepted) {
                     if (current != null && current.length() >= 2) {
                         result.add(current);
@@ -139,6 +127,23 @@ final class OverseasMatchedGeometry {
         if (!valid(point)) { out.append("invalid;"); return; }
         out.append(Math.round(point.optDouble(0) * 100_000))
                 .append(',').append(Math.round(point.optDouble(1) * 100_000)).append(';');
+    }
+
+    static boolean eligibleLeg(JSONArray a, JSONArray b, ReferenceProximity reference) throws Exception {
+        boolean accepted = false;
+        if (valid(a) && valid(b)) {
+            double ax = a.optDouble(0), ay = a.optDouble(1);
+            double bx = b.optDouble(0), by = b.optDouble(1);
+            double metres = 111_195 * Math.hypot(
+                    (bx - ax) * Math.cos(Math.toRadians((ay + by) / 2)),
+                    by - ay);
+            if (metres > 0 && metres <= MAX_SINGLE_LEG_METRES) {
+                double midLon = (ax + bx) / 2, midLat = (ay + by) / 2;
+                accepted = outsideReference(midLon, midLat)
+                        || !reference.nearUkReference(midLon, midLat);
+            }
+        }
+        return accepted;
     }
 
     private static boolean valid(JSONArray point) {
