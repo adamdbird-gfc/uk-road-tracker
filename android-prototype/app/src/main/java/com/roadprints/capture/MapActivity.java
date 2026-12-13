@@ -1031,6 +1031,8 @@ public class MapActivity extends Activity {
             // ferry overlay restores historic recorded travel display without
             // letting legacy matched roads mask failed cumulative aggregation.
             map.setRouteData(null, mapRoutes.sections);
+            map.setContinuations(mapRoutes.continuations, (lat, lon, ids) ->
+                    loadInternationalRoadSummary(lat, lon, ids, false));
             map.setFerrySegments(mapRoutes.ferrySections);
             map.setLocalRoadLayer(mapRoutes.localRoadLayer);
             map.setFlatRoadMapStyle(true);
@@ -1270,7 +1272,34 @@ public class MapActivity extends Activity {
     // Build 313 persisted truncated worldwide projections without the accepted
     // prefix retained by the corrected extractor. Only migrate those affected
     // rows, preserving valid cached UK exclusions and complete worldwide rows.
-    private static final int OVERSEAS_PROJECTION_VERSION = 2;
+    private static final int OVERSEAS_PROJECTION_VERSION = 3;
+
+    private JSONObject overseasRows(JSONObject raw, OverseasMatchedGeometry.ReferenceProximity reference)
+            throws Exception {
+        List<JSONArray> corrected = matchedSegments(raw);
+        boolean[] truncated = {false};
+        List<JSONArray> prefix = OverseasMatchedGeometry.unsupportedFragments(
+                corrected, 48, 350, reference, truncated);
+        JSONArray rows = new JSONArray();
+        for (JSONArray line : prefix) {
+            JSONArray simplified = projectMapRoute(line, 120);
+            if (simplified != null) rows.put(new JSONObject().put("points", simplified)
+                    .put("original", line.length()));
+        }
+        JSONObject result = new JSONObject().put("rows", rows).put("truncated", truncated[0]);
+        JSONObject edits = raw.optJSONObject("journey_corrections");
+        if (truncated[0] && (edits == null || edits.length() == 0)) {
+            // Never extend a manually edited journey beyond its existing presentation.
+            try {
+                OverseasContinuation.encode(result, corrected, prefix, reference);
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
+            } catch (Exception unavailable) {
+                // Keep the original prefix and explicit hold if a later lookup fails.
+            }
+        }
+        return result;
+    }
 
     static JSONObject acceptedOverseasProjection(CompactJourneyCache cache, java.io.File source,
             CompactJourneyCache.Reader projector, boolean includeEmpty) throws Exception {
@@ -1606,19 +1635,7 @@ public class MapActivity extends Activity {
                             if (matchedSegments(raw).isEmpty()
                                     && record.header.optBoolean("_has_stored_match", false))
                                 raw = JourneyStore.mapEvidence(getApplicationContext(), file, true);
-                            boolean[] truncated = {false};
-                            List<JSONArray> retained = OverseasMatchedGeometry.unsupportedFragments(
-                                    matchedSegments(raw), 48, 350,
-                                    local::hasUkReferenceTile, truncated);
-                            JSONArray rows = new JSONArray();
-                            for (JSONArray line : retained) {
-                                JSONArray simplified = projectMapRoute(line, 120);
-                                if (simplified != null)
-                                    rows.put(new JSONObject().put("points", simplified)
-                                            .put("original", line.length()));
-                            }
-                            return new JSONObject().put("rows", rows)
-                                    .put("truncated", truncated[0]);
+                            return overseasRows(raw, local::hasUkReferenceTile);
                         }, false);
                         if (projectionHeld[0]) {
                             deferredOverseas.add(new DeferredOverseasContribution(
@@ -1628,7 +1645,7 @@ public class MapActivity extends Activity {
                         }
                         if (overseasCache.hits > hitsBefore) overseasCounts[1]++;
                         JSONArray rows = projection == null ? null : projection.optJSONArray("rows");
-                        if (projection != null && projection.optBoolean("truncated", false)) {
+                        if (projection != null && !output.acceptContinuation(projection, journey.optString("journey_id"))) {
                             overseasCounts[4]++;
                             output.internationalCoverageIncomplete = true;
                         }
@@ -1689,17 +1706,7 @@ public class MapActivity extends Activity {
                 JSONObject projection = acceptedOverseasProjection(overseasCache, candidate.source(), file -> {
                     if (!candidate.token().equals(JourneyStore.fileToken(file))) return null;
                     JSONObject raw = JourneyStore.mapEvidence(getApplicationContext(), file, true);
-                    boolean[] truncated = {false};
-                    List<JSONArray> lines = OverseasMatchedGeometry.unsupportedFragments(
-                            matchedSegments(raw), 48, 350, local::hasUkReferenceTile, truncated);
-                    JSONArray rows = new JSONArray();
-                    for (JSONArray line : lines) {
-                        JSONArray simplified = projectMapRoute(line, 120);
-                        if (simplified != null)
-                            rows.put(new JSONObject().put("points", simplified)
-                                    .put("original", line.length()));
-                    }
-                    return new JSONObject().put("rows", rows).put("truncated", truncated[0]);
+                    return overseasRows(raw, local::hasUkReferenceTile);
                 }, true);
                 if (projection == null) continue;
                 JSONArray rows = projection.optJSONArray("rows");
@@ -1724,7 +1731,7 @@ public class MapActivity extends Activity {
                         overseasCounts[3]++;
                     }
                 }
-                if (addedOrReused && !projection.optBoolean("truncated", false)) {
+                if (addedOrReused && output.acceptContinuation(projection, candidate.journeyId())) {
                     overseasRetry[1]++;
                     overseasCounts[4]--;
                     if (rows.length() > 0) overseasCounts[2]++;
@@ -1882,7 +1889,8 @@ public class MapActivity extends Activity {
                         + " candidates=" + overseasCounts[0] + " cached=" + overseasCounts[1]
                         + " with_lines=" + overseasCounts[2]
                         + " rendered_lines=" + overseasCounts[3]
-                        + " rendered_points=" + overseasPoints[0]
+                        + " continuation_edges=" + output.continuationEdges
+                    + " rendered_points=" + overseasPoints[0]
                         + " held=" + overseasCounts[4]
                         + " incomplete=" + output.internationalCoverageIncomplete);
         PerformanceDiagnostics.timing("map_mode_coverage", 0,
@@ -3562,6 +3570,22 @@ public class MapActivity extends Activity {
         boolean localReferenceAvailable = true;
         boolean localCoverageDegraded;
         boolean localCoverageResourceDegraded;
+        final List<OverseasContinuation> continuations = new ArrayList<>();
+        int continuationEdges;
+        boolean acceptContinuation(JSONObject projection, String id) {
+            if (!projection.optBoolean("truncated", false)) return true;
+            if (!projection.has("continuation")) return false;
+            for (OverseasContinuation previous : continuations)
+                if (previous.journeyId.equals(id)) return true;
+            OverseasContinuation part = OverseasContinuation.decode(id,
+                    projection.optString("continuation", null), OverseasContinuation.TOTAL - continuationEdges);
+            if (part == null) return false;
+            if (part.size() > 0) {
+                continuations.add(part);
+                continuationEdges += part.size();
+            }
+            return true;
+        }
         boolean internationalCoverageIncomplete;
         boolean footFallbackIncomplete;
         long localRoadMillimetres;
@@ -3570,7 +3594,7 @@ public class MapActivity extends Activity {
          * Never cache results where resource exhaustion skipped valid coverage. */
         boolean canCacheSnapshot() {
             return localReferenceAvailable && !localCoverageResourceDegraded
-                    && !internationalCoverageIncomplete;
+                    && !internationalCoverageIncomplete && continuations.isEmpty();
         }
 
         /** Reuse exactly the displayed immutable geometry on same-revision tab
@@ -3601,7 +3625,7 @@ public class MapActivity extends Activity {
         long snapshotPoints() {
             long points = (long) retainedPoints + motorwayRetainedPoints + incompleteMotorwayPoints
                     + coveredMotorwayPoints + incompleteARoadPoints + coveredARoadPoints + ferryPoints
-                    + 2L * localRoadLines.size();
+                    + 2L * localRoadLines.size() + 2L * continuationEdges;
             // The disk snapshot encodes tappable coverage lines separately.
             for (RoadCoverageSegment segment : incompleteRoadSegments) points += segment.points.length / 2;
             return points;
