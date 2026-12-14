@@ -11,7 +11,7 @@ permissions:
   actions: read
 concurrency:
   group: roadprints-319-owner-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   owner-apk:
@@ -55,7 +55,7 @@ jobs:
                   with source.open('assets/' + asset) as inp, path.open('wb') as out:
                       shutil.copyfileobj(inp, out)
           PY
-      - name: Verify compact A-road geometry and prior recovery controls
+      - name: Check compact A-road geometry and prior recovery controls
         working-directory: android-prototype
         run: |
           set -euo pipefail
