@@ -1416,6 +1416,7 @@ public class MapActivity extends Activity {
         try (MapJourneyStore records = new MapJourneyStore(getApplicationContext());
              LocalRoadCoverage local = LocalRoadCoverage.open(getApplicationContext());
              CompactJourneyCache overseasCache = new CompactJourneyCache(getApplicationContext(), "map-overseas-v1");
+             FootReferenceResidual footLinks = new FootReferenceResidual(getApplicationContext(), local==null ? "none" : local.referenceVersion());
              CompactJourneyCache footMajorCache = new CompactJourneyCache(getApplicationContext(), "map-foot-major-v1")) {
         final Map<String, String> overseasExcluded = overseasCache.excludedSources(
                 index -> index.optInt(0, 1) != 0);
@@ -1606,6 +1607,7 @@ public class MapActivity extends Activity {
                     // through the existing A-road coverage ledger. Never draw
                     // an overlapping second polyline for these sections.
                     if (roadModeIndex == 1 && !coverage.majorSpans().isEmpty()) {
+                        footLinks.add(record.source,record.token,journeyId,coverage);
                         JSONObject footRow = acceptedFootProjection(footMajorCache, aRoadCalculator,
                                 record.source, record.token, coverage.majorSpans());
                         if (footRow == null) {
@@ -1781,6 +1783,14 @@ public class MapActivity extends Activity {
             // Each section is already retained by MapRoutes; avoid a second
             // temporary all-sections list at the highest archive heap watermark.
             local.drainSections(output::addLocalRoad);
+            // Display only. Share local section union and tap history, never
+            // feed the progress ledger, canonical totals or disk snapshots.
+            footLinks.drain(section -> output.localRoadSegments.addAll(section.lines));
+            output.hasFootLinks = footLinks.count>0;
+            output.footFallbackIncomplete |= footLinks.held>0;
+            PerformanceDiagnostics.timing("map_foot_links",0,
+                    "intervals="+footLinks.count+" display_unique_mm="+footLinks.uniqueMm
+                    +" held="+footLinks.held+" source_reads="+footLinks.reads+" credit_mm=0");
             // Reference tiles and working edge keys are no longer retained.
             // Retry a bounded exact-foot batch before finalising A-road layers.
             for (DeferredFootContribution pending : deferredFoot) {
@@ -3621,11 +3631,12 @@ public class MapActivity extends Activity {
         boolean internationalCoverageIncomplete;
         boolean footFallbackIncomplete;
         long localRoadMillimetres;
+        boolean hasFootLinks;
 
         /** A complete assessment with explicitly held source rows is reusable.
          * Never cache results where resource exhaustion skipped valid coverage. */
         boolean canCacheSnapshot() {
-            if (extraCovered.used() || extraRemaining.used()) return false;
+            if (hasFootLinks || extraCovered.used() || extraRemaining.used()) return false;
             return localReferenceAvailable && !localCoverageResourceDegraded
                     && !internationalCoverageIncomplete && continuations.isEmpty();
         }
