@@ -118,4 +118,45 @@ public class FootReferenceResidualTest {
         assertFalse(FootReferenceResidual.hasAnchor(new LocalRoadCoverage.Prepared(coverage.spans(),
                 Map.of(e,List.of(new Interval(0,e.mm))),new JSONArray())));
     }
+
+    @Test public void unclassifiedNeedsExplicitPermissionAndEvidence() throws Exception {
+        JSONObject j=journey(.00004,"unclassified",0);
+        assertTrue(project(j).isEmpty());
+        link.getJSONObject("tags").put("foot","yes");
+        assertEquals(Set.of("osm:2:2:3"),project(j));
+        link.getJSONObject("tags").put("access","private");
+        assertTrue(project(j).isEmpty());
+    }
+
+    @Test public void partialContinuationOnlyWitnessesSupportedPrefix() throws Exception {
+        JSONObject j=journey(.0003,"service",0);
+        JSONObject r=j.getJSONObject("processing_result");
+        JSONArray line=new JSONArray().put(pt(-.001)).put(pt(0)).put(pt(.0003))
+                .put(pt(.00045)).put(pt(.0003));
+        r.getJSONObject("geojson").getJSONArray("features").getJSONObject(0)
+                .getJSONObject("geometry").put("coordinates",line);
+        JSONObject ev=r.getJSONObject("matched_path_evidence");
+        ev.getJSONArray("references").put(2,ref(3,"track"));
+        ev.put("spans",new JSONArray("[[0,1,0],[1,2,1],[2,4,2]]"));
+        Edge mid=coverage.majorSpans().keySet().iterator().next();
+        Edge after=new Edge(3,3,4,"",mid.b,ukPoint(.0006,51),0,false);
+        Edge before=new Edge(1,1,2,"",ukPoint(-.001,51),mid.a,0,true);
+        coverage=new LocalRoadCoverage.Prepared(Map.of(before,List.of(new Interval(0,before.mm))),
+                Map.of(mid,List.of(new Interval(0,mid.mm)),after,List.of(new Interval(0,(after.mm+1)/2))),new JSONArray());
+        JSONArray fixes=new JSONArray().put(fix(-.0001,51,1000)).put(fix(.00015,51,5000));
+        j.put("capture_route_samples",fixes);
+        assertTrue(project(j).isEmpty());
+        fixes.put(fix(.00042,51,9000));
+        assertEquals(Set.of(mid.id()),project(j));
+        fixes.put(2,fix(.00042,51,30000));
+        assertTrue(project(j).isEmpty());
+    }
+
+    @Test public void deterministicPlansHaveNoHeapInput() throws Exception {
+        JSONObject j=journey(.0004,"footway",0);
+        Set<String> expected=project(j);
+        assertEquals(1,expected.size());
+        assertEquals(expected,project(new JSONObject(j.toString())));
+        assertEquals(expected,project(j));
+    }
 }
