@@ -67,7 +67,8 @@ public class ARoadDisplayBufferTest {
 
     @Test public void holdsDoNotPartiallyAppendOrJoin() throws Exception {
         ARoadDisplayBuffer buffer = new ARoadDisplayBuffer(2);
-        buffer.add(line(.1,.2).put(new JSONArray().put(.3).put(51)));
+        buffer.add(line(.1,.2).put(new JSONArray().put(.3).put(51))
+                .put(new JSONArray().put(.4).put(51)));
         buffer.add(new JSONArray().put(new JSONArray()).put(new JSONArray()));
         assertEquals(0,buffer.edges());
         assertEquals(2,buffer.held);
