@@ -1790,7 +1790,10 @@ public class MapActivity extends Activity {
             output.footFallbackIncomplete |= footLinks.held>0;
             PerformanceDiagnostics.timing("map_foot_links",0,
                     "intervals="+footLinks.count+" display_unique_mm="+footLinks.uniqueMm
-                    +" held="+footLinks.held+" source_reads="+footLinks.reads+" credit_mm=0");
+                    +" held="+footLinks.held+" source_reads="+footLinks.reads+" credit_mm=0"
+                    +" no_anchor="+footLinks.skipped+" heap_holds="+footLinks.heapHolds
+                    +" large_files="+footLinks.largeFiles+" changed="+footLinks.changed
+                    +" capacity="+footLinks.capacity+" errors="+footLinks.errors);
             // Reference tiles and working edge keys are no longer retained.
             // Retry a bounded exact-foot batch before finalising A-road layers.
             for (DeferredFootContribution pending : deferredFoot) {
