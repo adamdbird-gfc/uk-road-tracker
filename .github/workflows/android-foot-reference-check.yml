@@ -1,0 +1,41 @@
+name: Check packaged foot reference samples
+on:
+  push:
+    branches: [fix/android-316-overseas]
+    paths: [.github/workflows/android-foot-reference-check.yml]
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Sample public OSM reference tiles from two Kent towns without journey inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download roadprints-0.25.268-314 --pattern Roadprints-0.25.268-314.apk --output ref.apk
+          echo "e91f83346adfe0f37e78c4cdc4af7f9e8b0d9886467446dbbe965e153612e4a0  ref.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile,struct,gzip,base64,collections
+          with zipfile.ZipFile('ref.apk').open('assets/uk-road-reference-v1.bin') as f:
+              head=f.read(44)
+              assert head[:8]==b'RPRD0003'
+              index=f.read(16*int.from_bytes(head[40:44],'big'))
+              entries=[r for r in struct.iter_unpack('>4i',index) if (r[0] in range(18,21) and r[1] in (2571,2572)) or (r[0] in (54,55) and r[1]==2564)]
+              assert len(entries)==8
+              for x,y,offset,size in sorted(entries,key=lambda r:r[2]):
+                  f.seek(offset)
+                  data=gzip.decompress(f.read(size))
+                  i=0
+                  out=bytearray()
+                  while i<len(data):
+                      w,a,b,ax,ay,bx,by,d,flags,n=struct.unpack_from('>qqqiiiibBH',data,i)
+                      out.extend(struct.pack('>qiiiiB',w,ax,ay,bx,by,flags))
+                      i+=44+n
+                  print('OSM_TILE',x,y,len(out)//25)
+                  encoded=base64.b64encode(gzip.compress(out)).decode()
+                  for k in range(0,len(encoded),3000):
+                      print('OSM_EDGE_SAMPLE',x,y,k,encoded[k:k+3000])
+          PY
