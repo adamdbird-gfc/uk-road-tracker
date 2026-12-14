@@ -100,6 +100,8 @@ final class LocalRoadCoverage implements AutoCloseable {
         return reference.hasIndexedTileAt(longitude, latitude);
     }
 
+    String referenceVersion() { return reference.version; }
+
     RoadReference.Statistics referenceStatistics() {
         return reference.statistics();
     }
