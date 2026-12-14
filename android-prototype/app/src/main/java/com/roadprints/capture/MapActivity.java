@@ -1043,12 +1043,17 @@ public class MapActivity extends Activity {
                     mapRoutes.coveredMotorwaySections);
             map.setARoadCoverageSegments(mapRoutes.incompleteARoadSections,
                     mapRoutes.coveredARoadSections);
+            map.setARoadBuffers(mapRoutes.extraRemaining, mapRoutes.extraCovered);
             PerformanceDiagnostics.timing("map_network_layers", 0,
                     "covered_motorways=" + mapRoutes.coveredMotorwaySections.size()
                             + " uncovered_motorways=" + mapRoutes.incompleteMotorwaySections.size()
                             + " covered_a_roads=" + mapRoutes.coveredARoadSections.size()
                             + " uncovered_a_roads=" + mapRoutes.incompleteARoadSections.size()
-                            + " cumulative_minor=" + mapRoutes.localRoadLines.size()
+                            + " extra_a_covered=" + mapRoutes.extraCovered.sections
+                        + " extra_a_remaining=" + mapRoutes.extraRemaining.sections
+                        + " extra_a_edges=" + (mapRoutes.extraCovered.edges() + mapRoutes.extraRemaining.edges())
+                        + " extra_a_held=" + (mapRoutes.extraCovered.held + mapRoutes.extraRemaining.held)
+                        + " cumulative_minor=" + mapRoutes.localRoadLines.size()
                             + " international_lines=" + mapRoutes.sections.size()
                             + " ferry_lines=" + mapRoutes.ferrySections.size()
                             + " ferry_points=" + mapRoutes.ferryPoints);
@@ -2016,11 +2021,14 @@ public class MapActivity extends Activity {
         else output.incompleteMotorwayPoints = used;
     }
 
-    private void appendARoadSections(MapRoutes output, List<JSONArray> routes, boolean covered) {
+    static void appendARoadSections(MapRoutes output, List<JSONArray> routes, boolean covered) {
         List<JSONArray> target=covered?output.coveredARoadSections:output.incompleteARoadSections;
         int used=covered?output.coveredARoadPoints:output.incompleteARoadPoints;
         for(JSONArray route:routes){
-            if(used>=MAX_MOTORWAY_POINTS||target.size()>=MAX_MAP_ROUTES){output.simplified=true;break;}
+            if (MAX_MOTORWAY_POINTS - used < 2 || target.size() >= MAX_MAP_ROUTES) {
+                (covered ? output.extraCovered : output.extraRemaining).add(route);
+                continue;
+            }
             int allowed=Math.min(MAX_POINTS_PER_ROUTE,MAX_MOTORWAY_POINTS-used);
             JSONArray projected=projectMapRoute(route,allowed);if(projected==null)continue;
             target.add(projected);used+=projected.length();if(projected.length()<route.length())output.simplified=true;
@@ -3547,6 +3555,8 @@ public class MapActivity extends Activity {
      * explicitly, even when motorway/A-road reference geometry is visible.
      */
     static String overviewCoverageMessage(MapRoutes routes, boolean allJourneys) {
+        if (routes.extraCovered.held + routes.extraRemaining.held > 0)
+            return "A-road display incomplete · some sections could not be shown. See diagnostics.";
         if (routes.footFallbackIncomplete)
             return "Walking and running pathway display is partial · saved journeys and verified canonical coverage are preserved.";
         if (routes.internationalCoverageIncomplete)
@@ -3608,6 +3618,7 @@ public class MapActivity extends Activity {
         /** A complete assessment with explicitly held source rows is reusable.
          * Never cache results where resource exhaustion skipped valid coverage. */
         boolean canCacheSnapshot() {
+            if (extraCovered.used() || extraRemaining.used()) return false;
             return localReferenceAvailable && !localCoverageResourceDegraded
                     && !internationalCoverageIncomplete && continuations.isEmpty();
         }
@@ -3632,6 +3643,8 @@ public class MapActivity extends Activity {
         final List<JSONArray> motorwaySections = new ArrayList<>();
         final List<JSONArray> incompleteMotorwaySections = new ArrayList<>();
         final List<JSONArray> coveredMotorwaySections = new ArrayList<>();
+        final ARoadDisplayBuffer extraCovered = new ARoadDisplayBuffer(ARoadDisplayBuffer.COVERED_LIMIT);
+        final ARoadDisplayBuffer extraRemaining = new ARoadDisplayBuffer(ARoadDisplayBuffer.REMAINING_LIMIT);
         final List<JSONArray> incompleteARoadSections = new ArrayList<>();
         final List<JSONArray> coveredARoadSections = new ArrayList<>();
         JSONArray serviceStations = new JSONArray();
@@ -3640,7 +3653,8 @@ public class MapActivity extends Activity {
         long snapshotPoints() {
             long points = (long) retainedPoints + motorwayRetainedPoints + incompleteMotorwayPoints
                     + coveredMotorwayPoints + incompleteARoadPoints + coveredARoadPoints + ferryPoints
-                    + 2L * localRoadLines.size() + 2L * continuationEdges;
+                    + 2L * localRoadLines.size() + 2L * continuationEdges
+                    + 2L * (extraCovered.edges() + extraRemaining.edges());
             // The disk snapshot encodes tappable coverage lines separately.
             for (RoadCoverageSegment segment : incompleteRoadSegments) points += segment.points.length / 2;
             return points;
