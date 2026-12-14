@@ -51,6 +51,11 @@ final class LocalRoadCoverage implements AutoCloseable {
     boolean deltaOverflowed() { return deltaOverflow; }
     private int intervalCount;
     int reused, calculated, held;
+    String cacheDiagnostics() {
+        return " local_cache_writes=" + cache.writes + " local_cache_committed=" + cache.committedRows
+                + " local_cache_oversize=" + cache.oversizedRows + " local_cache_failed=" + cache.writeFailures
+                + " local_source_changed=" + cache.changedSources;
+    }
     private final Map<String, Integer> failureCounts = new LinkedHashMap<>();
 
     private LocalRoadCoverage(RoadReference reference, CompactJourneyCache cache,
