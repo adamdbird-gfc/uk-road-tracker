@@ -63,18 +63,19 @@ jobs:
 
           - Tested source: $TESTED_SOURCE
           - Android regression: https://github.com/$GH_REPO/actions/runs/$VALIDATION_RUN
-          - Release source: af5110e4bfec6c61a0cacd307417c4c6049f0615
+          - Release source: $GITHUB_SHA
+          - APK build source: af5110e4bfec6c61a0cacd307417c4c6049f0615
           - SHA-256: $(cut -d' ' -f1 "$RUNNER_TEMP/$APK.sha256")
           - Full archive acceptance on the owner’s Pixel 10 is pending.
           NOTES
-          # Tag only the verified original package commit. Never move an existing tag.
+          # Tag the current verified branch head with identical Android source. Never move a tag.
           if ! git ls-remote --exit-code origin "refs/tags/$TAG" > /dev/null; then
             for attempt in 1 2 3; do
-              git push origin "af5110e4bfec6c61a0cacd307417c4c6049f0615:refs/tags/$TAG" && break
+              git push origin "$GITHUB_SHA:refs/tags/$TAG" && break
               sleep 5
             done
           fi
-          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "af5110e4bfec6c61a0cacd307417c4c6049f0615"
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$GITHUB_SHA"
           gh release create "$TAG" --verify-tag "$RUNNER_TEMP/$APK" "$RUNNER_TEMP/$APK.sha256" \
             --prerelease --latest=false \
             --title "Roadprints 0.25.273 (319) — Compact A-road display" --notes-file "$RUNNER_TEMP/319-release.md"
