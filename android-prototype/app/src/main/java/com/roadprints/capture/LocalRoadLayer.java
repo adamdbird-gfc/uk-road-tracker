@@ -13,6 +13,29 @@ final class LocalRoadLayer {
     private final double[] coordinates;
     final double west, south, east, north;
 
+    /** Opt-in evaluation only. Prepare before projection, never retain a second
+     * projected layer. Caller owns the stream. On IOException the caller must
+     * use the original layer. Contributor remapping is required before rollout. */
+    static LocalRoadLayer canonical(List<LocalRoadCoverage.Line> lines, java.io.InputStream input)
+            throws java.io.IOException {
+        if (input == null) return new LocalRoadLayer(lines);
+        CanonicalDisplay.Lines view = new CanonicalDisplay.Lines() {
+            public int size() { return lines.size(); }
+            public String id(int i) { return lines.get(i).section().id; }
+            public double x(int i, boolean end) { return lines.get(i).longitude(end); }
+            public double y(int i, boolean end) { return lines.get(i).latitude(end); }
+            public boolean whole(int i) {
+                LocalRoadCoverage.Line line = lines.get(i);
+                return line.interval().start() == 0 && line.interval().end() == line.section().length;
+            }
+        };
+        java.util.BitSet hidden = CanonicalDisplay.plan(view, input).hidden();
+        if (hidden.isEmpty()) return new LocalRoadLayer(lines);
+        List<LocalRoadCoverage.Line> visible = new java.util.ArrayList<>(lines.size() - hidden.cardinality());
+        for (int i = 0; i < lines.size(); i++) if (!hidden.get(i)) visible.add(lines.get(i));
+        return new LocalRoadLayer(visible);
+    }
+
     LocalRoadLayer(List<LocalRoadCoverage.Line> lines) {
         this.lines = lines;
         coordinates = new double[lines.size() * 4];
@@ -77,3 +100,4 @@ final class LocalRoadLayer {
         return hit;
     }
 }
+
