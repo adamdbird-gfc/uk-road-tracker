@@ -1,0 +1,165 @@
+name: Roadprints private 322 recovery rehearsal
+
+on:
+  push:
+    branches: [fix/native-r511-integration-322]
+    paths:
+      - .github/workflows/android-rehearse-324.yml
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: roadprints-324-recovery
+  cancel-in-progress: false
+
+jobs:
+  owner-apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 48
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      TESTED_SOURCE: 7591825b69e2a3a7df6129c4a00c2bc12b7be43c
+      VALIDATION_RUN: 49392427558
+      CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
+      TAG: roadprints-0.25.278-324
+      APK: Roadprints-0.25.278-324.apk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require successful Android regression on the same source
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$TESTED_SOURCE" "$GITHUB_SHA"
+          git diff --exit-code "$TESTED_SOURCE" "$GITHUB_SHA" -- android-prototype
+          gh api "repos/$GH_REPO/actions/runs/$VALIDATION_RUN" \
+            --jq '{head_sha,conclusion,status}' | \
+            jq -e --arg sha "$TESTED_SOURCE" '.head_sha==$sha and .conclusion=="success" and .status=="completed"'
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Version 324 already exists"
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Load the verified Build 314 reference assets
+        run: |
+          set -euo pipefail
+          sdkmanager_path="${ANDROID_HOME:?Android SDK is required}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager_path" ]]; then sdkmanager_path="$(command -v sdkmanager)"; fi
+          "$sdkmanager_path" --install "platforms;android-35" "build-tools;35.0.0"
+          gh release download roadprints-0.25.268-314 --pattern Roadprints-0.25.268-314.apk --output "$RUNNER_TEMP/installed-314.apk"
+          echo "e91f83346adfe0f37e78c4cdc4af7f9e8b0d9886467446dbbe965e153612e4a0  $RUNNER_TEMP/installed-314.apk" | sha256sum -c -
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$RUNNER_TEMP/installed-314.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          export REFERENCE_ASSETS='historic-counties/boundaries.bin railway/national.json railway/national.sqlite.gzip uk-road-reference-v1.bin'
+          echo "REFERENCE_ASSETS=$REFERENCE_ASSETS" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os, pathlib, shutil, zipfile
+          with zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP']) / 'installed-314.apk') as source:
+              for asset in os.environ['REFERENCE_ASSETS'].split():
+                  path = pathlib.Path('android-prototype/app/src/main/assets') / asset
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with source.open('assets/' + asset) as inp, path.open('wb') as out:
+                      shutil.copyfileobj(inp, out)
+          PY
+      - name: Build and verify same-signer recovery APK
+        id: package
+        env:
+          ROADPRINTS_DEBUG_KEYSTORE_B64: ${{ secrets.ROADPRINTS_DEBUG_KEYSTORE_B64 }}
+          ROADPRINTS_DEBUG_STORE_PASSWORD: ${{ secrets.ROADPRINTS_DEBUG_STORE_PASSWORD }}
+          ROADPRINTS_DEBUG_KEY_ALIAS: ${{ secrets.ROADPRINTS_DEBUG_KEY_ALIAS }}
+          ROADPRINTS_DEBUG_KEY_PASSWORD: ${{ secrets.ROADPRINTS_DEBUG_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ROADPRINTS_DEBUG_KEYSTORE_B64"
+          test -n "$ROADPRINTS_DEBUG_STORE_PASSWORD"
+          test -n "$ROADPRINTS_DEBUG_KEY_ALIAS"
+          test -n "$ROADPRINTS_DEBUG_KEY_PASSWORD"
+          export ROADPRINTS_DEBUG_KEYSTORE="$RUNNER_TEMP/roadprints-322.keystore"
+          trap 'rm -f "$ROADPRINTS_DEBUG_KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$ROADPRINTS_DEBUG_KEYSTORE_B64" | base64 --decode > "$ROADPRINTS_DEBUG_KEYSTORE"
+          unset ROADPRINTS_DEBUG_KEYSTORE_B64
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android-prototype/app/build.gradle.kts')
+          s = p.read_text()
+          assert s.count('versionCode = 310') == s.count('versionName = "0.25.264"') == 1
+          p.write_text(s.replace('versionCode = 310', 'versionCode = 324')
+                        .replace('versionName = "0.25.264"', 'versionName = "0.25.278"'))
+          PY
+          gradle --no-daemon -p android-prototype -Pandroid.builder.sdkDownload=false :app:assembleDebug
+          cp android-prototype/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/$APK"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$RUNNER_TEMP/$APK" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          "${signer%/*}/aapt" dump badging "$RUNNER_TEMP/$APK" | grep -F "package: name='com.roadprints.capture' versionCode='324' versionName='0.25.278'"
+          python3 - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          def digest(stream):
+              total = hashlib.sha256()
+              while chunk := stream.read(1024 * 1024):
+                  total.update(chunk)
+              return total.digest()
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          with zipfile.ZipFile(temp / 'installed-314.apk') as old, zipfile.ZipFile(temp / os.environ['APK']) as new:
+              for asset in os.environ['REFERENCE_ASSETS'].split():
+                  with old.open('assets/' + asset) as a, new.open('assets/' + asset) as b:
+                      assert digest(a) == digest(b), asset
+          PY
+          (cd "$RUNNER_TEMP" && sha256sum "$APK" > "$APK.sha256")
+      - name: Verify identity against installed release and immutable source
+        run: |
+          set -euo pipefail
+          git diff --exit-code 04d4302491e27dc48f2d8cbbd58d49944fb93f36 HEAD -- android-prototype
+          gh release download roadprints-0.25.276-322 --pattern Roadprints-0.25.276-322.apk --output "$RUNNER_TEMP/322.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/322.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/322.apk" | grep -F "versionCode='322'"
+          cat "$RUNNER_TEMP/$APK.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-322-recovery-324
+          retention-days: 14
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/Roadprints-0.25.278-324.apk
+            ${{ runner.temp }}/Roadprints-0.25.278-324.apk.sha256
+      - name: Rehearse in-place replacement on disposable AOSP emulator
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image="system-images;android-35;default;x86_64"
+          sdkmanager --install emulator "$image" >/dev/null
+          echo no | avdmanager create avd -n rehearsal -k "$image" --force
+          sudo chmod 666 /dev/kvm
+          emulator -avd rehearsal -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -partition-size 4096 >"$RUNNER_TEMP/boot.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$pid" || { tail -20 "$RUNNER_TEMP/boot.log"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 2
+          done
+          pkg=com.roadprints.capture
+          adb install "$RUNNER_TEMP/322.apk"
+          adb shell run-as "$pkg" mkdir -p files shared_prefs
+          printf '%s' '{"journey_id":"existing","journey_corrections":{"removed_matched_segments":[1]}}' | adb shell -T "run-as $pkg sh -c 'cat > files/journey_existing.json'"
+          printf '%s' '{"journey_id":"new","mode":"walking","revision":1}' | adb shell -T "run-as $pkg sh -c 'cat > files/journey_new.json'"
+          printf '%s' '<map><boolean name="sentinel" value="true"/></map>' | adb shell -T "run-as $pkg sh -c 'cat > shared_prefs/rehearsal.xml'"
+          snapshot() {
+            adb shell run-as "$pkg" sha256sum files/journey_existing.json files/journey_new.json shared_prefs/rehearsal.xml
+          }
+          snapshot > "$RUNNER_TEMP/before"
+          test "$(wc -l < "$RUNNER_TEMP/before")" = 3
+          adb install -r "$RUNNER_TEMP/$APK"
+          snapshot > "$RUNNER_TEMP/after"
+          diff -u "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+          adb shell dumpsys package "$pkg" | grep 'versionCode=324 '
+          echo 'PASS 322 -> 324 in place, three synthetic files byte-identical. No candidate tested.'
