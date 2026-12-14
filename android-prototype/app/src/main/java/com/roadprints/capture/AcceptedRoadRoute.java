@@ -57,6 +57,11 @@ final class AcceptedRoadRoute {
     }
 
     static Projection project(RoadReference reference, JSONObject journey) throws IOException, JSONException {
+        return project(reference,journey,false);
+    }
+
+    static Projection project(RoadReference reference, JSONObject journey, boolean partitionFoot)
+            throws IOException, JSONException {
         JSONObject result = journey.optJSONObject("processing_result");
         if (result == null || !"complete".equals(journey.optString("processing_status"))
                 || !eligibleMode(journey.optString("mode"))
@@ -143,6 +148,16 @@ final class AcceptedRoadRoute {
                             excludedMm += Math.round(length * (alignment.end() - alignment.start()));
                         } else {
                             retainSection(majorSections, edge, span.interval(), denied);
+                        }
+                        // For map preparation these intervals are owned by the
+                        // major-road / pedestrian decision. Never present them
+                        // again as unidentified strokes to a proximity filter.
+                        if(partitionFoot) {
+                            double start=alignment.start();
+                            if((start-cursor)*length>1)
+                                current=addFragment(current,point(a,b,cursor),point(a,b,start));
+                            current=endFragment(residual,current);
+                            cursor=Math.max(cursor,alignment.end());
                         }
                         continue;
                     }
