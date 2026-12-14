@@ -70,6 +70,7 @@ jobs:
                       shutil.copyfileobj(inp, out)
           PY
       - name: Build and verify same-signer integrated APK
+        id: package
         env:
           ROADPRINTS_DEBUG_KEYSTORE_B64: ${{ secrets.ROADPRINTS_DEBUG_KEYSTORE_B64 }}
           ROADPRINTS_DEBUG_STORE_PASSWORD: ${{ secrets.ROADPRINTS_DEBUG_STORE_PASSWORD }}
@@ -128,9 +129,24 @@ jobs:
           - SHA-256: $(cut -d' ' -f1 "$RUNNER_TEMP/$APK.sha256")
           - Full archive acceptance on the owner’s Pixel 10 is pending.
           NOTES
-          gh release create "$TAG" "$RUNNER_TEMP/$APK" "$RUNNER_TEMP/$APK.sha256" \
-            --target "$GITHUB_SHA" --prerelease --latest=false \
+          # Publish a lightweight tag only at this verified branch head. Never move an existing tag.
+          if ! git ls-remote --exit-code origin "refs/tags/$TAG" > /dev/null; then
+            git push origin "$GITHUB_SHA:refs/tags/$TAG"
+          fi
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$GITHUB_SHA"
+          gh release create "$TAG" --verify-tag "$RUNNER_TEMP/$APK" "$RUNNER_TEMP/$APK.sha256" \
+            --prerelease --latest=false \
             --title "Roadprints 0.25.271 (317) — Map loading recovery" --notes-file "$RUNNER_TEMP/317-release.md"
           url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq ".assets[] | select(.name==\"$APK\" and .state==\"uploaded\") | .browser_download_url")
           test "$url" = "https://github.com/$GH_REPO/releases/download/$TAG/$APK"
           printf 'Direct owner APK: %s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain verified package if release publication fails
+        if: failure() && steps.package.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Roadprints-317-owner
+          compression-level: 0
+          retention-days: 5
+          path: |
+            ${{ runner.temp }}/Roadprints-0.25.271-317.apk
+            ${{ runner.temp }}/Roadprints-0.25.271-317.apk.sha256
