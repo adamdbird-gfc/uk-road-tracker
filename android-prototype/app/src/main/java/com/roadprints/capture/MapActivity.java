@@ -1052,6 +1052,11 @@ public class MapActivity extends Activity {
                             + " extra_a_covered=" + mapRoutes.extraCovered.sections
                         + " extra_a_remaining=" + mapRoutes.extraRemaining.sections
                         + " extra_a_edges=" + (mapRoutes.extraCovered.edges() + mapRoutes.extraRemaining.edges())
+                        + " extra_a_covered_held=" + mapRoutes.extraCovered.held
+                        + " extra_a_remaining_held=" + mapRoutes.extraRemaining.held
+                        + " extra_a_covered_edges=" + mapRoutes.extraCovered.edges()
+                        + " extra_a_remaining_edges=" + mapRoutes.extraRemaining.edges()
+                        + " extra_a_bytes=" + (mapRoutes.extraCovered.coordinateBytes() + mapRoutes.extraRemaining.coordinateBytes())
                         + " extra_a_held=" + (mapRoutes.extraCovered.held + mapRoutes.extraRemaining.held)
                         + " cumulative_minor=" + mapRoutes.localRoadLines.size()
                             + " international_lines=" + mapRoutes.sections.size()
@@ -3555,8 +3560,10 @@ public class MapActivity extends Activity {
      * explicitly, even when motorway/A-road reference geometry is visible.
      */
     static String overviewCoverageMessage(MapRoutes routes, boolean allJourneys) {
-        if (routes.extraCovered.held + routes.extraRemaining.held > 0)
-            return "A-road display incomplete · some sections could not be shown. See diagnostics.";
+        if (routes.extraCovered.held > 0)
+            return "Some explored A-road sections could not be shown. See diagnostics.";
+        if (routes.extraRemaining.held > 0)
+            return "Some unexplored A-road sections could not be shown. See diagnostics.";
         if (routes.footFallbackIncomplete)
             return "Walking and running pathway display is partial · saved journeys and verified canonical coverage are preserved.";
         if (routes.internationalCoverageIncomplete)
