@@ -106,7 +106,68 @@ final class LocalRoadCoverage implements AutoCloseable {
         return reference.statistics();
     }
 
+    // Reuse the exact same validated projection on a deferred read. Do not
+    // re-run attribution, charge the interval budget or add coverage twice.
+    Prepared cachedFoot(File source,String token) throws Exception {
+        if(!token.equals(JourneyStore.fileToken(source))) return null;
+        JSONObject row=cache.getRoad(source, ignored -> null, true);
+        return row==null || !row.has("spans") ? null : decodePrepared(row,true);
+    }
+
+    private static Prepared decodePrepared(JSONObject row,boolean onFoot) throws Exception {
+        JSONArray residual = row.getJSONArray("residual");
+        Map<Edge, List<Interval>> result = new LinkedHashMap<>();
+        JSONArray spans = row.getJSONArray("spans");
+        int count = row.getInt("intervals");
+        if (count < 0 || count > MAX_INTERVALS_PER_JOURNEY)
+            throw new IllegalArgumentException("Invalid local-road interval count");
+        int decodedCount = 0;
+        for (int i = 0; i < spans.length(); i++) {
+            JSONArray span = spans.getJSONArray(i);
+            long way = span.getLong(0), from = span.getLong(1), to = span.getLong(2);
+            Point a = RoadReference.point(span.getDouble(4), span.getDouble(5));
+            Point b = RoadReference.point(span.getDouble(6), span.getDouble(7));
+            Edge edge = new Edge(way, from, to, span.getString(3), a, b, 0, true,
+                    span.getInt(8), -1, cachedRoadRef(span), cachedFootOnly(span));
+            List<Interval> intervals = decodeCachedIntervals(span, edge.mm);
+            if (result.put(edge, intervals) != null)
+                throw new IllegalArgumentException("Duplicate cached local-road section");
+            decodedCount += intervals.size();
+        }
+        if (decodedCount != count)
+            throw new IllegalArgumentException("Invalid cached local-road interval total");
+        JSONArray retainedMajor = onFoot ? row.optJSONArray("majorSpans") : null;
+        int majorCount = onFoot ? row.optInt("majorIntervals", 0) : 0;
+        if (majorCount < 0 || majorCount > MAX_INTERVALS_PER_JOURNEY
+                || (retainedMajor == null && majorCount != 0))
+            throw new IllegalArgumentException("Invalid major-road attribution count");
+        Map<Edge, List<Interval>> majorResult = new LinkedHashMap<>();
+        if (retainedMajor != null) {
+            int validated = 0;
+            for (int i = 0; i < retainedMajor.length(); i++) {
+                JSONArray span = retainedMajor.getJSONArray(i);
+                int sectionMm = span.getInt(8);
+                long way = span.getLong(0), from = span.getLong(1), to = span.getLong(2);
+                Edge edge = new Edge(way, from, to, span.getString(3),
+                        RoadReference.point(span.getDouble(4), span.getDouble(5)),
+                        RoadReference.point(span.getDouble(6), span.getDouble(7)),
+                        0, false, sectionMm, -1, cachedRoadRef(span), cachedFootOnly(span));
+                List<Interval> intervals = decodeCachedIntervals(span, sectionMm);
+                if (majorResult.put(edge, intervals) != null)
+                    throw new IllegalArgumentException("Duplicate accepted major-road section");
+                validated += intervals.size();
+            }
+            if (validated != majorCount)
+                throw new IllegalArgumentException("Invalid major-road interval total");
+        }
+        return new Prepared(result,majorResult,residual);
+    }
+
     Prepared contribution(MapJourneyStore.Record record) {
+        return contribution(record,null,"");
+    }
+
+    Prepared contribution(MapJourneyStore.Record record,FootReferenceResidual foot,String id) {
         if (!AcceptedRoadRoute.eligibleMode(record.header.optString("mode"))) return null;
         String phase = "read_or_compute";
         try {
@@ -150,31 +211,13 @@ final class LocalRoadCoverage implements AutoCloseable {
                 return null;
             }
             phase = "decode_contribution";
-            JSONArray residual = row.getJSONArray("residual");
-            Map<Edge, List<Interval>> result = new LinkedHashMap<>();
-            JSONArray spans = row.getJSONArray("spans");
-            int count = row.getInt("intervals");
-            if (count < 0 || count > MAX_INTERVALS_PER_JOURNEY)
-                throw new IllegalArgumentException("Invalid local-road interval count");
-            if (intervalCount + count > MAX_CONTRIBUTION_INTERVALS) {
+            if ((long)intervalCount + row.getInt("intervals") > MAX_CONTRIBUTION_INTERVALS) {
                 overBudget++;
                 return null;
             }
-            int decodedCount = 0;
-            for (int i = 0; i < spans.length(); i++) {
-                JSONArray span = spans.getJSONArray(i);
-                long way = span.getLong(0), from = span.getLong(1), to = span.getLong(2);
-                Point a = RoadReference.point(span.getDouble(4), span.getDouble(5));
-                Point b = RoadReference.point(span.getDouble(6), span.getDouble(7));
-                Edge edge = new Edge(way, from, to, span.getString(3), a, b, 0, true,
-                        span.getInt(8), -1, cachedRoadRef(span), cachedFootOnly(span));
-                List<Interval> intervals = decodeCachedIntervals(span, edge.mm);
-                if (result.put(edge, intervals) != null)
-                    throw new IllegalArgumentException("Duplicate cached local-road section");
-                decodedCount += intervals.size();
-            }
-            if (decodedCount != count)
-                throw new IllegalArgumentException("Invalid cached local-road interval total");
+            Prepared prepared=decodePrepared(row,onFoot);
+            JSONArray residual=prepared.residual();
+            int majorCount=onFoot ? row.optInt("majorIntervals",0) : 0;
             long unresolved = row.getLong("unresolvedMm"), excluded = row.getLong("excludedMm");
             if (unresolved < 0 || excluded < 0)
                 throw new IllegalArgumentException("Invalid cached local-road distance");
@@ -182,30 +225,6 @@ final class LocalRoadCoverage implements AutoCloseable {
             excludedMm += excluded;
             long major = row.optLong("majorOrOtherMm", 0);
             majorOrOtherMm += major;
-            JSONArray retainedMajor = onFoot ? row.optJSONArray("majorSpans") : null;
-            int majorCount = onFoot ? row.optInt("majorIntervals", 0) : 0;
-            if (majorCount < 0 || majorCount > MAX_INTERVALS_PER_JOURNEY
-                    || (retainedMajor == null && majorCount != 0))
-                throw new IllegalArgumentException("Invalid major-road attribution count");
-            Map<Edge, List<Interval>> majorResult = new LinkedHashMap<>();
-            if (retainedMajor != null) {
-                int validated = 0;
-                for (int i = 0; i < retainedMajor.length(); i++) {
-                    JSONArray span = retainedMajor.getJSONArray(i);
-                    int sectionMm = span.getInt(8);
-                    long way = span.getLong(0), from = span.getLong(1), to = span.getLong(2);
-                    Edge edge = new Edge(way, from, to, span.getString(3),
-                            RoadReference.point(span.getDouble(4), span.getDouble(5)),
-                            RoadReference.point(span.getDouble(6), span.getDouble(7)),
-                            0, false, sectionMm, -1, cachedRoadRef(span), cachedFootOnly(span));
-                    List<Interval> intervals = decodeCachedIntervals(span, sectionMm);
-                    if (majorResult.put(edge, intervals) != null)
-                        throw new IllegalArgumentException("Duplicate accepted major-road section");
-                    validated += intervals.size();
-                }
-                if (validated != majorCount)
-                    throw new IllegalArgumentException("Invalid major-road interval total");
-            }
             if (onFoot) {
                 footUnresolvedMm += unresolved;
                 footMajorOrOtherMm += major;
@@ -228,7 +247,9 @@ final class LocalRoadCoverage implements AutoCloseable {
             }
             if (reusedRow) reused++;
             else calculated++;
-            return new Prepared(result, majorResult, residual);
+            if(onFoot && foot!=null && !id.isEmpty() && !prepared.majorSpans().isEmpty())
+                foot.prepare(record.source,record.token,id,prepared,true);
+            return prepared;
         } catch (CancellationException cancelled) {
             throw cancelled;
         } catch (Exception unavailable) {
@@ -316,7 +337,8 @@ final class LocalRoadCoverage implements AutoCloseable {
         }
         AcceptedRoadRoute.Projection projection;
         try {
-            projection = AcceptedRoadRoute.project(reference, journey);
+            projection = AcceptedRoadRoute.project(reference, journey,
+                    JourneyFilters.isFootMode(journey.optString("mode")));
         } catch (IllegalArgumentException limit) {
             if ("Matched route exceeds per-journey interval limit".equals(limit.getMessage())
                     || "Accepted route exceeds interval limit".equals(limit.getMessage()))
