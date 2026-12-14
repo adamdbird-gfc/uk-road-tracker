@@ -41,7 +41,7 @@ final class FootReferenceResidual implements AutoCloseable {
     long uniqueMm;
 
     FootReferenceResidual(android.content.Context context, String version) {
-        cache = new CompactJourneyCache(context, "foot-link-v2-" + version);
+        cache = new CompactJourneyCache(context, "foot-plan-v3-" + version);
     }
     public void close() { cache.close(); }
 
@@ -50,20 +50,43 @@ final class FootReferenceResidual implements AutoCloseable {
         return rt.maxMemory()-rt.totalMemory()+rt.freeMemory() >= 40L*1024*1024;
     }
 
-    void add(File file, String token, String id, LocalRoadCoverage.Prepared coverage) {
+    private record Pending(File source,String token,String id) {}
+    private final ArrayDeque<Pending> pending=new ArrayDeque<>();
+    int deferred,resumed,unproven,workHolds;
+
+    // Queue only file identities, never a journey, edge map or decoded GPS.
+    // No null/deferred decision is committed to the deterministic plan cache.
+    void finishDeferred(LocalRoadCoverage local) {
+        while(!pending.isEmpty()) {
+            if(Thread.currentThread().isInterrupted()) throw new CancellationException();
+            Pending next=pending.removeFirst();
+            if(!available()) { heapHolds++; held++; continue; }
+            try {
+                LocalRoadCoverage.Prepared c=local.cachedFoot(next.source,next.token);
+                if(c==null) { held++; changed++; continue; }
+                int before=held;
+                prepare(next.source,next.token,next.id,c,false);
+                if(before==held) resumed++;
+            } catch(CancellationException cancelled) { throw cancelled; }
+            catch(Exception ex) { held++; errors++; }
+        }
+    }
+
+    private static final class LowMemory extends RuntimeException {}
+    void prepare(File file,String token,String id,LocalRoadCoverage.Prepared coverage,boolean canQueue) {
         try {
             if (!hasAnchor(coverage)) { skipped++; return; }
             if (!token.equals(JourneyStore.fileToken(file))) { changed++; held++; return; }
             JSONObject row = cache.get(file, source -> {
                 if (source.length()>4L*1024*1024) { largeFiles++; return null; }
-                if (!available()) { heapHolds++; return null; }
+                if (!available()) throw new LowMemory();
                 reads++;
                 return new JSONObject().put("ids", new JSONArray(select(read(source), coverage)));
             });
             if (row == null) { held++; return; }
             if (!token.equals(JourneyStore.fileToken(file))) { changed++; held++; return; }
             JSONArray ids = row.getJSONArray("ids");
-            if (ids.length()==0) return;
+            if (ids.length()==0) { unproven++; return; }
             Set<String> wanted = new HashSet<>();
             for (int i=0;i<ids.length();i++) wanted.add(ids.getString(i));
             List<Edge> accepted = new ArrayList<>();
@@ -81,7 +104,13 @@ final class FootReferenceResidual implements AutoCloseable {
                 history.computeIfAbsent(e, k->new LinkedHashMap<>()).put(id,new int[]{0,e.mm});
                 count++;
             }
-        } catch (CancellationException cancelled) { throw cancelled; }
+        } catch (LowMemory low) {
+            if(canQueue && pending.size()<256) {
+                pending.addLast(new Pending(file,token,id));
+                deferred++;
+            } else { held++; heapHolds++; }
+        } catch(Budget budget) { held++; workHolds++; }
+        catch (CancellationException cancelled) { throw cancelled; }
         catch (Exception unavailable) { errors++; held++; }
     }
 
@@ -129,7 +158,7 @@ final class FootReferenceResidual implements AutoCloseable {
         if (t==null || !ref.optString("source_key").startsWith("osm_")) return false;
         String kind=ref.optString("reference_kind");
         if (!kind.equals(t.optString("highway")) ||
-                !Set.of("path","footway","pedestrian","steps","cycleway","service","track","bridleway").contains(kind))
+                !("unclassified".equals(kind) && "yes".equals(t.optString("foot"))) && !Set.of("path","footway","pedestrian","steps","cycleway","service","track","bridleway").contains(kind))
             return false;
         for (String key : List.of("access","foot"))
             if (t.has(key) && !Set.of("yes","designated","permissive","official").contains(t.optString(key)))
@@ -192,52 +221,121 @@ final class FootReferenceResidual implements AutoCloseable {
         if(lines.size()!=1 || r.getJSONObject("geojson").getJSONArray("features").length()!=1) return result;
         JSONArray line=lines.get(0),refs=ev.getJSONArray("references"),spans=ev.getJSONArray("spans");
         Map<Long,List<Edge>> byWay=new HashMap<>();
+        // The accepted intervals own eligibility. A partial interval can
+        // witness a turn, never authorise the rest of its edge.
         for(var item:coverage.majorSpans().entrySet()) {
             Edge e=item.getKey();
-            if(complete(e,item.getValue())) byWay.computeIfAbsent(e.way,k->new ArrayList<>()).add(e);
+            if(!e.eligible && e.roadRef.isEmpty() && e.mm>0 && !item.getValue().isEmpty())
+                byWay.computeIfAbsent(e.way,k->new ArrayList<>()).add(e);
         }
-        long[] ways=new long[spans.length()];
-        boolean[] candidate=new boolean[ways.length];
-        int[] starts=new int[ways.length+1];
-        for(int i=0;i<ways.length;i++) {
+        if (byWay.isEmpty()) return result;
+        int n=line.length()-1;
+        if(n<=0) return result;
+        if(n>16384) throw new Budget();
+        long[] ways=new long[n];
+        Candidate[] legs=new Candidate[n];
+        boolean[] full=new boolean[n];
+        int pos=0,work=0;
+        for(int i=0;i<spans.length();i++) {
             JSONArray span=spans.getJSONArray(i);
-            if(span.getInt(0)!=starts[i] || span.getInt(1)<=starts[i] || span.getInt(1)>=line.length()) return result;
-            starts[i+1]=span.getInt(1);
+            int end=span.getInt(1);
+            if(span.getInt(0)!=pos || end<=pos || end>n) return result;
             JSONObject ref=refs.getJSONObject(span.getInt(2));
-            ways[i]=Long.parseLong(ref.getString("source_feature_id"));
-            candidate[i]=byWay.containsKey(ways[i]) && permitted(ref);
-        }
-        if(starts[ways.length]!=line.length()-1) return result;
-        Motion motion=new Motion(gps);
-        for(int i=0;i<ways.length;) {
-            if(!candidate[i]) {i++;continue;}
-            int first=i;
-            while(i<ways.length && candidate[i]) i++;
-            if(first==0 || i==ways.length) continue;
-            Candidate previous=null;
-            Set<String> ids=new LinkedHashSet<>();
-            boolean valid=true;
-            for(int s=first;s<i && valid;s++) {
-                for(int k=starts[s];k<starts[s+1];k++) {
-                    Point a=point(line.getJSONArray(k)),b=point(line.getJSONArray(k+1));
-                    Candidate c=leg(byWay.get(ways[s]),a,b);
-                    if(c==null) { valid=false; break; }
-                    if(previous==null || !previous.edge().equals(c.edge())) {
-                        if(!ids.add(c.edge().id()) || (previous!=null && !previous.joins(c))
-                                || (previous==null && (!anchor(coverage.spans(),ways[first-1],c.edge().endpoint(c.entry()))
-                                || Math.min(c.entry(),1-c.entry())*c.edge().length>.01))) {valid=false;break;}
-                    } else if((previous.exit()-previous.entry())*(c.exit()-c.entry())<=0
-                            || Math.abs(previous.exit()-c.entry())*c.edge().length>.01) {valid=false;break;}
-                    previous=c;
+            long way=Long.parseLong(ref.getString("source_feature_id"));
+            List<Edge> edges=byWay.get(way);
+            boolean allowed=edges!=null && permitted(ref);
+            for(;pos<end;pos++) {
+                ways[pos]=way;
+                if(!allowed) continue;
+                if((work+=edges.size())>500000) throw new Budget();
+                Candidate c=leg(edges,point(line.getJSONArray(pos)),point(line.getJSONArray(pos+1)));
+                if(c==null) continue;
+                Interval used=c.span().interval();
+                List<Interval> accepted=coverage.majorSpans().get(c.edge());
+                for(Interval item:accepted) {
+                    if(item.start()<=used.start() && item.end()>=used.end()) {
+                        legs[pos]=c;
+                        full[pos]=complete(c.edge(),accepted);
+                        break;
+                    }
                 }
             }
-            if(valid && previous!=null && Math.min(previous.exit(),1-previous.exit())*previous.edge().length<=.01
-                    && anchor(coverage.spans(),ways[i],previous.edge().endpoint(previous.exit()))
-                    && (motion.supports(line,starts[first],starts[i])
-                    || motion.through(line,starts[first-1],starts[first],starts[i],starts[i+1]))) result.addAll(ids);
+        }
+        if(pos!=n) return result;
+        Motion motion=new Motion(gps);
+        Map<Long,List<Edge>> localWays=new HashMap<>();
+        for(Edge e:coverage.spans().keySet())
+            localWays.computeIfAbsent(e.way,k->new ArrayList<>()).add(e);
+        // Split at a direction change, unsupported leg or disconnected node.
+        // Never join over that boundary, even when both sides pass.
+        for(int lo=0;lo<n;) {
+            if(!full[lo]) {lo++;continue;}
+            int hi=lo+1;
+            while(hi<n && full[hi] && continuous(legs[hi-1],legs[hi])) hi++;
+            Candidate first=legs[lo],last=legs[hi-1];
+            if(lo>0 && hi<n && atNode(first,first.entry()) && atNode(last,last.exit())) {
+                boolean in=anchor(coverage.spans(),ways[lo-1],first.edge().endpoint(first.entry()));
+                boolean out=anchor(coverage.spans(),ways[hi],last.edge().endpoint(last.exit()));
+                if(in || out) {
+                    // A partial continuation must be physically adjacent, accepted,
+                    // and observed beyond the junction. It is never drawn here.
+                    int left=lo,right=hi;
+                    if(!in) {
+                        while(left>0 && !full[left-1] && legs[left-1]!=null &&
+                                continuous(legs[left-1],legs[left])) left--;
+                    } else left=context(localWays,coverage.spans(),line,ways,lo,-1);
+                    if(!out) {
+                        while(right<n && !full[right] && legs[right]!=null &&
+                                continuous(legs[right-1],legs[right])) right++;
+                    } else right=context(localWays,coverage.spans(),line,ways,hi,1);
+                    if((in && out && motion.supports(line,lo,hi)) ||
+                            (left<lo && right>hi &&
+                            motion.through(line,left,lo,hi,right,!in,!out))) {
+                        for(int k=lo;k<hi;k++) result.add(legs[k].edge().id());
+                    }
+                }
+            }
+            lo=hi;
         }
         return result;
     }
+
+    private static boolean atNode(Candidate c,double t) {
+        return Math.min(t,1-t)*c.edge().length<=.01;
+    }
+
+    private static boolean continuous(Candidate a,Candidate b) {
+        if(!a.edge().equals(b.edge())) return a.joins(b) && atNode(a,a.exit()) && atNode(b,b.entry());
+        return (a.exit()-a.entry())*(b.exit()-b.entry())>0
+                && Math.abs(a.exit()-b.entry())*a.edge().length<=.01;
+    }
+
+    // Include contiguous local approach geometry across arbitrary OSM way
+    // boundaries. Context never becomes a claim or an extra line.
+    private static int context(Map<Long,List<Edge>> localWays,Map<Edge,List<Interval>> local,JSONArray line,long[] ways,
+                               int start,int direction) throws Exception {
+        int i=start;
+        Candidate prior=null;
+        while(i+direction>=0 && i+direction<=ways.length && Math.abs(i-start)<128) {
+            int k=Math.min(i,i+direction);
+            Point a=point(line.getJSONArray(i)),b=point(line.getJSONArray(i+direction));
+            Candidate hit=null;
+            for(Edge e:localWays.getOrDefault(ways[k],List.of())) {
+                Candidate c=project(e,a,b.minus(a),b.minus(a).length(),.08);
+                if(c==null || !c.hasPositiveInterval() || c.start()>.00001 || c.end()<.99999) continue;
+                Interval used=c.span().interval();
+                for(Interval v:local.get(e)) if(v.start()<=used.start() && v.end()>=used.end()) {
+                    if(hit!=null) return i;
+                    hit=c;
+                }
+            }
+            if(hit==null || (prior!=null && !continuous(prior,hit))) break;
+            prior=hit;
+            i+=direction;
+        }
+        return i;
+    }
+    static final class Budget extends RuntimeException {}
 
     // Same maximum accuracy, inter-fix gap, step and direction as canonical
     // fix validation. There is no minimum route length, dwell or step size.
@@ -251,8 +349,11 @@ final class FootReferenceResidual implements AutoCloseable {
         // onto the saved line. Include the adjacent matched ways so a bend
         // between two fixes does not require a fix exactly at the junction.
         boolean through(JSONArray line,int left,int lo,int hi,int right) throws Exception {
+            return through(line,left,lo,hi,right,false,false);
+        }
+        boolean through(JSONArray line,int left,int lo,int hi,int right,boolean partialIn,boolean partialOut) throws Exception {
             int n=right-left+1;
-            if(n>4096 || n* (long)gps.length()>500000-routeWork) return false;
+            if(n>4096 || n* (long)gps.length()>500000-routeWork) throw new Budget();
             routeWork+=n*gps.length();
             double x0=line.getJSONArray(lo).getDouble(0), y0=line.getJSONArray(lo).getDouble(1);
             double scale=111195*Math.cos(Math.toRadians(y0));
@@ -266,7 +367,7 @@ final class FootReferenceResidual implements AutoCloseable {
             double entry=s[lo-left], exit=s[hi-left];
             if(!(exit>entry)) return false;
             boolean active=false;
-            int inside=0;
+            int inside=0,samples=0; double totalError=0; boolean departed=false;
             long time=0;
             double last=0,px=0,py=0,accuracy=0,error2=0;
             for(int j=0;j<gps.length();j++) {
@@ -286,22 +387,24 @@ final class FootReferenceResidual implements AutoCloseable {
                     if(d<best) {best=d;position=s[i-1]+t*(s[i]-s[i-1]);}
                 }
                 if(!(best<=144)) {active=false;continue;}
-                if(position<=entry) {
-                    active=best<=25; inside=0; error2=0;
+                if(position<=entry && best<=25 && (!partialIn || entry-position>=a)) {
+                    active=true; inside=0; error2=0; departed=false;
+                    samples=1; totalError=best;
                 } else if(active) {
                     double step=Math.hypot(fx-px,fy-py);
                     double advance=position-last;
-                    // A return, implausible detour or discontinuity breaks
-                    // the witness. Never interpolate a missing part of a route.
                     if(!(step>0) || step>130 || advance < -Math.max(accuracy,a)
-                            || advance-step>accuracy+a+5) {active=false;continue;}
+                            || advance-step>accuracy+a+5 || (departed && position<exit)
+                            || (inside>0 && position<=entry)) {active=false;continue;}
+                    samples++; totalError+=best;
                     if(position>=exit) {
-                        // Require independent support inside the link, not
-                        // merely two nearby anchors. Bound persistent bias by
-                        // the same five-metre radius as canonical alignment.
-                        if(inside>0 && error2<=25*inside && best<=25) return true;
-                        active=false;
-                    } else {
+                        // Both anchors and the traversal must be supported. A
+                        // noisy intermediate fix cannot reset an entire approach.
+                        if(inside>0 && error2<=25*inside && best<=25 && totalError<=25*samples
+                                && (!partialOut || position-exit>=a)) return true;
+                        if(inside==0 || advance<0) active=false;
+                        departed=true;
+                    } else if(position>entry) {
                         inside++;
                         error2+=best;
                     }
@@ -325,7 +428,7 @@ final class FootReferenceResidual implements AutoCloseable {
                     double y=a.getDouble(1)+(b.getDouble(1)-a.getDouble(1))*q/n;
                     boolean found=false;
                     for(int j=cursor;j+1<gps.length();j++) {
-                        if(++work>500000) throw new IllegalArgumentException("foot evidence work budget");
+                        if(++work>500000) throw new Budget();
                         JSONArray u=gps.getJSONArray(j),v=gps.getJSONArray(j+1);
                         long elapsed=v.getLong(3)-u.getLong(3);
                         double accuracy=Math.max(u.getDouble(2),v.getDouble(2));
