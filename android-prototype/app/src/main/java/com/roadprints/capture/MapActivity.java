@@ -94,11 +94,12 @@ public class MapActivity extends Activity {
     private long mapStartedAt;
     private volatile String mapLoadStage = "idle";
     private volatile long mapStageStartedAt;
-    // Updated by the Map worker; consulted only when the 120-second deadline fires.
-    private volatile long mapLastArchiveProgressAt;
+    private volatile MapScanDeadline scanDeadline = new MapScanDeadline();
     private View mapRecovery;
     static final long MAP_TIMEOUT_MS = 120_000; // Initial hard limit unless useful archive work is advancing.
-    static final long MAP_PROGRESS_GRACE_MS = 60_000;
+    static final long MAP_PROGRESS_GRACE_MS = MapScanDeadline.WINDOW_MS;
+    // Compatibility for callers checking one window. Each new window now
+    // requires another completed record in MapScanDeadline.
     static boolean allowMapProgressGrace(String phase, long progressAgeMs, boolean alreadyExtended) {
         return !alreadyExtended && "journey_records_scanning".equals(phase)
                 && progressAgeMs >= 0 && progressAgeMs <= 15_000;
@@ -664,7 +665,8 @@ public class MapActivity extends Activity {
         PerformanceDiagnostics.timing("map_timeout_stage",
                 android.os.SystemClock.elapsedRealtime() - mapStageStartedAt,
                 "phase=" + mapLoadStage + " total_ms="
-                        + (android.os.SystemClock.elapsedRealtime() - mapStartedAt));
+                        + (android.os.SystemClock.elapsedRealtime() - mapStartedAt)
+                        + " completed=" + scanDeadline.completed() + " build=" + BuildConfig.VERSION_CODE);
         mapLoadGeneration++;cancelMapWork();clearProgressivePreview();hideMapLoading();mapLoadFailed=true;
         mapSubtitle.setText(message);mapSubtitle.setOnClickListener(v->retryMap());
         setMapReady(false);showMapRecovery(true);
@@ -743,7 +745,8 @@ public class MapActivity extends Activity {
                         + " reuse=" + (cached != null));
         mapLoadStage="request";
         mapStageStartedAt=mapStartedAt;
-        mapLastArchiveProgressAt=0;
+        final MapScanDeadline deadline = new MapScanDeadline();
+        scanDeadline = deadline;
         loadingMapRevision = revision;
         if (cached != null) {
             PerformanceDiagnostics.timing("map_navigation", 0, "source=process_snapshot");
@@ -767,18 +770,16 @@ public class MapActivity extends Activity {
             preview.clearProgressiveLocalRoadLayers();
             preview.restoreCameraState(-3.5d, 54.5d, 5.0d);
         }
-        mapDeadline=()->{
-            long now = android.os.SystemClock.elapsedRealtime();
-            long age = mapLastArchiveProgressAt == 0 ? Long.MAX_VALUE : now - mapLastArchiveProgressAt;
-            if (generation == mapLoadGeneration && allowMapProgressGrace(mapLoadStage, age, false)) {
-                PerformanceDiagnostics.timing("map_deadline_progress_grace", 0,
-                        "phase=" + mapLoadStage + " progress_age_ms=" + age
-                                + " extra_ms=" + MAP_PROGRESS_GRACE_MS);
-                mapDeadline = () -> mapFailure(generation,
-                        "Loading took too long. Retry or Reset your filters.");
-                mainHandler.postDelayed(mapDeadline, MAP_PROGRESS_GRACE_MS);
-            } else {
-                mapFailure(generation,"Loading took too long. Retry or Reset your filters.");
+        mapDeadline = new Runnable() {
+            @Override public void run() {
+                if (generation != mapLoadGeneration || mapDeadline != this || isDestroyed() || isFinishing()) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                long delay = deadline.nextDelay(mapStartedAt, now);
+                PerformanceDiagnostics.timing("map_deadline_check", now - mapStartedAt,
+                        "phase=" + mapLoadStage + " completed=" + deadline.completed()
+                                + " build=" + BuildConfig.VERSION_CODE + " scan_finished=" + deadline.finished() + " extra_ms=" + delay);
+                if (delay > 0) mainHandler.postDelayed(this, delay);
+                else mapFailure(generation, "Loading took too long. Retry or Reset your filters.");
             }
         };
         mainHandler.postDelayed(mapDeadline,MAP_TIMEOUT_MS);
@@ -1367,6 +1368,7 @@ public class MapActivity extends Activity {
     }
 
     private MapRoutes readMapRoutes(JourneyFilters selection, java.time.LocalDate today, java.time.ZoneId zone) throws Exception {
+        final MapScanDeadline progress = scanDeadline;
         MapRoutes output = new MapRoutes();
         long initialiseStarted=System.nanoTime();
         long motorwayStarted = android.os.SystemClock.elapsedRealtime();
@@ -1439,9 +1441,8 @@ public class MapActivity extends Activity {
                 publishProgressiveChangedRoads(local, counts[0] - 1,
                         scanPreviewGeneration, scanPreviewRevision);
             }
-            // A slow valid contribution is not a stalled worker. A fresh scan
-            // heartbeat earns at most one bounded 60-second completion window.
-            mapLastArchiveProgressAt = android.os.SystemClock.elapsedRealtime();
+            // Entering record N proves N-1 returned, including filtered records.
+            progress.record(counts[0] - 1, android.os.SystemClock.elapsedRealtime(), false);
             // Report bounded progress without persisting IDs, route coordinates or
             // titles. Detect a single expensive journey without treating it as
             // evidence of faulty matching.
@@ -1452,7 +1453,15 @@ public class MapActivity extends Activity {
                         progressAt - archiveScanStarted,
                         "processed=" + counts[0] + " local_calculated=" + (local == null ? 0 : local.calculated)
                                 + " local_reused=" + (local == null ? 0 : local.reused)
-                                + " local_held=" + (local == null ? 0 : local.held));
+                                + " local_held=" + (local == null ? 0 : local.held)
+                                + (local == null ? "" : local.cacheDiagnostics()));
+                if (progressAt - archiveScanStarted >= 10_000 && progress.completed() > 0) {
+                    mainHandler.post(() -> {
+                        if (scanDeadline == progress && scanPreviewGeneration == mapLoadGeneration
+                                && loadingCard != null && !progress.finished())
+                            mapSubtitle.setText("Preparing map · " + progress.completed() + " journeys checked");
+                    });
+                }
                 lastProgressAt[0] = progressAt;
             }
             if (counts[0] % 25 == 0) heap.sample();
@@ -1683,6 +1692,12 @@ public class MapActivity extends Activity {
                     }
             }
             output.matchedJourneys++;counts[5]++;
+        });
+        progress.record(counts[0], android.os.SystemClock.elapsedRealtime(), true);
+        markMapStage("archive_finalising", mapStartedAt);
+        mainHandler.post(() -> {
+            if (progress == scanDeadline && scanPreviewGeneration == mapLoadGeneration && loadingCard != null)
+                mapSubtitle.setText("Preparing map layers…");
         });
         if (batchGate.hasPending()) {
             int tailRecords = batchGate.finishBoundary(android.os.SystemClock.elapsedRealtime());
