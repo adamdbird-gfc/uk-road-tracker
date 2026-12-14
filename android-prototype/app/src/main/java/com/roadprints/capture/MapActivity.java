@@ -1557,7 +1557,7 @@ public class MapActivity extends Activity {
                 RoadReference.Statistics referenceBefore = local.referenceStatistics();
                 int heldBefore = local.held;
                 long started = System.nanoTime();
-                LocalRoadCoverage.Prepared coverage = local.contribution(record);
+                LocalRoadCoverage.Prepared coverage = local.contribution(record,footLinks,journey.optString("journey_id"));
                 long contributionElapsed = (System.nanoTime() - started) / 1_000_000L;
                 if (contributionElapsed >= 1500 || local.held > heldBefore) {
                     RoadReference.Statistics referenceAfter = local.referenceStatistics();
@@ -1607,7 +1607,6 @@ public class MapActivity extends Activity {
                     // through the existing A-road coverage ledger. Never draw
                     // an overlapping second polyline for these sections.
                     if (roadModeIndex == 1 && !coverage.majorSpans().isEmpty()) {
-                        footLinks.add(record.source,record.token,journeyId,coverage);
                         JSONObject footRow = acceptedFootProjection(footMajorCache, aRoadCalculator,
                                 record.source, record.token, coverage.majorSpans());
                         if (footRow == null) {
@@ -1785,12 +1784,15 @@ public class MapActivity extends Activity {
             local.drainSections(output::addLocalRoad);
             // Display only. Share local section union and tap history, never
             // feed the progress ledger, canonical totals or disk snapshots.
+            footLinks.finishDeferred(local);
             footLinks.drain(section -> output.localRoadSegments.addAll(section.lines));
             output.hasFootLinks = footLinks.count>0;
             output.footFallbackIncomplete |= footLinks.held>0;
             PerformanceDiagnostics.timing("map_foot_links",0,
                     "intervals="+footLinks.count+" display_unique_mm="+footLinks.uniqueMm
                     +" held="+footLinks.held+" source_reads="+footLinks.reads+" credit_mm=0"
+                    +" deferred="+footLinks.deferred+" resumed="+footLinks.resumed
+                    +" unproven="+footLinks.unproven+" work_holds="+footLinks.workHolds
                     +" no_anchor="+footLinks.skipped+" heap_holds="+footLinks.heapHolds
                     +" large_files="+footLinks.largeFiles+" changed="+footLinks.changed
                     +" capacity="+footLinks.capacity+" errors="+footLinks.errors);
