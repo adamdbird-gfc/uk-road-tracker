@@ -18,11 +18,30 @@ final class FootReferenceResidual implements AutoCloseable {
     private static final int MAX_EDGES = 2000, MAX_CONTRIBUTIONS = 4096;
     private final Map<Edge, Map<String,int[]>> history = new LinkedHashMap<>();
     private final CompactJourneyCache cache;
-    int held, count, reads;
+    int held, count, reads, heapHolds, largeFiles, changed, capacity, errors, skipped;
+    // A through link must meet the local layer on a reference node.
+    // Reject impossible inputs before opening any saved evidence.
+    static boolean hasAnchor(LocalRoadCoverage.Prepared coverage) {
+        if (coverage.spans().isEmpty()) return false;
+        Set<Long> junctions = new HashSet<>();
+        for (var entry : coverage.majorSpans().entrySet()) {
+            Edge edge=entry.getKey();
+            if (complete(edge,entry.getValue())) {
+                junctions.add(edge.from);
+                junctions.add(edge.to);
+            }
+        }
+        if (junctions.isEmpty()) return false;
+        for (var entry : coverage.spans().entrySet()) {
+            Edge edge=entry.getKey();
+            if (junctions.contains(edge.from) || junctions.contains(edge.to)) return true;
+        }
+        return false;
+    }
     long uniqueMm;
 
     FootReferenceResidual(android.content.Context context, String version) {
-        cache = new CompactJourneyCache(context, "foot-link-v1-" + version);
+        cache = new CompactJourneyCache(context, "foot-link-v2-" + version);
     }
     public void close() { cache.close(); }
 
@@ -33,15 +52,16 @@ final class FootReferenceResidual implements AutoCloseable {
 
     void add(File file, String token, String id, LocalRoadCoverage.Prepared coverage) {
         try {
-            if (coverage.spans().isEmpty() || coverage.majorSpans().keySet().stream()
-                    .noneMatch(e -> e.roadRef.isEmpty())) return;
-            if (!token.equals(JourneyStore.fileToken(file))) { held++; return; }
+            if (!hasAnchor(coverage)) { skipped++; return; }
+            if (!token.equals(JourneyStore.fileToken(file))) { changed++; held++; return; }
             JSONObject row = cache.get(file, source -> {
-                if (!available() || source.length()>4L*1024*1024) return null;
+                if (source.length()>4L*1024*1024) { largeFiles++; return null; }
+                if (!available()) { heapHolds++; return null; }
                 reads++;
                 return new JSONObject().put("ids", new JSONArray(select(read(source), coverage)));
             });
-            if (row == null || !token.equals(JourneyStore.fileToken(file))) { held++; return; }
+            if (row == null) { held++; return; }
+            if (!token.equals(JourneyStore.fileToken(file))) { changed++; held++; return; }
             JSONArray ids = row.getJSONArray("ids");
             if (ids.length()==0) return;
             Set<String> wanted = new HashSet<>();
@@ -56,13 +76,13 @@ final class FootReferenceResidual implements AutoCloseable {
                 }
             }
             if (accepted.size()!=wanted.size() || history.size()+fresh>MAX_EDGES
-                    || count+accepted.size()>MAX_CONTRIBUTIONS) { held++; return; }
+                    || count+accepted.size()>MAX_CONTRIBUTIONS) { capacity++; held++; return; }
             for (Edge e : accepted) {
                 history.computeIfAbsent(e, k->new LinkedHashMap<>()).put(id,new int[]{0,e.mm});
                 count++;
             }
         } catch (CancellationException cancelled) { throw cancelled; }
-        catch (Exception unavailable) { held++; }
+        catch (Exception unavailable) { errors++; held++; }
     }
 
     void drain(java.util.function.Consumer<LocalRoadCoverage.Section> display) throws Exception {
@@ -213,7 +233,8 @@ final class FootReferenceResidual implements AutoCloseable {
             }
             if(valid && previous!=null && Math.min(previous.exit(),1-previous.exit())*previous.edge().length<=.01
                     && anchor(coverage.spans(),ways[i],previous.edge().endpoint(previous.exit()))
-                    && motion.supports(line,starts[first],starts[i])) result.addAll(ids);
+                    && (motion.supports(line,starts[first],starts[i])
+                    || motion.through(line,starts[first-1],starts[first],starts[i],starts[i+1]))) result.addAll(ids);
         }
         return result;
     }
@@ -224,6 +245,71 @@ final class FootReferenceResidual implements AutoCloseable {
         final JSONArray gps;
         int work;
         Motion(JSONArray gps) {this.gps=gps;}
+        private int routeWork;
+
+        // Confirm a connected through-route by projecting timed observations
+        // onto the saved line. Include the adjacent matched ways so a bend
+        // between two fixes does not require a fix exactly at the junction.
+        boolean through(JSONArray line,int left,int lo,int hi,int right) throws Exception {
+            int n=right-left+1;
+            if(n>4096 || n* (long)gps.length()>500000-routeWork) return false;
+            routeWork+=n*gps.length();
+            double x0=line.getJSONArray(lo).getDouble(0), y0=line.getJSONArray(lo).getDouble(1);
+            double scale=111195*Math.cos(Math.toRadians(y0));
+            double[] x=new double[n],y=new double[n],s=new double[n];
+            for(int i=0;i<n;i++) {
+                JSONArray p=line.getJSONArray(left+i);
+                x[i]=(p.getDouble(0)-x0)*scale;
+                y[i]=(p.getDouble(1)-y0)*111195;
+                if(i>0) s[i]=s[i-1]+Math.hypot(x[i]-x[i-1],y[i]-y[i-1]);
+            }
+            double entry=s[lo-left], exit=s[hi-left];
+            if(!(exit>entry)) return false;
+            boolean active=false;
+            int inside=0;
+            long time=0;
+            double last=0,px=0,py=0,accuracy=0,error2=0;
+            for(int j=0;j<gps.length();j++) {
+                JSONArray fix=gps.getJSONArray(j);
+                long now=fix.getLong(3);
+                double a=fix.getDouble(2);
+                if(active && (now<=time || now-time>12000)) active=false;
+                if(!(a>0 && a<=12)) continue;
+                double fx=(fix.getDouble(0)-x0)*scale, fy=(fix.getDouble(1)-y0)*111195;
+                double best=Double.POSITIVE_INFINITY,position=0;
+                for(int i=1;i<n;i++) {
+                    double dx=x[i]-x[i-1],dy=y[i]-y[i-1],len2=dx*dx+dy*dy;
+                    if(len2==0) continue;
+                    double rx=fx-x[i-1],ry=fy-y[i-1];
+                    double t=Math.max(0,Math.min(1,(rx*dx+ry*dy)/len2));
+                    double ex=rx-t*dx,ey=ry-t*dy,d=ex*ex+ey*ey;
+                    if(d<best) {best=d;position=s[i-1]+t*(s[i]-s[i-1]);}
+                }
+                if(!(best<=144)) {active=false;continue;}
+                if(position<=entry) {
+                    active=best<=25; inside=0; error2=0;
+                } else if(active) {
+                    double step=Math.hypot(fx-px,fy-py);
+                    double advance=position-last;
+                    // A return, implausible detour or discontinuity breaks
+                    // the witness. Never interpolate a missing part of a route.
+                    if(!(step>0) || step>130 || advance < -Math.max(accuracy,a)
+                            || advance-step>accuracy+a+5) {active=false;continue;}
+                    if(position>=exit) {
+                        // Require independent support inside the link, not
+                        // merely two nearby anchors. Bound persistent bias by
+                        // the same five-metre radius as canonical alignment.
+                        if(inside>0 && error2<=25*inside && best<=25) return true;
+                        active=false;
+                    } else {
+                        inside++;
+                        error2+=best;
+                    }
+                }
+                last=position;px=fx;py=fy;time=now;accuracy=a;
+            }
+            return false;
+        }
         boolean supports(JSONArray line,int lo,int hi) throws Exception {
             int cursor=0;
             boolean started=false;
