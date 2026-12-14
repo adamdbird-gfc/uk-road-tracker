@@ -13,6 +13,21 @@ final class CompactJourneyCache implements AutoCloseable {
     interface Reader {JSONObject read(File file)throws Exception;}
     private final SQLiteDatabase db;private final String kind;
     int reads,hits,writes,skipped;
+    int oversizedRows, writeFailures, changedSources, committedRows;
+
+    // Cache only the fields that readLocalSpans returns. The caller still
+    // receives the complete original result. Never strip an on-foot payload.
+    static JSONObject storageRow(JSONObject value, boolean omitMajorSpans) throws org.json.JSONException {
+        if (!omitMajorSpans || !value.has("majorSpans")) return value;
+        JSONObject copy = new JSONObject();
+        java.util.Iterator<String> fields = value.keys();
+        while (fields.hasNext()) {
+            String field = fields.next();
+            if (!"majorSpans".equals(field) && !"majorIntervals".equals(field))
+                copy.put(field, value.get(field));
+        }
+        return copy;
+    }
     long payloadBytes, payloadLookupNanos, payloadDecodeNanos;
     private final boolean measurePayload;
     CompactJourneyCache(Context context, String kind) {
@@ -177,17 +192,18 @@ final class CompactJourneyCache implements AutoCloseable {
                     }
                 }
                 if (fresh) {
-                    byte[] data = value.toString().getBytes(StandardCharsets.UTF_8);
+                    byte[] data = storageRow(value, omitMajorSpans).toString().getBytes(StandardCharsets.UTF_8);
                     if (data.length <= 900_000) {
                         ContentValues row = key(file, token);
                         row.put("data", data);
                         row.put("sha", NcnJson.hash(data));
-                        db.insertWithOnConflict("rows", null, row, SQLiteDatabase.CONFLICT_REPLACE);
-                        commitPeriodically();
-                    }
+                        if (db.insertWithOnConflict("rows", null, row, SQLiteDatabase.CONFLICT_REPLACE) == -1)
+                            writeFailures++;
+                        else commitPeriodically();
+                    } else oversizedRows++;
                 }
-            }
-        } catch (android.database.sqlite.SQLiteException optional) { /* Original evidence is authoritative. */ }
+            } else changedSources++;
+        } catch (android.database.sqlite.SQLiteException optional) { writeFailures++; }
         return wanted != null && index != null && !wanted.test(index) ? null : value;
     }
     /** Driving/cycling do not consume the walking-to-A-road reconciliation payload. */
@@ -219,6 +235,7 @@ final class CompactJourneyCache implements AutoCloseable {
         if (++writes % 25 == 0) {
             db.setTransactionSuccessful();
             db.endTransaction();
+            committedRows = writes;
             db.beginTransaction();
         }
     }
