@@ -78,4 +78,44 @@ public class FootReferenceResidualTest {
         assertEquals(1,s.lines.size());
         assertEquals(2,s.history.size());
     }
+
+    private JSONArray fix(double lon,double lat,long ms) throws Exception {
+        return new JSONArray().put(lon).put(lat).put(4).put(ms);
+    }
+    private boolean through(JSONArray gps) throws Exception {
+        JSONArray line=new JSONArray().put(pt(-.0005)).put(pt(0)).put(pt(.0005)).put(pt(.001));
+        return new FootReferenceResidual.Motion(gps).through(line,0,1,2,3);
+    }
+    @Test public void crossingBendDoesNotNeedFixAtTheVertex() throws Exception {
+        JSONArray line=new JSONArray().put(new JSONArray().put(0).put(50.9998))
+                .put(pt(0)).put(pt(.0004)).put(pt(.0007));
+        JSONArray gps=new JSONArray().put(fix(0,50.9999,1000)).put(fix(.00015,51,6000))
+                .put(fix(.00045,51,11000));
+        FootReferenceResidual.Motion m=new FootReferenceResidual.Motion(gps);
+        assertFalse(m.supports(line,1,2));
+        assertTrue(m.through(line,0,1,2,3));
+    }
+    @Test public void onlyContinuousOrderedEvidenceCanSupportThroughRoute() throws Exception {
+        JSONArray gps=new JSONArray().put(fix(-.0001,51,1000)).put(fix(.0002,51,5000))
+                .put(fix(.0006,51,9000));
+        assertTrue(through(gps));
+        assertFalse(through(new JSONArray().put(gps.get(0)).put(gps.get(2))));
+        assertFalse(through(new JSONArray().put(gps.get(2)).put(gps.get(1)).put(gps.get(0))));
+        gps.put(2,fix(.0006,51,45000));
+        assertFalse(through(gps));
+    }
+    @Test public void sameEndpointsDoNotProveParallelPathOrExcursion() throws Exception {
+        for(double offset:new double[]{.000075,.0004}) {
+            JSONArray gps=new JSONArray().put(fix(-.0001,51,1000))
+                    .put(fix(.00025,51+offset,4000)).put(fix(.0006,51,9000));
+            assertFalse(through(gps));
+        }
+    }
+    @Test public void skipUnconnectedInputsBeforeReadingFiles() throws Exception {
+        journey(.00002,"service",0);
+        assertTrue(FootReferenceResidual.hasAnchor(coverage));
+        Edge e=new Edge(9,100,101,"",ukPoint(0,51),ukPoint(.00002,51),0,false);
+        assertFalse(FootReferenceResidual.hasAnchor(new LocalRoadCoverage.Prepared(coverage.spans(),
+                Map.of(e,List.of(new Interval(0,e.mm))),new JSONArray())));
+    }
 }
