@@ -693,7 +693,24 @@ public class RoutePreviewView extends View {
         invalidate();
     }
 
+    private ARoadDisplayBuffer extraRemaining, extraCovered;
+
+    void setARoadBuffers(ARoadDisplayBuffer remaining, ARoadDisplayBuffer covered) {
+        extraRemaining = remaining;
+        extraCovered = covered;
+        invalidate();
+    }
+
+    private void drawARoadBuffer(Canvas canvas, ARoadDisplayBuffer buffer, Paint paint) {
+        if (buffer == null || buffer.edges() == 0) return;
+        double scale = mapTileSize() * Math.pow(2.0, cameraZoom);
+        buffer.draw(canvas, paint, getWidth() / 2.0 - longitudeToUnitX(centerLongitude) * scale,
+                getHeight() / 2.0 - latitudeToUnitY(centerLatitude) * scale,
+                scale, getWidth(), getHeight(), localRoadBatch);
+    }
+
     public void setARoadCoverageSegments(List<JSONArray> incomplete, List<JSONArray> covered) {
+        extraRemaining = extraCovered = null;
         replaceSegments(incompleteARoadSegments, incomplete);
         replaceSegments(coveredARoadSegments, covered);
         if (!incompleteARoadSegments.isEmpty() || !coveredARoadSegments.isEmpty()) {
@@ -826,8 +843,12 @@ public class RoutePreviewView extends View {
             if (remainingVisible) {
                 drawRoadLayer(canvas, incompleteMotorwaySegments, motorwayIncompletePaint);
                 drawRoadLayer(canvas, incompleteARoadSegments, aRoadIncompletePaint);
+                drawARoadBuffer(canvas, extraRemaining, aRoadIncompletePaint);
             }
-            if (aRoadVisible) drawRoadLayer(canvas, coveredARoadSegments, aRoadPaint);
+            if (aRoadVisible) {
+                drawRoadLayer(canvas, coveredARoadSegments, aRoadPaint);
+                drawARoadBuffer(canvas, extraCovered, aRoadPaint);
+            }
             if (motorwayVisible) {
                 drawRoadLayer(canvas, coveredMotorwaySegments, motorwayPaint);
                 drawRoadLayer(canvas, motorwaySegments, motorwayPaint);
@@ -1290,6 +1311,21 @@ public class RoutePreviewView extends View {
                     selectedLongitude = (ax + amount * (bx - ax)) * 360.0 - 180.0;
                     selectedLatitude = unitYToLatitude(ay + amount * (by - ay));
                 }
+            }
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            ARoadDisplayBuffer buffer = pass == 0 ? extraCovered : extraRemaining;
+            if (buffer == null || buffer.edges() == 0 || !(pass == 0 ? aRoadVisible : remainingVisible)) continue;
+            double scale = mapTileSize() * Math.pow(2.0, cameraZoom);
+            ARoadDisplayBuffer.Hit hit = buffer.nearest(
+                    longitudeToUnitX(centerLongitude) + (x - getWidth() / 2.0) / scale,
+                    latitudeToUnitY(centerLatitude) + (y - getHeight() / 2.0) / scale,
+                    Math.min(nearest, dp(42)) / scale);
+            if (hit != null) {
+                nearest = (float)(hit.distance() * scale);
+                selectedLocalRoad = null;
+                selectedLongitude = hit.x() * 360 - 180;
+                selectedLatitude = unitYToLatitude(hit.y());
             }
         }
         if (travelVisible && continuationTap != null && !continuations.isEmpty()
