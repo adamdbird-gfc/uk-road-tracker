@@ -41,6 +41,20 @@ public class OwnerUpgradeTest {
                 .putString("status","all").putString("sentinel","owner-322").commit();
         assertFalse(((MapActivity.MapRoutes)field(open(),"displayedRoutes")).localRoadSegments.isEmpty());
     }
+    @Test public void reproduce()throws Exception{
+        assertEquals(323,version());
+        // Reproduce projection round-off on the disposable baseline only.
+        java.io.File cache=new java.io.File(ctx.getCacheDir(),"surface-323-1.db");
+        assertTrue(cache.isFile());
+        try(android.database.sqlite.SQLiteDatabase db=android.database.sqlite.SQLiteDatabase.openDatabase(
+                cache.getPath(),null,android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)){
+            db.execSQL("INSERT INTO claims SELECT source,axis,x+0.000000000000002,y,u,v,l,h,1,label FROM claims "+
+                "WHERE source='fixture' AND axis='32959605:32959606' LIMIT 1");
+            assertEquals(1,android.database.DatabaseUtils.longForQuery(db,"SELECT changes()",null));
+        }
+        try{open();fail("323 unexpectedly accepted conflicting coordinates");}
+        catch(AssertionError ex){assertEquals("screen load failed",ex.getMessage());}
+    }
     @Test public void candidate()throws Exception{
         assertEquals(325,version());
         MapActivity screen=open();
