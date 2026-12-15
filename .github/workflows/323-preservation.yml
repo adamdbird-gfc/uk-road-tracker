@@ -2,7 +2,7 @@ name: Verify 327 coverage and archive safeguards
 on:
   push:
     branches: [fix/native-327-owner-intervals]
-    paths: [.github/workflows/323-preservation.yml]
+    paths: [.github/workflows/323-preservation.yml, 'android-prototype/app/src/androidTest/**/R511Test.java']
 permissions:
   contents: read
 jobs:

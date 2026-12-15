@@ -120,6 +120,11 @@ public class R511Test {
             assertEquals(.7240319+(.1888229-.7240319)*.75,interval.getDouble("to"),1e-7);
             edits.put("removed_road_ids",new JSONArray().put("name:clive road"));
             assertEquals(0,engine.prepare(journey,input).getInt("projected"));
+            edits.put("removed_matched_segments",new JSONArray("[0]"));
+            assertEquals(1,engine.prepare(journey,input).getInt("projected"));
+            edits.put("removed_matched_segments",new JSONArray("[0,9000]"));
+            assertEquals(0,engine.prepare(journey,input).getInt("projected"));
+            edits.remove("removed_matched_segments");
             edits.put("removed_road_ids",new JSONArray().put("name:other street"));
             physical.put(0,"111:222");
             assertEquals(0,engine.prepare(journey,input).getInt("projected"));

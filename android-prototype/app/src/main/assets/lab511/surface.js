@@ -71,7 +71,13 @@ const Surface511 = (() => {
       const edits=journey.journey_corrections?.removed_road_ids;
       if(Array.isArray(edits)&&edits.length&&context.protectedSpans){
         if(refs.unavailable)throw Error('incomplete network');
-        return editedIntervals(context.protectedSpans,new Set(edits),route.removedEdges||[],
+        // Match AcceptedRoadRoute. A valid segment selection scopes the
+        // edit. Its accompanying road names are legacy fallbacks.
+        const indices=journey.journey_corrections.removed_matched_segments;
+        const scoped=Array.isArray(indices)&&indices.length>0&&
+          indices.every(i=>Number.isInteger(i)&&i>=0)&&
+          route.removedEdges?.length===new Set(indices).size;
+        return editedIntervals(context.protectedSpans,new Set(scoped?[]:edits),route.removedEdges||[],
           [...refs.refs,...(refs.displayRoads||[])]);
       }
       const drive=route.roadSteps?.length&&route.sourceType==='timeline_import'?await driving.lookup(route):null;
