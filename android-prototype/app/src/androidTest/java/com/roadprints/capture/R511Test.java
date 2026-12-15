@@ -15,12 +15,20 @@ public class R511Test {
             for(LocalRoadCoverage.Line line:section.lines)
                 result.append(section.id).append('/').append(line.interval().start()).append('/').append(line.interval().end()).append(';');
         });
+        draw(lines,null);
+        return result.toString();
+    }
+    static void draw(java.util.List<LocalRoadCoverage.Line> lines,R511Ledger.Detail type){
         LocalRoadLayer layer=new LocalRoadLayer(lines);
         assertEquals(lines.isEmpty(),layer.isEmpty());
         if(!lines.isEmpty()){
             android.graphics.Bitmap pixels=android.graphics.Bitmap.createBitmap(128,128,android.graphics.Bitmap.Config.ARGB_8888);
             android.graphics.Paint ink=new android.graphics.Paint();
             ink.setStrokeWidth(3);
+            if(type!=null){
+                ink.setPathEffect(new android.graphics.DashPathEffect(new float[]{type==R511Ledger.Detail.ACCESS?3:4,3},0));
+                ink.setColor(switch(type){case ACCESS -> 0xff64748b; case PROVISIONAL -> 0xff995905; case AMBIGUOUS -> 0xff824add;});
+            }
             LocalRoadCoverage.Line first=lines.get(0);
             double lon=first.longitude(false),lat=first.latitude(false);
             double x=(lon+180)/360,y=.5-MapRenderGeometry.y(lat)/(2*Math.PI*6378137);
@@ -32,7 +40,6 @@ public class R511Test {
             pixels.recycle();
             assertTrue(drawn);
         }
-        return result.toString();
     }
     @Test public void savedEditsAndSharedCoverage()throws Exception{
         Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -69,7 +76,20 @@ public class R511Test {
             assertEquals("",geometry(ledger));
             // Only an already accepted visual interval. It can be tapped but cannot increase mileage.
             JSONObject visual=new JSONObject("{\"claims\":[{\"axis\":{\"key\":\"path-test\",\"a\":[0.2,51.4],\"b\":[0.201,51.4]},\"from\":0.25,\"to\":0.75,\"displayOnly\":true}]}");
+            JSONArray link=new JSONArray("[[0.2,51.4],[0.201,51.4]]");
+            visual.put("accessLinks",new JSONArray().put(link));
+            JSONArray evidence=new JSONArray();
+            for(String kind:new String[]{"ambiguous","provisional"})evidence.put(new JSONObject()
+                    .put("coverageState",kind).put("a",link.get(0)).put("b",link.get(1)));
+            visual.put("evidence",evidence);
             ledger.replace("protected",visual);
+            for(R511Ledger.Detail type:R511Ledger.Detail.values()){
+                java.util.List<LocalRoadCoverage.Line> detail=new java.util.ArrayList<>();
+                ledger.details(null,type,section->detail.addAll(section.lines));
+                assertEquals(1,detail.size());
+                draw(detail,type);
+            }
+            assertFalse(geometry(ledger).contains("detail:"));
             assertTrue(geometry(ledger).contains("path-test"));
             ledger.sections(null,false,section->fail("display interval entered credit"));
             try{
