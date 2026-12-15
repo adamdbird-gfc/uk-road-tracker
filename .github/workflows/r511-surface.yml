@@ -36,6 +36,10 @@ jobs:
           (cd pinned/map-laboratory
            cp route-first.js logical-corridors.js exploration-first.js reference-confidence.js independent-road-network.js road-mileage.js rail-transition.js roadside-centreline.js canonical-coverage.js route-led-coverage.js unified-coverage.js rail-transport.js "$dest/"
            cp --parents reference-network/logical-corridors-v1.json.gz reference-network/{v1/r9-index.json,confidence-v1/index.json} reference-network/v1/station-*.json reference-network/{v1,confidence-v1}/18_2571.json.gz "$dest/")
+          find "$dest/reference-network" -name '*.gz' -print0 | while IFS= read -r -d '' part; do
+            gzip -dc "$part" > "$part.bin"
+            rm "$part"
+          done
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
           gradle --no-daemon -p android-prototype :app:assembleAcceptance :app:assembleAcceptanceAndroidTest
       - name: Test archive edit and repeat contributions on Android
