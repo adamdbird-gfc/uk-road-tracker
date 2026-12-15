@@ -33,7 +33,7 @@ public class OwnerUpgradeTest {
         throw new AssertionError("Map not ready");
     }
     @Test public void baseline()throws Exception{
-        assertEquals(323,version());
+        assertEquals(325,version());
         assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
         JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
         JourneyStore.save(ctx,fixture);
@@ -41,22 +41,36 @@ public class OwnerUpgradeTest {
                 .putString("status","all").putString("sentinel","owner-322").commit();
         assertFalse(((MapActivity.MapRoutes)field(open(),"displayedRoutes")).localRoadSegments.isEmpty());
     }
-    @Test public void reproduce()throws Exception{
-        assertEquals(323,version());
-        // Reproduce projection round-off on the disposable baseline only.
-        java.io.File cache=new java.io.File(ctx.getCacheDir(),"surface-323-1.db");
-        assertTrue(cache.isFile());
-        try(android.database.sqlite.SQLiteDatabase db=android.database.sqlite.SQLiteDatabase.openDatabase(
-                cache.getPath(),null,android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)){
-            db.execSQL("INSERT INTO claims SELECT source,axis,x+0.000000000000002,y,u,v,l,h,1,label FROM claims "+
-                "WHERE source='fixture' AND axis='32959605:32959606' LIMIT 1");
-            assertEquals(1,android.database.DatabaseUtils.longForQuery(db,"SELECT changes()",null));
+    // Public OSM ways 1334827267 and 700497658/654/23108673. Disposable records only.
+    @Test public void picture() throws Exception {
+        int build=version();
+        String[] lines={
+            "[[0.3669007,51.441643],[0.3669697,51.4416267],[0.3670569,51.4416075],[0.3672239,51.4415746],[0.3672844,51.4415651],[0.3674079,51.4415474],[0.3675726,51.4415265],[0.3677221,51.4415098],[0.3680307,51.441483],[0.3683712,51.4414537]]",
+            "[[0.3667215,51.4416607],[0.3667515,51.4416471],[0.3668425,51.4416142],[0.3669703,51.4415819],[0.3670718,51.4415602],[0.3673374,51.4415145],[0.3674628,51.4414953],[0.3675978,51.441479],[0.3683644,51.4414097],[0.3684628,51.4413993],[0.3685225,51.4413929],[0.3685313,51.441392],[0.3687963,51.4413698]]"};
+        for(int i=0;i<2;i++){
+            JSONObject j=JourneyStore.get(ctx,"fixture");
+            j.remove("journey_corrections");
+            j.put("journey_id","example"+i).put("mode",i==0?"walking":"driving");
+            if(i==0)j.put("journey_corrections",new JSONObject().put("removed_road_ids",new JSONArray().put("name:other street")));
+            j.getJSONObject("route_geometry").put("coordinates",new JSONArray(lines[i]));
+            j.getJSONObject("processing_result").getJSONObject("geojson").getJSONArray("features")
+                .getJSONObject(0).getJSONObject("geometry").put("coordinates",new JSONArray(lines[i]));
+            JourneyStore.save(ctx,j);
         }
-        try{open();fail("323 unexpectedly accepted conflicting coordinates");}
-        catch(AssertionError ex){assertEquals("screen load failed",ex.getMessage());}
+        MapActivity activity=open();
+        RoutePreviewView map=(RoutePreviewView)field(activity,"mapView");
+        runner.runOnMainSync(()->{map.restoreCameraState(.36768,51.44152,18);map.invalidate();});
+        runner.waitForIdleSync();
+        Thread.sleep(900);
+        android.graphics.Bitmap image=runner.getUiAutomation().takeScreenshot();
+        try(java.io.OutputStream out=new java.io.FileOutputStream(new java.io.File(ctx.getCacheDir(),"control.png"))){
+            assertTrue(android.graphics.Bitmap.createScaledBitmap(image,540,image.getHeight()*540/image.getWidth(),true)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
+        }
+        for(int i=0;i<2;i++)JourneyStore.delete(ctx,"example"+i);
     }
     @Test public void candidate()throws Exception{
-        assertEquals(325,version());
+        assertEquals(327,version());
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
         assertEquals("integrated sources",1,field(routes,"labSources"));
@@ -96,11 +110,11 @@ public class OwnerUpgradeTest {
         assertEquals("new",ctx.getSharedPreferences("roadprints_map_journey_filters",0).getString("sentinel323",""));
     }
     @Test public void recovery()throws Exception{
-        assertEquals(326,version());
+        assertEquals(328,version());
         archive();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
         assertFalse(routes.localRoadSegments.isEmpty());
-        try{field(routes,"labSources");fail("not 322 behaviour");}catch(NoSuchFieldException expected){}
+        assertTrue((int)field(routes,"labSources")>=1);
         archive();
     }
 }
