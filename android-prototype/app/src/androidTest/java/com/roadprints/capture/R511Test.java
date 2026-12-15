@@ -105,6 +105,28 @@ public class R511Test {
             assertEquals(count,routes.localRoadSegments.size());
             JSONObject journey=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"complete\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
             assertTrue(engine.prepare(journey,new JSONObject()).getBoolean("indexed"));
+            JSONObject edits=new JSONObject().put("removed_road_ids",new JSONArray().put("name:other street"));
+            journey.put("journey_corrections",edits);
+            JSONArray physical=new JSONArray().put("12348729235:12348729238")
+                .put(new JSONArray("[0.3669007,51.441643]")).put(new JSONArray("[0.3669697,51.4416267]"))
+                .put(.25).put(.75).put("fixture").put(false).put("").put("footway");
+            JSONObject input=new JSONObject().put("protectedSpans",new JSONArray().put(physical));
+            JSONObject partial=engine.prepare(journey,input);
+            assertTrue(partial.getBoolean("edited"));
+            assertEquals(1,partial.getInt("projected"));
+            JSONObject interval=partial.getJSONArray("claims").getJSONObject(0);
+            assertEquals("32952084:9126475176",interval.getJSONObject("axis").getString("key"));
+            assertEquals(.7240319+(.1888229-.7240319)*.25,interval.getDouble("from"),1e-7);
+            assertEquals(.7240319+(.1888229-.7240319)*.75,interval.getDouble("to"),1e-7);
+            edits.put("removed_road_ids",new JSONArray().put("name:clive road"));
+            assertEquals(0,engine.prepare(journey,input).getInt("projected"));
+            edits.put("removed_road_ids",new JSONArray().put("name:other street"));
+            physical.put(0,"111:222");
+            assertEquals(0,engine.prepare(journey,input).getInt("projected"));
+            physical.put(0,"12348729235:12348729238");
+            physical.put(1,new JSONArray("[0.3669008,51.441643]"));
+            assertEquals(0,engine.prepare(journey,input).getInt("projected"));
+            journey.remove("journey_corrections");
             peak=Math.max(peak,used());
             draw(routes.localRoadSegments,null);
             peak=Math.max(peak,used());

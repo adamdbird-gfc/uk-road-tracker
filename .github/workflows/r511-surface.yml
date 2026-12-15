@@ -1,7 +1,7 @@
 name: Native r511 offline surface acceptance
 on:
   push:
-    branches: [fix/native-r511-integration-322]
+    branches: [fix/native-327-owner-intervals]
     paths:
       - .github/workflows/r511-surface.yml
       - android-prototype/app/src/acceptance/**

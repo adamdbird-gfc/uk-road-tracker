@@ -12,24 +12,32 @@ final class R511Map implements AutoCloseable {
     private R511Ledger ledger;
     private R511Surface engine;
     private final Set<String> selected=new HashSet<>();
-    private int pending,hits,prepared;
+    private int pending,hits,prepared,edited;
     private final long start=android.os.SystemClock.elapsedRealtime();
     R511Map(Context app){this.app=app;}
     boolean accept(String id, File file,String token, LocalRoadCoverage.Prepared coverage){
         try{
             if(ledger==null)ledger=new R511Ledger(new File(app.getCacheDir(),"surface-323-1.db"));
-            int state=ledger.cached(id,token);
+            int state=ledger.displayState(id,token);
+            if(state==-2 && !R511Contributions.hasRoadEdits(file)){
+                if(!token.equals(JourneyStore.fileToken(file))){pending++;return false;}
+                ledger.replace(id,new org.json.JSONObject().put("claims",new org.json.JSONArray()),"327/"+token,false);
+                state=0;
+            }
             if(state<0){
                 long free=Runtime.getRuntime().maxMemory()-Runtime.getRuntime().totalMemory()+Runtime.getRuntime().freeMemory();
                 if(android.os.SystemClock.elapsedRealtime()-start>100000 || file.length()>4194304 ||
                     free<16777216L+file.length()*12){pending++;return false;}
                 if(engine==null)engine=new R511Surface(app);
-                state=R511Contributions.refresh(file,id,token,coverage,engine,ledger)?1:0;
+                state=R511Contributions.refresh(file,id,token,coverage,engine,ledger);
                 prepared++;
             }else hits++;
-            if(state==1 && token.equals(JourneyStore.fileToken(file))){
+            if(state>0 && token.equals(JourneyStore.fileToken(file))){
                 selected.add(id);
-                return true;
+                // Edited local intervals participate in the LAB union, while
+                // the existing residual and major-road owners keep their scope.
+                if(state==2)edited++;
+                return state==1;
             }
         }catch(InterruptedException ex){Thread.currentThread().interrupt();throw new CancellationException();}
         catch(CancellationException ex){throw ex;}

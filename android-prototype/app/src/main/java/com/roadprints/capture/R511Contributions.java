@@ -32,7 +32,19 @@ final class R511Contributions {
         return data;
     }
 
-    static boolean refresh(File source,String id,String token, LocalRoadCoverage.Prepared existing,
+    static boolean hasRoadEdits(File file)throws Exception{
+        try(android.util.JsonReader in=new android.util.JsonReader(new InputStreamReader(
+                new FileInputStream(file),java.nio.charset.StandardCharsets.UTF_8))){
+            in.beginObject();
+            while(in.hasNext()){
+                if(!"journey_corrections".equals(in.nextName())){in.skipValue();continue;}
+                Object edits=JourneyStore.readEvidenceValue(in);
+                return edits instanceof JSONObject obj && !JourneyCorrectionUtils.savedRoadIds(obj).isEmpty();
+            }
+            return false;
+        }
+    }
+    static int refresh(File source,String id,String token, LocalRoadCoverage.Prepared existing,
                         R511Surface engine,R511Ledger ledger) throws Exception {
         JSONObject journey=readOnly(source);
         if(journey==null||!id.equals(journey.getString("journey_id"))) throw new IOException("source changed");
@@ -44,8 +56,10 @@ final class R511Contributions {
         synchronized(JourneyStore.class){
             if(!source.isFile()||!token.equals(JourneyStore.fileToken(source)))throw new IOException("stale source");
             boolean use=result.optBoolean("indexed")&&result.getJSONArray("claims").length()>0;
-            ledger.replace(id,use?result:new JSONObject().put("claims",new JSONArray()),token,use);
-            return use;
+            boolean edited=result.optBoolean("edited");
+            ledger.replace(id,use?result:new JSONObject().put("claims",new JSONArray()),
+                edited||!use?"327/"+token:token,use);
+            return use?(edited?2:1):0;
         }
     }
 
@@ -63,7 +77,8 @@ final class R511Contributions {
                 double l=(double)span.start()/e.mm,h=(double)span.end()/e.mm;
                 rows.put(new JSONArray().put(Math.min(e.from,e.to)+":"+Math.max(e.from,e.to))
                     .put(point(forward?e.a:e.b)).put(point(forward?e.b:e.a))
-                    .put(forward?l:1-h).put(forward?h:1-l).put(Long.toString(e.way)).put(verified!=null));
+                    .put(forward?l:1-h).put(forward?h:1-l).put(Long.toString(e.way)).put(verified!=null)
+                    .put(e.label).put(e.footOnly?"footway":"road"));
             }
         }
     }

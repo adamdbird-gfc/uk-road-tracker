@@ -20,6 +20,14 @@ final class R511Ledger implements AutoCloseable {
             return c.moveToFirst()?c.getInt(0):-1;
         }
     }
+    // Preserve valid 325 contributions. Legacy negative rows require one
+    // recheck for owner exclusions. The prefixed stamp isolates rollback.
+    int displayState(String id,String stamp){
+        int old=cached(id,stamp);
+        if(old==1)return old;
+        int updated=cached(id,"327/"+stamp);
+        return updated>=0?updated:(old==0?-2:-1);
+    }
     void replace(String id,JSONObject prepared)throws Exception{replace(id,prepared,"",true);}
     void replace(String id,JSONObject prepared,String stamp,boolean usable)throws Exception{
         JSONArray rows=prepared.getJSONArray("claims");
@@ -50,7 +58,7 @@ final class R511Ledger implements AutoCloseable {
                 JSONArray path=links.getJSONArray(i);
                 for(int j=1;j<path.length();j++)detail(id,path.getJSONArray(j-1),path.getJSONArray(j),2);
             }
-            db.execSQL("INSERT OR REPLACE INTO revisions VALUES(?,?,?)",new Object[]{id,stamp,usable?1:0});
+            db.execSQL("INSERT OR REPLACE INTO revisions VALUES(?,?,?)",new Object[]{id,stamp,usable?(prepared.optBoolean("edited")?2:1):0});
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }

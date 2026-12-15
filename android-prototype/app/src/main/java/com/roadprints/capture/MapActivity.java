@@ -1413,6 +1413,7 @@ public class MapActivity extends Activity {
         final List<DeferredFootContribution> deferredFoot = new ArrayList<>();
         final int[] pendingFootIntervals = {0};
         final int[] retriedFootSections = {0};
+        final int[] overseasHolds = new int[4]; // projection, continuation, display, exception
         final int[] overseasCounts = new int[5]; // scanned, cached, matched, lines, held
         final int[] overseasPoints = {0};
         final int[] overseasExcludedCount = {0};
@@ -1674,13 +1675,13 @@ public class MapActivity extends Activity {
                         if (projectionHeld[0]) {
                             deferredOverseas.add(new DeferredOverseasContribution(
                                     record.source, record.token, journey.optString("journey_id")));
-                            if (projection == null) overseasCounts[4]++;
+                            if (projection == null) { overseasCounts[4]++; overseasHolds[0]++; }
                             output.internationalCoverageIncomplete = true;
                         }
                         if (overseasCache.hits > hitsBefore) overseasCounts[1]++;
                         JSONArray rows = projection == null ? null : projection.optJSONArray("rows");
                         if (projection != null && !output.acceptContinuation(projection, journey.optString("journey_id"))) {
-                            overseasCounts[4]++;
+                            { overseasCounts[4]++; overseasHolds[1]++; }
                             output.internationalCoverageIncomplete = true;
                         }
                         if (rows != null && rows.length() > 0) {
@@ -1698,7 +1699,7 @@ public class MapActivity extends Activity {
                                         output.footResidualIndices, corridorDisplayIndices,
                                         500, 6_000, overseasCounts[3], overseasPoints[0]);
                                 if (add == MatchedCorridorAccumulator.Result.HELD) {
-                                    overseasCounts[4]++;
+                                    { overseasCounts[4]++; overseasHolds[2]++; }
                                     output.internationalCoverageIncomplete = true;
                                     break;
                                 }
@@ -1712,7 +1713,7 @@ public class MapActivity extends Activity {
                     } catch (java.util.concurrent.CancellationException cancelled) {
                         throw cancelled;
                     } catch (Exception unsafe) {
-                        overseasCounts[4]++;
+                        { overseasCounts[4]++; overseasHolds[3]++; }
                         output.internationalCoverageIncomplete = true;
                     }
             }
@@ -1946,6 +1947,8 @@ public class MapActivity extends Activity {
                         + " continuation_edges=" + output.continuationEdges
                     + " rendered_points=" + overseasPoints[0]
                         + " held=" + overseasCounts[4]
+                        + " projection_holds="+overseasHolds[0]+" continuation_holds="+overseasHolds[1]
+                        + " display_holds="+overseasHolds[2]+" processing_errors="+overseasHolds[3]
                         + " incomplete=" + output.internationalCoverageIncomplete);
         PerformanceDiagnostics.timing("map_mode_coverage", 0,
                 "accepted_road=" + modeAccepted[0] + " accepted_foot=" + modeAccepted[1]
@@ -3597,7 +3600,7 @@ public class MapActivity extends Activity {
         if (routes.footFallbackIncomplete)
             return "Walking and running pathway display is partial · saved journeys and verified canonical coverage are preserved.";
         if (routes.internationalCoverageIncomplete)
-            return "International coverage partially held by memory or geometry limits · see diagnostics.";
+            return "Some international route sections could not be displayed · see diagnostics.";
         if (routes.localCoverageDegraded)
             return "Cumulative minor-road coverage incomplete · see diagnostics. "
                     + "Saved journeys remain available in the archive.";
