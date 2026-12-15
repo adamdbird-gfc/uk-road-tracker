@@ -1,0 +1,92 @@
+package com.roadprints.capture;
+
+import android.content.Context;
+import android.content.Intent;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.json.*;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+/** Only run on the disposable offline AOSP emulator. Not included in the app. */
+public class OwnerUpgradeTest {
+    final android.app.Instrumentation runner=InstrumentationRegistry.getInstrumentation();
+    final Context ctx=runner.getTargetContext();
+    int version()throws Exception{
+        org.junit.Assume.assumeTrue("yes".equals(InstrumentationRegistry.getArguments().getString("disposable")));
+        assertTrue(android.os.Build.HARDWARE.matches("ranchu|goldfish"));
+        return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0).versionCode;
+    }
+    static Object field(Object subject,String name)throws Exception{
+        java.lang.reflect.Field f=subject.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(subject);
+    }
+    MapActivity open()throws Exception{
+        MapActivity screen=(MapActivity)runner.startActivitySync(new Intent(ctx,MapActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        for(int i=0;i<360;i++){
+            runner.waitForIdleSync();
+            if((boolean)field(screen,"mapReady"))return screen;
+            if((boolean)field(screen,"mapLoadFailed"))fail("screen load failed");
+            Thread.sleep(250);
+        }
+        throw new AssertionError("Map not ready");
+    }
+    @Test public void baseline()throws Exception{
+        assertEquals(322,version());
+        assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
+        JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
+        JourneyStore.save(ctx,fixture);
+        ctx.getSharedPreferences("roadprints_map_journey_filters",0).edit().putInt("mode",0)
+                .putString("status","all").putString("sentinel","owner-322").commit();
+        assertFalse(((MapActivity.MapRoutes)field(open(),"displayedRoutes")).localRoadSegments.isEmpty());
+    }
+    @Test public void candidate()throws Exception{
+        assertEquals(323,version());
+        MapActivity screen=open();
+        MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
+        assertEquals("integrated sources",1,field(routes,"labSources"));
+        assertEquals(0,field(routes,"labPending"));
+        assertTrue(routes.localRoadSections.stream().anyMatch(s->s.id.equals("32959605:32959606")));
+        JSONObject original=JourneyStore.get(ctx,"fixture");
+        JourneyStore.save(ctx,new JSONObject(original.toString()).put("journey_id","repeat"));
+        original.put("journey_corrections",new JSONObject().put("removed_matched_segments",new JSONArray("[0]")));
+        JourneyStore.save(ctx,original);
+        MapActivity.MapRoutes edited=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
+        assertEquals(2,field(edited,"labSources"));
+        assertEquals(routes.localRoadMillimetres,edited.localRoadMillimetres);
+        assertTrue(edited.localRoadSections.stream().anyMatch(s->s.id.equals("32959605:32959606")
+                && s.history.size()==1 && s.history.containsKey("repeat")));
+        JourneyStore.delete(ctx,"repeat");
+        MapActivity.MapRoutes single=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
+        assertFalse(single.localRoadSections.stream().anyMatch(s->s.id.equals("32959605:32959606")));
+        assertTrue(single.localRoadSections.stream().anyMatch(s->s.id.equals("32959606:6295552947")));
+        assertTrue(single.localRoadMillimetres<routes.localRoadMillimetres);
+        ctx.getSharedPreferences("roadprints_map_journey_filters",0).edit().putString("sentinel323","new").commit();
+        ctx.startForegroundService(new Intent(ctx,CaptureService.class).setAction(CaptureService.ACTION_START)
+                .putExtra(CaptureService.EXTRA_MODE,"walking"));
+        Thread.sleep(37000);
+        ctx.startService(new Intent(ctx,CaptureService.class).setAction(CaptureService.ACTION_STOP));
+        for(int i=0;i<120&&JourneyStore.archiveFiles(ctx).size()<2;i++)Thread.sleep(250);
+        archive();
+    }
+    void archive()throws Exception{
+        assertEquals(2,JourneyStore.archiveFiles(ctx).size());
+        for(java.io.File file:JourneyStore.archiveFiles(ctx)){
+            JSONObject data=new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()),"UTF-8"));
+            if("fixture".equals(data.getString("journey_id"))){
+                assertEquals("[0]",data.getJSONObject("journey_corrections").getJSONArray("removed_matched_segments").toString());
+            }else assertTrue("captured fixes",data.getJSONArray("capture_route_samples").length()>=2);
+        }
+        assertEquals("owner-322",ctx.getSharedPreferences("roadprints_map_journey_filters",0).getString("sentinel",""));
+        assertEquals("new",ctx.getSharedPreferences("roadprints_map_journey_filters",0).getString("sentinel323",""));
+    }
+    @Test public void recovery()throws Exception{
+        assertEquals(324,version());
+        archive();
+        MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
+        assertFalse(routes.localRoadSegments.isEmpty());
+        try{field(routes,"labSources");fail("not 322 behaviour");}catch(NoSuchFieldException expected){}
+        archive();
+    }
+}
