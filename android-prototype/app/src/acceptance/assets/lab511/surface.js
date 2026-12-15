@@ -40,6 +40,22 @@ const Surface511 = (() => {
         provenance:selected.provenance,resolveDriving:await mileage.prepare(selected,mode)});
       const evidence=(result.evidence||[]).filter(p=>UnifiedCoverage.evidenceVisibility(p,false,!result.novel.length&&!result.repeat.length));
       const claims=batch;
+      const existing=new Set(claims.map(c=>c.axis.key.split(":").slice(-2).join(":")));
+      const ways=new Map(refs.refs.map(w=>[String(w.id),w]));
+      const exact=(p,q)=>p&&q&&Math.round(p[0]*1e7)===Math.round(q[0]*1e7)&&Math.round(p[1]*1e7)===Math.round(q[1]*1e7);
+      for(const [key,a,b,from,to,way,verifiedLink] of context.protectedSpans||[]){
+        const w=ways.get(way);
+        if(!verifiedLink){
+          if(!w||!['path','cycleway','steps','bridleway'].includes(w.kind)||w.footway==='sidewalk'||
+              ['no','private'].includes(w.foot)||['no','private'].includes(w.access))continue;
+          const [lo,hi]=key.split(':').map(Number);
+          if(!w.nodes?.some((n,i)=>n===lo&&exact(w.coords[i],a)&&
+             [i-1,i+1].some(t=>w.nodes[t]===hi&&exact(w.coords[t],b))))continue;
+        }
+        if(existing.has(key)||ledger.sources.has(key)||ledger.axes.has(key))continue;
+        const id="public:footway:"+key;
+        claims.push({axis:{id,key:id,a,b,independent:true},from,to,displayOnly:true});
+      }
       batch=null;
       ledger.clear();
       return {claims,evidence,accessLinks:result.accessLinks||[],mode};
