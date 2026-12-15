@@ -29,16 +29,48 @@ final class R511Ledger implements AutoCloseable {
                 db.execSQL("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{id,axis.getString("key"),
                         a.getDouble(0),a.getDouble(1),b.getDouble(0),b.getDouble(1),Math.min(l,h),Math.max(l,h),c.optBoolean("displayOnly")?1:0,axis.optString("label","")});
             }
+            JSONArray evidence=prepared.optJSONArray("evidence");
+            for(int i=0;evidence!=null&&i<evidence.length();i++){
+                JSONObject e=evidence.getJSONObject(i);
+                int kind=switch(e.getString("coverageState")){
+                    case "provisional" -> 3;
+                    case "ambiguous" -> 4;
+                    default -> throw new JSONException("unknown evidence");
+                };
+                detail(id,e.getJSONArray("a"),e.getJSONArray("b"),kind);
+            }
+            JSONArray links=prepared.optJSONArray("accessLinks");
+            for(int i=0;links!=null&&i<links.length();i++){
+                JSONArray path=links.getJSONArray(i);
+                for(int j=1;j<path.length();j++)detail(id,path.getJSONArray(j-1),path.getJSONArray(j),2);
+            }
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
+    }
+    // Only consecutive vertices supplied by r511. Never bridge two paths.
+    private void detail(String source,JSONArray a,JSONArray b,int type)throws Exception{
+        double x=a.getDouble(0),y=a.getDouble(1),u=b.getDouble(0),v=b.getDouble(1);
+        if(x>u||(x==u&&y>v)){JSONArray swap=a;a=b;b=swap;
+            x=a.getDouble(0);y=a.getDouble(1);u=b.getDouble(0);v=b.getDouble(1);}
+        if(Math.round(111320000.0*Math.hypot((u-x)*Math.cos(Math.toRadians((y+v)/2)),v-y))==0)return;
+        String axis="detail:"+type+":"+x+":"+y+":"+u+":"+v;
+        db.execSQL("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,?)",
+            new Object[]{source,axis,x,y,u,v,0,1,type,""});
     }
     // Feed the existing native renderer one physical or canonical section at a time.
     // Reuse the native interval union and contributor hit testing, including filters.
     // Display-only intervals must never enter the progress calculation.
     void sections(java.util.Set<String> selected, boolean includeDisplayOnly,
                   java.util.function.Consumer<LocalRoadCoverage.Section> sink) throws Exception {
+        stream(selected,includeDisplayOnly?"visual IN (0,1)":"visual=0",sink);
+    }
+    enum Detail { ACCESS, PROVISIONAL, AMBIGUOUS }
+    void details(Set<String> selected,Detail type,java.util.function.Consumer<LocalRoadCoverage.Section> sink)throws Exception{
+        stream(selected,"visual="+(2+type.ordinal()),sink);
+    }
+    private void stream(Set<String> selected,String predicate,java.util.function.Consumer<LocalRoadCoverage.Section> sink)throws Exception{
         try(Cursor c=db.rawQuery("SELECT axis,x,y,u,v,l,h,source,label FROM claims "+
-                (includeDisplayOnly?"":"WHERE visual=0 ")+"ORDER BY axis,source,l,h",null)){
+                "WHERE "+predicate+" "+"ORDER BY axis,source,l,h",null)){
             boolean row=c.moveToFirst();
             while(row){
                 String axis=c.getString(0),label=c.getString(8);
