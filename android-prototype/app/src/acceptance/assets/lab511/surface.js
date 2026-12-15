@@ -39,7 +39,13 @@ const Surface511 = (() => {
       const result=engine.apply(selected,confidence,mode,{choose:ExplorationFirst.choose,referenceVersion:'logical-corridors-v1',
         provenance:selected.provenance,resolveDriving:await mileage.prepare(selected,mode)});
       const evidence=(result.evidence||[]).filter(p=>UnifiedCoverage.evidenceVisibility(p,false,!result.novel.length&&!result.repeat.length));
-      const claims=batch;
+      const axes=new Map(batch.map(c=>[c.axis.key,c.axis]));
+      const claims=[];
+      for(const [,key,intervals] of ledger.snapshot().rows){
+        const axis=axes.get(key);
+        if(!axis)throw Error("unresolved axis");
+        for(const [from,to] of intervals)claims.push({axis,from,to});
+      }
       const existing=new Set(claims.map(c=>c.axis.key.split(":").slice(-2).join(":")));
       const ways=new Map(refs.refs.map(w=>[String(w.id),w]));
       const exact=(p,q)=>p&&q&&Math.round(p[0]*1e7)===Math.round(q[0]*1e7)&&Math.round(p[1]*1e7)===Math.round(q[1]*1e7);
