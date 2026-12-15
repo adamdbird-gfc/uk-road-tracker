@@ -1,0 +1,73 @@
+name: Publish verified owner build 325
+on:
+  push:
+    branches: [fix/native-r511-integration-322]
+    paths: [.github/workflows/publish-325-verified.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: roadprints-owner-publish-325
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      REV: 52e3dbfe90140b4fbd8cfa25754d64c8c70ea3ff
+      CHECK: 49567617964
+      REC: Recovery-ONLY-Roadprints-0.25.280-326.apk
+      APK: Roadprints-0.25.279-325.apk
+      TAG: roadprints-0.25.279-325
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require the tested sources and the signed in-place rehearsal
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
+          git diff --exit-code "$REV" HEAD -- android-prototype
+          for run in "$CHECK" 49566634902 49566634886; do
+            gh api "repos/$GH_REPO/actions/runs/$run" > "$RUNNER_TEMP/run.json"
+            jq -e '.status=="completed" and .conclusion=="success" and .event=="push" and .head_branch=="fix/native-r511-integration-322"' "$RUNNER_TEMP/run.json"
+            sha=$(jq -r .head_sha "$RUNNER_TEMP/run.json")
+            if [[ "$run" == "$CHECK" ]]; then test "$sha" = "$REV"; fi
+            git diff --exit-code "$sha" "$REV" -- android-prototype/app/src/main android-prototype/app/build.gradle.kts
+          done
+          gh run download "$CHECK" -n owner-325-verified-pair -D "$RUNNER_TEMP/pair"
+          cd "$RUNNER_TEMP/pair"
+          sha256sum -c "$APK.sha256"
+          echo "3be082031bbe6c3f228299cb8f29304b275db0e95a6da96c4ede0dece243fcf2  $APK" | sha256sum -c -
+          (cd recovery && sha256sum -c Roadprints-0.25.280-326.apk.sha256)
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install build-tools\;35.0.0 >/dev/null; fi
+          "$tools/apksigner" verify --print-certs "$APK" | grep -F "certificate SHA-256 digest: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031"
+          "$tools/aapt" dump badging "$APK" | grep -F "package: name='com.roadprints.capture' versionCode='325' versionName='0.25.279'"
+          cp recovery/Roadprints-0.25.280-326.apk "$REC"
+          sha256sum "$REC" > "$REC.sha256"
+          "$tools/apksigner" verify --print-certs "$REC" | grep -F "certificate SHA-256 digest: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031"
+          "$tools/aapt" dump badging "$REC" | grep -F "package: name='com.roadprints.capture' versionCode='326' versionName='0.25.280'"
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          Owner validation. Install Roadprints 325 over 323 or 324 without uninstalling or clearing app data.
+
+          Fixes a map assembly failure when cached coordinates for the same reference edge differ in decimal precision. Separates genuine geometry variants and reports map failures separately from timeouts. Validation on the owner's full archive remains pending.
+
+          Only install Recovery-ONLY 326 if rollback is needed. It restores build 322 behaviour in place. Returning to 325 after installing 326 requires a higher version build to keep data in place.
+
+          Signed installation and recovery rehearsal https://github.com/$GH_REPO/actions/runs/$CHECK
+
+          SHA-256 $(cut -d' ' -f1 "$APK.sha256")
+          NOTES
+      - name: Publish the tested bytes without rebuilding
+        run: |
+          set -euo pipefail
+          if ! git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then git push origin "$REV:refs/tags/$TAG"; fi
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$REV"
+          cd "$RUNNER_TEMP/pair"
+          gh release create "$TAG" --verify-tag "$APK" "$APK.sha256" "$REC#Recovery only - restores build 322 (326)" "$REC.sha256" --prerelease --latest=false --title "Roadprints 0.25.279 (325) — LAB map loading fix" --notes-file "$RUNNER_TEMP/notes.md"
+          sha=$(cut -d' ' -f1 "$APK.sha256")
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg apk "$APK" --arg sha "sha256:$sha" '.assets[]|select(.name==$apk and .state=="uploaded" and .digest==$sha)|.browser_download_url'
+          sha=$(cut -d' ' -f1 "$REC.sha256")
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg apk "$REC" --arg sha "sha256:$sha" '.assets[]|select(.name==$apk and .state=="uploaded" and .digest==$sha)|.browser_download_url'
