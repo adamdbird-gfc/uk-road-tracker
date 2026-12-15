@@ -41,6 +41,48 @@ public class R511Test {
             assertTrue(drawn);
         }
     }
+    private static long used(){
+        Runtime rt=Runtime.getRuntime();
+        return rt.totalMemory()-rt.freeMemory();
+    }
+    @Test public void archiveScaleDisplay()throws Exception{
+        Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertTrue(ctx.getPackageName().endsWith(".milepostacceptance"));
+        final int count=46967;
+        long peak=used();
+        try(R511Ledger ledger=new R511Ledger(java.io.File.createTempFile("scale",".sqlite",ctx.getCacheDir()));
+            R511Surface engine=new R511Surface(ctx)){
+            // Same number of local lines as the 322 owner diagnostic, two sources per interval.
+            for(int i=0;i<count;i+=60){
+                JSONArray batch=new JSONArray();
+                for(int j=i;j<Math.min(count,i+60);j++){
+                    double x=.37+(j%200)*.00001,y=51.43+(j/200)*.00001;
+                    JSONObject axis=new JSONObject().put("key","test:"+j)
+                        .put("a",new JSONArray().put(x).put(y))
+                        .put("b",new JSONArray().put(x+.00001).put(y));
+                    batch.put(new JSONObject().put("axis",axis).put("from",0).put("to",1));
+                }
+                JSONObject row=new JSONObject().put("claims",batch);
+                ledger.replace("foot"+i,row);
+                ledger.replace("repeat"+i,row);
+                peak=Math.max(peak,used());
+            }
+            MapActivity.MapRoutes routes=new MapActivity.MapRoutes();
+            ledger.sections(null,true,s->{
+                assertEquals(2,s.history.size());
+                routes.addLocalRoad(s);
+            });
+            assertEquals(count,routes.localRoadSegments.size());
+            JSONObject journey=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"complete\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
+            assertTrue(engine.prepare(journey,new JSONObject()).getBoolean("indexed"));
+            peak=Math.max(peak,used());
+            draw(routes.localRoadSegments,null);
+            peak=Math.max(peak,used());
+            long limit=Math.min(Runtime.getRuntime().maxMemory(),256L<<20);
+            android.util.Log.i("SurfaceGate","lines="+routes.localRoadSegments.size()+" sampled_java_mib="+(peak>>20)+" limit_mib="+(limit>>20));
+            assertTrue("less than 32 MiB reserve in local layer",peak+33554432<limit);
+        }
+    }
     @Test public void savedEditsAndSharedCoverage()throws Exception{
         Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertTrue(ctx.getPackageName().endsWith(".milepostacceptance"));

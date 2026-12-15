@@ -72,4 +72,5 @@ jobs:
           adb install "$(find android-prototype/app/build/outputs/apk/acceptance -name '*.apk' | head -1)"
           adb install "$(find android-prototype/app/build/outputs/apk/androidTest/acceptance -name '*.apk' | head -1)"
           adb shell am instrument -w -e class com.roadprints.capture.R511Test com.roadprints.capture.milepostacceptance.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/result"
-          grep -F 'OK (1 test)' "$RUNNER_TEMP/result"
+          adb logcat -d -s SurfaceGate:I | grep 'lines=46967'
+          grep -F 'OK (2 tests)' "$RUNNER_TEMP/result"
