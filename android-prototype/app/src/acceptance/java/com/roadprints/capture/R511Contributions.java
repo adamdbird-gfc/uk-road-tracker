@@ -9,6 +9,29 @@ import org.json.*;
 /** Single input adapter for the walking layer. No edits to the journey archive.
  * Native accepted interval rows are inputs only, never a second drawn surface. */
 final class R511Contributions {
+    // JourneyStore.get() can persist a best-effort schema upgrade. A display
+    // rebuild must never invoke it, even for old imports without shared fields.
+    static JSONObject readOnly(File source) throws Exception {
+        if(source.length()>4L*1024*1024)throw new IOException("deferred input");
+        JSONObject data=new JSONObject();
+        try(android.util.JsonReader reader=new android.util.JsonReader(new InputStreamReader(
+                new FileInputStream(source),java.nio.charset.StandardCharsets.UTF_8))){
+            reader.beginObject();
+            while(reader.hasNext()){
+                String k=reader.nextName();
+                switch(k){
+                    case "capture_quality","capture_route_samples","journey_corrections","journey_id",
+                         "mode","processing_result","processing_status","revision","route_geometry",
+                         "source","started_at","ended_at","stops","timeline_source_evidence" ->
+                            data.put(k,JourneyStore.readEvidenceValue(reader));
+                    default -> reader.skipValue();
+                }
+            }
+            reader.endObject();
+        }
+        return data;
+    }
+
     static void refresh(Context app, String id, LocalRoadCoverage local,
                         R511Surface engine,R511Ledger ledger, JSONObject neighbours) throws Exception {
         File source=JourneyStore.archiveFile(app,id);
@@ -16,7 +39,7 @@ final class R511Contributions {
         if(!source.isFile() || source.length()>4L*1024*1024)throw new IOException("deferred source");
         LocalRoadCoverage.Prepared existing=local.cachedFoot(source,token);
         if(existing==null)throw new IOException("native intervals pending");
-        JSONObject journey=JourneyStore.get(app,id);
+        JSONObject journey=readOnly(source);
         if(journey==null||!id.equals(journey.getString("journey_id"))) throw new IOException("source changed");
         JSONArray rows=new JSONArray();
         append(rows,existing.spans(),null);
