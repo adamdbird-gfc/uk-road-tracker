@@ -1,4 +1,4 @@
-name: Verify 322 coverage and archive safeguards
+name: Verify 325 coverage and archive safeguards
 on:
   push:
     branches: [fix/native-r511-integration-322]

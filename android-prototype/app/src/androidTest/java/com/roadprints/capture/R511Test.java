@@ -45,6 +45,36 @@ public class R511Test {
         Runtime rt=Runtime.getRuntime();
         return rt.totalMemory()-rt.freeMemory();
     }
+    @Test public void conflictingCacheRowsDoNotAbortMap() throws Exception {
+        Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        try(R511Ledger db=new R511Ledger(java.io.File.createTempFile("mixed",".sqlite",ctx.getCacheDir()))){
+            JSONObject axis=new JSONObject().put("key","sample")
+                .put("a",new JSONArray("[0.2,51.4]")).put("b",new JSONArray("[0.201,51.4]"));
+            JSONObject span=new JSONObject().put("axis",axis).put("from",0).put("to",0.75);
+            JSONObject data=new JSONObject().put("claims",new JSONArray().put(span));
+            db.replace("lab",data);
+            axis.getJSONArray("b").put(0,0.2009999999999978);
+            db.replace("native",data);
+            axis.getJSONArray("b").put(0,0.202);
+            db.replace("different",data);
+            axis.getJSONArray("b").put(0,0.2);
+            db.replace("invalid",data);
+            java.util.List<LocalRoadCoverage.Section> rows=new java.util.ArrayList<>();
+            db.sections(java.util.Set.of("lab","native"),true,rows::add);
+            assertEquals(1,rows.size());
+            assertEquals(2,rows.get(0).history.size());
+            assertEquals(1,rows.get(0).lines.size());
+            assertEquals(0,db.degenerate);
+            rows.clear();
+            db.sections(null,true,rows::add);
+            assertEquals(2,rows.size());
+            assertEquals(1,db.variants);
+            assertEquals(1,db.degenerate);
+            assertNotEquals(rows.get(0).id,rows.get(1).id);
+            db.replace("native",new JSONObject().put("claims",new JSONArray()));
+            assertTrue(geometry(db).contains("sample/0/"));
+        }
+    }
     @Test public void archiveScaleDisplay()throws Exception{
         Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertTrue(ctx.getPackageName().endsWith(".milepostacceptance"));

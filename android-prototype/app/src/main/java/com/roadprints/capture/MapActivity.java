@@ -660,13 +660,23 @@ public class MapActivity extends Activity {
                 "phase=" + stage + " request=" + mapLoadGeneration);
     }
 
-    private void mapFailure(int request,String message) {
+    private void mapFailure(int request,String message,Exception error) {
         if(request!=mapLoadGeneration||isFinishing()||isDestroyed())return;
-        PerformanceDiagnostics.timing("map_timeout_stage",
+        String origin="";
+        if(error!=null){
+            origin=" exception="+error.getClass().getSimpleName();
+            for(StackTraceElement frame:error.getStackTrace()){
+                if(frame.getClassName().startsWith("com.roadprints.capture.")){
+                    origin+=" at="+frame.getFileName()+"_"+frame.getLineNumber();
+                    break;
+                }
+            }
+        }
+        PerformanceDiagnostics.timing(error==null?"map_timeout_stage":"map_failure_stage",
                 android.os.SystemClock.elapsedRealtime() - mapStageStartedAt,
                 "phase=" + mapLoadStage + " total_ms="
                         + (android.os.SystemClock.elapsedRealtime() - mapStartedAt)
-                        + " completed=" + scanDeadline.completed() + " build=" + BuildConfig.VERSION_CODE);
+                        + " completed=" + scanDeadline.completed() + " build=" + BuildConfig.VERSION_CODE + origin);
         mapLoadGeneration++;cancelMapWork();clearProgressivePreview();hideMapLoading();mapLoadFailed=true;
         mapSubtitle.setText(message);mapSubtitle.setOnClickListener(v->retryMap());
         setMapReady(false);showMapRecovery(true);
@@ -779,7 +789,7 @@ public class MapActivity extends Activity {
                         "phase=" + mapLoadStage + " completed=" + deadline.completed()
                                 + " build=" + BuildConfig.VERSION_CODE + " scan_finished=" + deadline.finished() + " extra_ms=" + delay);
                 if (delay > 0) mainHandler.postDelayed(this, delay);
-                else mapFailure(generation, "Loading took too long. Retry or Reset your filters.");
+                else mapFailure(generation, "Loading took too long. Retry or Reset your filters.",null);
             }
         };
         mainHandler.postDelayed(mapDeadline,MAP_TIMEOUT_MS);
@@ -818,7 +828,7 @@ public class MapActivity extends Activity {
                 if (Thread.currentThread().isInterrupted() || generation != mapLoadGeneration) return;
                 android.util.Log.i("RoadprintsTiming", "map_prepare_ms="+measurement.duration());
             } catch (Exception error) {
-                mainHandler.post(() -> mapFailure(generation,"Your roads could not be loaded. Retry or Reset your filters."));
+                mainHandler.post(() -> mapFailure(generation,"Your roads could not be loaded. Retry or Reset your filters.",error));
                 return;
             }
             if (mapRoutes.localRoadLayer == null) mapRoutes.localRoadLayer = new LocalRoadLayer(mapRoutes.localRoadSegments);
@@ -1099,7 +1109,7 @@ public class MapActivity extends Activity {
                 getIntent().removeExtra("replay_journey_id");
                 startReplay(new HashSet<>(java.util.Collections.singleton(replay)));
             }
-            }catch(Exception error){if(mapView!=null)mapView.endOverviewUpdate(false);mapFailure(generation,"Map display failed. Retry or Reset your filters.");}
+            }catch(Exception error){if(mapView!=null)mapView.endOverviewUpdate(false);mapFailure(generation,"Map display failed. Retry or Reset your filters.",error);}
         });
     }
     private void refreshSettlementMap(int generation, String code, String name,

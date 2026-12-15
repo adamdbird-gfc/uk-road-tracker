@@ -1,7 +1,6 @@
 package com.roadprints.capture;
 
 import java.util.*;
-import java.io.IOException;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import org.json.*;
@@ -76,15 +75,29 @@ final class R511Ledger implements AutoCloseable {
     void details(Set<String> selected,Detail type,java.util.function.Consumer<LocalRoadCoverage.Section> sink)throws Exception{
         stream(selected,"visual="+(2+type.ordinal()),sink);
     }
+    // OSM source points have seven decimal places. Twelve retain substantially
+    // more precision while removing native projection round-trip noise. Group
+    // only identical ordered endpoints on the same axis, including old cache rows.
+    // Different geometries must never share fractions or abort unrelated axes.
+    private static boolean same(Cursor c,String axis,double x,double y,double u,double v){
+        return axis.equals(c.getString(0)) && x==c.getDouble(1) && y==c.getDouble(2)
+                && u==c.getDouble(3) && v==c.getDouble(4);
+    }
+    int variants,degenerate;
     private void stream(Set<String> selected,String predicate,java.util.function.Consumer<LocalRoadCoverage.Section> sink)throws Exception{
-        try(Cursor c=db.rawQuery("SELECT axis,x,y,u,v,l,h,source,label FROM claims "+
-                "WHERE "+predicate+" "+"ORDER BY axis,source,l,h",null)){
+        try(Cursor c=db.rawQuery("SELECT axis,round(x,12),round(y,12),round(u,12),round(v,12),l,h,source,label FROM claims "+
+                "WHERE "+predicate+" "+"ORDER BY 1,2,3,4,5,8,6,7",null)){
+            String previous=null;
             boolean row=c.moveToFirst();
             while(row){
                 String axis=c.getString(0),label=c.getString(8);
                 double x=c.getDouble(1),y=c.getDouble(2),u=c.getDouble(3),v=c.getDouble(4);
                 int mm=Math.toIntExact(Math.round(111320000.0*Math.hypot((u-x)*Math.cos(Math.toRadians((y+v)/2)),v-y)));
-                if(mm<=0)throw new IOException("invalid surface axis");
+                if(mm<=0){
+                    if(selected==null||selected.contains(c.getString(7)))degenerate++;
+                    row=c.moveToNext();
+                    continue;
+                }
                 Map<String,int[]> history=new LinkedHashMap<>();
                 do {
                     String id=c.getString(7);
@@ -92,8 +105,6 @@ final class R511Ledger implements AutoCloseable {
                     int[] spans=new int[4];
                     int n=0;
                     do {
-                        if(x!=c.getDouble(1)||y!=c.getDouble(2)||u!=c.getDouble(3)||v!=c.getDouble(4))
-                            throw new IOException("conflicting axis identity");
                         if(retain){
                             int a=(int)Math.round(c.getDouble(5)*mm),b=(int)Math.round(c.getDouble(6)*mm);
                             if(b>a){
@@ -105,10 +116,17 @@ final class R511Ledger implements AutoCloseable {
                             }
                         }
                         row=c.moveToNext();
-                    }while(row&&axis.equals(c.getString(0))&&id.equals(c.getString(7)));
+                    }while(row&&same(c,axis,x,y,u,v)&&id.equals(c.getString(7)));
                     if(n>0)history.put(id,Arrays.copyOf(spans,n));
-                }while(row&&axis.equals(c.getString(0)));
-                if(!history.isEmpty())sink.accept(new LocalRoadCoverage.Section(axis,label,mm,
+                }while(row&&same(c,axis,x,y,u,v));
+                if(history.isEmpty())continue;
+                String id=axis;
+                if(axis.equals(previous)){
+                    variants++;
+                    id=axis+"@"+x+","+y+","+u+","+v;
+                }
+                previous=axis;
+                sink.accept(new LocalRoadCoverage.Section(id,label,mm,
                         new JSONArray().put(x).put(y),new JSONArray().put(u).put(v),history));
             }
         }

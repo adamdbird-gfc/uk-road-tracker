@@ -60,11 +60,13 @@ final class R511Map implements AutoCloseable {
             for(R511Ledger.Detail kind:R511Ledger.Detail.values())
                 ledger.details(selected,kind,s->out.localRoadSegments.addAll(s.lines));
         }
+        if(ledger!=null && ledger.degenerate>0)out.footFallbackIncomplete=true;
         out.labSources=selected.size();
         out.labPending=pending;
         out.hasFootLinks|=!selected.isEmpty()||pending>0;
         PerformanceDiagnostics.timing("map_lab_surface",0,"sources="+selected.size()+" prepared="+prepared+
-             " cache_hits="+hits+" pending="+pending+" extra_credit_mm=0");
+             " cache_hits="+hits+" pending="+pending+" variants="+(ledger==null?0:ledger.variants)
+             +" degenerate="+(ledger==null?0:ledger.degenerate)+" extra_credit_mm=0 build="+BuildConfig.VERSION_CODE);
     }
     public void close(){if(engine!=null)engine.close();if(ledger!=null)ledger.close();}
 }

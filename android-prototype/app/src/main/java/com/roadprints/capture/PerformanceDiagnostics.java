@@ -137,7 +137,7 @@ final class PerformanceDiagnostics {
         // Important coverage diagnostics must survive the 16KB rolling log.
         // Otherwise a large map can rotate the relevant attribution counters out
         // before the owner opens Utilities to copy a report.
-        if (value.startsWith("map_mode_coverage ") || value.startsWith("map_local_roads ")
+        if (value.startsWith("map_failure_stage ") || value.startsWith("map_lab_surface ") || value.startsWith("map_mode_coverage ") || value.startsWith("map_local_roads ")
                 || value.startsWith("map_timeout_stage ") || value.startsWith("archive_prepare_lock_wait ")
                 || value.startsWith("map_archive_progress ") || value.startsWith("map_slow_contribution "))
             edit.putString(value.substring(0, value.indexOf(' ')), entry.trim());
@@ -159,7 +159,8 @@ final class PerformanceDiagnostics {
         String latestArchiveWait = prefs.getString("archive_prepare_lock_wait", "");
         String latestProgress = prefs.getString("map_archive_progress", "");
         String latestSlowContribution = prefs.getString("map_slow_contribution", "");
-        String summary = (latestModes.isEmpty() ? "" : latestModes + "\n")
+        String summary = prefs.getString("map_failure_stage","")+"\n"+prefs.getString("map_lab_surface","")+"\n"
+                + (latestModes.isEmpty() ? "" : latestModes + "\n")
                 + (latestRoads.isEmpty() ? "" : latestRoads + "\n")
                 + (latestTimeout.isEmpty() ? "" : latestTimeout + "\n")
                 + (latestArchiveWait.isEmpty() ? "" : latestArchiveWait + "\n")
