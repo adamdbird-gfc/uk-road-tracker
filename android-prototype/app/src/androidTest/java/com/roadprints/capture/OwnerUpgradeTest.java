@@ -44,14 +44,19 @@ public class OwnerUpgradeTest {
     // Public OSM ways 1334827267 and 700497658/654/23108673. Disposable records only.
     @Test public void picture() throws Exception {
         int build=version();
+        // Additional public OSM pairs 1451971437 / 103815804 and 732964444 / Fleet Street.
         String[] lines={
             "[[0.3669007,51.441643],[0.3669697,51.4416267],[0.3670569,51.4416075],[0.3672239,51.4415746],[0.3672844,51.4415651],[0.3674079,51.4415474],[0.3675726,51.4415265],[0.3677221,51.4415098],[0.3680307,51.441483],[0.3683712,51.4414537]]",
-            "[[0.3667215,51.4416607],[0.3667515,51.4416471],[0.3668425,51.4416142],[0.3669703,51.4415819],[0.3670718,51.4415602],[0.3673374,51.4415145],[0.3674628,51.4414953],[0.3675978,51.441479],[0.3683644,51.4414097],[0.3684628,51.4413993],[0.3685225,51.4413929],[0.3685313,51.441392],[0.3687963,51.4413698]]"};
-        for(int i=0;i<2;i++){
+            "[[0.3667215,51.4416607],[0.3667515,51.4416471],[0.3668425,51.4416142],[0.3669703,51.4415819],[0.3670718,51.4415602],[0.3673374,51.4415145],[0.3674628,51.4414953],[0.3675978,51.441479],[0.3683644,51.4414097],[0.3684628,51.4413993],[0.3685225,51.4413929],[0.3685313,51.441392],[0.3687963,51.4413698]]",
+            "[[0.3712216,51.4322183],[0.3709306,51.4323361],[0.3703683,51.4325764],[0.3699472,51.4327579],[0.3698409,51.432803],[0.3697599,51.4328373],[0.3697348,51.4328514],[0.3696428,51.4329054],[0.3695793,51.4329461],[0.3695603,51.4329606],[0.3695505,51.4329701]]",
+            "[[0.371018,51.4322547],[0.3702516,51.4325819],[0.3698066,51.4327719],[0.3696464,51.4328505],[0.3696051,51.4328741],[0.3695387,51.4329118],[0.3694304,51.4329829]]",
+            "[[-0.1095767,51.5140336],[-0.1094137,51.5140659],[-0.1092696,51.5140819],[-0.1092072,51.5140863],[-0.1084755,51.5141377],[-0.1083405,51.5141411],[-0.1079976,51.5141497]]",
+            "[[-0.1074169,51.5142137],[-0.1074535,51.5142145],[-0.1075008,51.5142145],[-0.1076904,51.5142167],[-0.1077565,51.5142163],[-0.1078242,51.5142153],[-0.1079549,51.5142159],[-0.1080586,51.5142166],[-0.1081972,51.5142112],[-0.1083296,51.5142068],[-0.1084314,51.5142039],[-0.1084779,51.514202],[-0.1085364,51.5141984],[-0.1086806,51.5141928],[-0.1087319,51.5141896],[-0.1088386,51.5141803],[-0.1089133,51.514174],[-0.1090273,51.5141639],[-0.1091025,51.5141589],[-0.1091754,51.5141529],[-0.109222,51.5141488],[-0.1093043,51.5141422],[-0.1094354,51.5141251]]"};
+        for(int i=0;i<lines.length;i++){
             JSONObject j=JourneyStore.get(ctx,"fixture");
             j.remove("journey_corrections");
-            j.put("journey_id","example"+i).put("mode",i==0?"walking":"driving");
-            if(i==0)j.put("journey_corrections",new JSONObject().put("removed_road_ids",new JSONArray().put("name:other street")));
+            j.put("journey_id","example"+i).put("mode",i%2==0?"walking":"driving");
+            if(i%2==0)j.put("journey_corrections",new JSONObject().put("removed_road_ids",new JSONArray().put("name:other street")));
             j.getJSONObject("route_geometry").put("coordinates",new JSONArray(lines[i]));
             j.getJSONObject("processing_result").getJSONObject("geojson").getJSONArray("features")
                 .getJSONObject(0).getJSONObject("geometry").put("coordinates",new JSONArray(lines[i]));
@@ -59,15 +64,27 @@ public class OwnerUpgradeTest {
         }
         MapActivity activity=open();
         RoutePreviewView map=(RoutePreviewView)field(activity,"mapView");
-        runner.runOnMainSync(()->{map.restoreCameraState(.36768,51.44152,18);map.invalidate();});
+        MapActivity.MapRoutes drawn=(MapActivity.MapRoutes)field(activity,"displayedRoutes");
+        android.util.Log.i("ParityFrame","version="+build+" lines="+drawn.localRoadSegments.size()+" mm="+drawn.localRoadMillimetres+
+            " lab="+field(drawn,"labSources")+" pending="+field(drawn,"labPending")+
+            " heapMiB="+((Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())>>20));
+        double[][] views={{.36768,51.44152},{.37028,51.43262},{-.10876,51.51415}};
+        for(int index=0;index<views.length;index++){
+        double[] view=views[index];
+        runner.runOnMainSync(()->map.restoreCameraState(view[0],view[1],18));
         runner.waitForIdleSync();
         Thread.sleep(900);
         android.graphics.Bitmap image=runner.getUiAutomation().takeScreenshot();
-        try(java.io.OutputStream out=new java.io.FileOutputStream(new java.io.File(ctx.getCacheDir(),"control.png"))){
+        try(java.io.OutputStream out=new java.io.FileOutputStream(new java.io.File(ctx.getCacheDir(),"control"+index+".png"))){
             assertTrue(android.graphics.Bitmap.createScaledBitmap(image,540,image.getHeight()*540/image.getWidth(),true)
                 .compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
         }
-        for(int i=0;i<2;i++)JourneyStore.delete(ctx,"example"+i);
+        image.recycle();
+        }
+        MapActivity.MapRoutes warm=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
+        assertEquals(drawn.localRoadMillimetres,warm.localRoadMillimetres);
+        assertEquals(drawn.localRoadSegments.size(),warm.localRoadSegments.size());
+        for(int i=0;i<lines.length;i++)JourneyStore.delete(ctx,"example"+i);
     }
     @Test public void candidate()throws Exception{
         assertEquals(327,version());

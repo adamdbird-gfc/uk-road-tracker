@@ -20,8 +20,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: adamdbird-gfc/uk-road-tracker
-      TESTED_SOURCE: 9f0cef5713dfa01b11c45dfecd78ad5aababbea0
-      VALIDATION_RUN: 49655117242
+      TESTED_SOURCE: c8b96488cde081db62eb13be89e7052fa34392ab
+      VALIDATION_RUN: 49656338355
       CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
       TAG: roadprints-0.25.281-327
       APK: Roadprints-0.25.281-327.apk
@@ -37,7 +37,7 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$VALIDATION_RUN" \
             --jq '{head_sha,conclusion,status}' | \
             jq -e --arg sha "$TESTED_SOURCE" '.head_sha==$sha and .conclusion=="success" and .status=="completed"'
-          gh api "repos/$GH_REPO/actions/runs/49655117244" --jq .conclusion | grep -x success
+          gh api "repos/$GH_REPO/actions/runs/49656338330" --jq .conclusion | grep -x success
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::Version 327 already exists"
             exit 1
@@ -185,9 +185,12 @@ jobs:
           check baseline
           picture() {
             check picture
-            adb exec-out run-as "$pkg" cat cache/control.png > "$RUNNER_TEMP/$1.png"
-            test -s "$RUNNER_TEMP/$1.png"
-            base64 -w 3000 "$RUNNER_TEMP/$1.png" | sed "s/^/OSMSHOT-$1-/"
+            for i in 0 1 2; do
+              adb exec-out run-as "$pkg" cat "cache/control$i.png" > "$RUNNER_TEMP/$1-$i.png"
+              test -s "$RUNNER_TEMP/$1-$i.png"
+              base64 -w 3000 "$RUNNER_TEMP/$1-$i.png" | sed "s/^/OSMSHOT-$1-$i-/"
+            done
+            adb logcat -d -s ParityFrame:I
           }
           picture 325
           snapshot > "$RUNNER_TEMP/old"
