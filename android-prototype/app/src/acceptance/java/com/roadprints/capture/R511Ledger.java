@@ -9,7 +9,7 @@ final class R511Ledger implements AutoCloseable {
     private final SQLiteDatabase db;
     R511Ledger(java.io.File cache) {
         db=SQLiteDatabase.openOrCreateDatabase(cache,null);
-        db.execSQL("CREATE TABLE IF NOT EXISTS claims(source TEXT,axis TEXT,x REAL,y REAL,u REAL,v REAL,l REAL,h REAL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS claims(source TEXT,axis TEXT,x REAL,y REAL,u REAL,v REAL,l REAL,h REAL,visual INTEGER)");
         db.execSQL("CREATE INDEX IF NOT EXISTS coverage ON claims(axis,l,h)");
         db.execSQL("CREATE INDEX IF NOT EXISTS contributor ON claims(source)");
     }
@@ -24,15 +24,16 @@ final class R511Ledger implements AutoCloseable {
                 double l=c.getDouble("from"),h=c.getDouble("to");
                 if(!(l>=0&&l<=1&&h>=0&&h<=1))throw new JSONException("invalid interval");
                 if(l==h)continue;
-                db.execSQL("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?)",new Object[]{id,axis.getString("key"),
-                        a.getDouble(0),a.getDouble(1),b.getDouble(0),b.getDouble(1),Math.min(l,h),Math.max(l,h)});
+                db.execSQL("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?)",new Object[]{id,axis.getString("key"),
+                        a.getDouble(0),a.getDouble(1),b.getDouble(0),b.getDouble(1),Math.min(l,h),Math.max(l,h),c.optBoolean("displayOnly")?1:0});
             }
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
     interface Draw {void line(String key,double x,double y,double u,double v,double start,double end);}
-    void stream(Draw output){
-        try(Cursor c=db.rawQuery("SELECT axis,x,y,u,v,l,h FROM claims ORDER BY axis,l,h",null)){
+    void stream(Draw output){ stream(output,true); }
+    void stream(Draw output,boolean includeDisplayOnly){
+        try(Cursor c=db.rawQuery("SELECT axis,x,y,u,v,l,h FROM claims "+(includeDisplayOnly?"":"WHERE visual=0 ")+"ORDER BY axis,l,h",null)){
             String key=null;double x=0,y=0,u=0,v=0,l=0,h=0;
             while(c.moveToNext()){
                 String next=c.getString(0);
