@@ -20,6 +20,7 @@ jobs:
           gradle-version: '8.10.2'
       - name: Load the verified Build 314 reference assets
         env:
+          CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail

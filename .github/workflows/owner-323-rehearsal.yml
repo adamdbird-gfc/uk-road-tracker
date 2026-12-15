@@ -113,6 +113,9 @@ jobs:
           umask 077
           printf '%s' "$ROADPRINTS_DEBUG_KEYSTORE_B64" | base64 --decode > "$ROADPRINTS_DEBUG_KEYSTORE"
           unset ROADPRINTS_DEBUG_KEYSTORE_B64
+          # Only the disposable upgrade driver targets the signed application.
+          mkdir -p "$RUNNER_TEMP/sandbox-tests"
+          find android-prototype/app/src/androidTest/java -name '*.java' ! -name OwnerUpgradeTest.java -exec mv {} "$RUNNER_TEMP/sandbox-tests/" \;
           gradle --no-daemon -p android-prototype -Pandroid.builder.sdkDownload=false -PownerRehearsal=true :app:assembleDebug :app:assembleDebugAndroidTest
           cp android-prototype/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/$APK"
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
@@ -141,6 +144,13 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/322.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/322.apk" | grep -F "versionCode='322'"
           cat "$RUNNER_TEMP/$APK.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-candidate-only
+          retention-days: 3
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/Roadprints-0.25.277-323.apk*
       - name: Rehearse in-place replacement on disposable AOSP emulator
         timeout-minutes: 12
         run: |
