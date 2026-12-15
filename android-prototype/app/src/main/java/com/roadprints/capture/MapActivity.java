@@ -831,7 +831,7 @@ public class MapActivity extends Activity {
             // This is an in-process, explicitly incomplete interactive view,
             // NOT an authoritative disk snapshot. Do not materialise another
             // copy of its 44k local-road lines.
-            boolean retainInteractive = mapRoutes.canRetainInteractiveMap(freeHeadroom);
+            boolean retainInteractive = mapRoutes.labPending==0 && mapRoutes.canRetainInteractiveMap(freeHeadroom);
             if (retainInteractive && selection.isAll()
                     && generation == mapLoadGeneration && currentRevision == revision) {
                 synchronized (MAP_CACHE_LOCK) {
@@ -1413,7 +1413,8 @@ public class MapActivity extends Activity {
         PerformanceDiagnostics.ArchiveHeapSample heap = new PerformanceDiagnostics.ArchiveHeapSample();
         final MapGcDiagnostics mapGc = new MapGcDiagnostics();
         long localRoadNanos[] = {0};
-        try (MapJourneyStore records = new MapJourneyStore(getApplicationContext());
+        try (R511Map lab = new R511Map(getApplicationContext());
+             MapJourneyStore records = new MapJourneyStore(getApplicationContext());
              LocalRoadCoverage local = LocalRoadCoverage.open(getApplicationContext());
              CompactJourneyCache overseasCache = new CompactJourneyCache(getApplicationContext(), "map-overseas-v1");
              FootReferenceResidual footLinks = new FootReferenceResidual(getApplicationContext(), local==null ? "none" : local.referenceVersion());
@@ -1557,7 +1558,7 @@ public class MapActivity extends Activity {
                 RoadReference.Statistics referenceBefore = local.referenceStatistics();
                 int heldBefore = local.held;
                 long started = System.nanoTime();
-                LocalRoadCoverage.Prepared coverage = local.contribution(record,footLinks,journey.optString("journey_id"));
+                LocalRoadCoverage.Prepared coverage = local.contribution(record,null,journey.optString("journey_id"));
                 long contributionElapsed = (System.nanoTime() - started) / 1_000_000L;
                 if (contributionElapsed >= 1500 || local.held > heldBefore) {
                     RoadReference.Statistics referenceAfter = local.referenceStatistics();
@@ -1573,13 +1574,16 @@ public class MapActivity extends Activity {
                 }
                 String journeyId = journey.optString("journey_id");
                 if (coverage != null && !journeyId.isEmpty()) {
+                    boolean represented = roadModeIndex==1 && lab.accept(journeyId,record.source,record.token,coverage);
+                    if(!represented && roadModeIndex==1 && !coverage.majorSpans().isEmpty())
+                        footLinks.prepare(record.source,record.token,journeyId,coverage,true);
                     local.add(journeyId, coverage.spans());
                     if (!coverage.spans().isEmpty()) modeWithLocal[roadModeIndex]++;
                     // Residual matched walking/running segments too far from
                     // any UK reference edge may be displayed, not credited.
                     // Both this and canonical coverage originate in the same
                     // owner-corrected accepted projection and source-token cache.
-                    if (roadModeIndex == 1 && coverage.residual() != null) {
+                    if (!represented && roadModeIndex == 1 && coverage.residual() != null) {
                         JSONArray candidates = coverage.residual();
                         for (int i = 0; i < candidates.length(); i++) {
                             JSONArray points = candidates.optJSONArray(i);
@@ -1781,12 +1785,12 @@ public class MapActivity extends Activity {
             markMapHeap("before_local_sections");
             // Each section is already retained by MapRoutes; avoid a second
             // temporary all-sections list at the highest archive heap watermark.
-            local.drainSections(output::addLocalRoad);
+            lab.finish(output,local);
             // Display only. Share local section union and tap history, never
             // feed the progress ledger, canonical totals or disk snapshots.
             footLinks.finishDeferred(local);
             footLinks.drain(section -> output.localRoadSegments.addAll(section.lines));
-            output.hasFootLinks = footLinks.count>0;
+            output.hasFootLinks |= footLinks.count>0;
             output.footFallbackIncomplete |= footLinks.held>0;
             PerformanceDiagnostics.timing("map_foot_links",0,
                     "intervals="+footLinks.count+" display_unique_mm="+footLinks.uniqueMm
@@ -3579,6 +3583,7 @@ public class MapActivity extends Activity {
             return "Some explored A-road sections could not be shown. See diagnostics.";
         if (routes.extraRemaining.held > 0)
             return "Some unexplored A-road sections could not be shown. See diagnostics.";
+        if (routes.labPending>0) return "Updating walking routes · "+routes.labPending+" still using saved coverage. Reopen the map to retry.";
         if (routes.footFallbackIncomplete)
             return "Walking and running pathway display is partial · saved journeys and verified canonical coverage are preserved.";
         if (routes.internationalCoverageIncomplete)
@@ -3636,6 +3641,7 @@ public class MapActivity extends Activity {
         boolean internationalCoverageIncomplete;
         boolean footFallbackIncomplete;
         long localRoadMillimetres;
+        int labSources,labPending;
         boolean hasFootLinks;
 
         /** A complete assessment with explicitly held source rows is reusable.

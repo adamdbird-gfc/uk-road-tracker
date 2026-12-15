@@ -24,14 +24,14 @@ android {
         versionNameSuffix = "-synthetic-acceptance"
         matchingFallbacks += listOf("debug")
     }
-    testBuildType = "acceptance"
+    testBuildType = if (providers.gradleProperty("ownerRehearsal").isPresent) "debug" else "acceptance"
     defaultConfig {
         applicationId = "com.roadprints.capture"
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 310
-        versionName = "0.25.264"
+        versionCode = 323
+        versionName = "0.25.277"
     }
 }
 

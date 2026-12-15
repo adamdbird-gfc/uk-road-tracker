@@ -11,14 +11,18 @@ final class LocalRoadLayer {
 
     private final List<LocalRoadCoverage.Line> lines;
     private final double[] coordinates;
+    private int detailStart;
+    private final Paint[] styles=new Paint[3];
     final double west, south, east, north;
 
     LocalRoadLayer(List<LocalRoadCoverage.Line> lines) {
         this.lines = lines;
+        detailStart=lines.size();
         coordinates = new double[lines.size() * 4];
         double minLon = Double.POSITIVE_INFINITY, minLat = Double.POSITIVE_INFINITY;
         double maxLon = Double.NEGATIVE_INFINITY, maxLat = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < lines.size(); i++) {
+            if(lines.get(i).section().id.startsWith("detail:"))detailStart=Math.min(detailStart,i);
             for (int endpoint = 0; endpoint < 2; endpoint++) {
                 LocalRoadCoverage.Line line = lines.get(i);
                 double lon = line.longitude(endpoint == 1), lat = line.latitude(endpoint == 1);
@@ -48,6 +52,21 @@ final class LocalRoadLayer {
             double x2 = xOffset + coordinates[i + 2] * scale, y2 = yOffset + coordinates[i + 3] * scale;
             if (Math.max(x1, x2) < -padding || Math.min(x1, x2) > width + padding
                     || Math.max(y1, y2) < -padding || Math.min(y1, y2) > height + padding) continue;
+            if(i/4>=detailStart){
+                String key=lines.get(i/4).section().id;
+                if(key.startsWith("detail:")){
+                    int n=key.charAt(7)-'2';
+                    if(styles[n]==null){
+                        Paint p=new Paint(paint);
+                        p.setColor(n==0?0xff64748b:n==1?0xff995905:0xff824add);
+                        p.setPathEffect(new android.graphics.DashPathEffect(new float[]{n==0?6:8,6},0));
+                        styles[n]=p;
+                    }
+                    styles[n].setStrokeWidth(paint.getStrokeWidth());
+                    canvas.drawLine((float)x1,(float)y1,(float)x2,(float)y2,styles[n]);
+                    continue;
+                }
+            }
             batch[count++] = (float) x1;
             batch[count++] = (float) y1;
             batch[count++] = (float) x2;

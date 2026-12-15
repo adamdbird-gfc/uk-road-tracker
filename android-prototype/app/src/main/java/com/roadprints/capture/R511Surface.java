@@ -74,7 +74,7 @@ final class R511Surface implements AutoCloseable {
             long until=SystemClock.elapsedRealtime()+45000;
             int n=0;
             while(n==0 && SystemClock.elapsedRealtime()<until){
-                Thread.sleep(50);
+                Thread.sleep(8);
                 n=Integer.parseInt(js("window.count"));
             }
             if(n<=0||n>4*1024*1024)throw new IOException("deferred worker result "+n+" "+js("window.failure"));

@@ -11,11 +11,18 @@ final class R511Ledger implements AutoCloseable {
     private final SQLiteDatabase db;
     R511Ledger(java.io.File cache) {
         db=SQLiteDatabase.openOrCreateDatabase(cache,null);
+        db.execSQL("CREATE TABLE IF NOT EXISTS revisions(source TEXT PRIMARY KEY, stamp TEXT, usable INTEGER)");
         db.execSQL("CREATE TABLE IF NOT EXISTS claims(source TEXT,axis TEXT,x REAL,y REAL,u REAL,v REAL,l REAL,h REAL,visual INTEGER,label TEXT)");
         db.execSQL("CREATE INDEX IF NOT EXISTS coverage ON claims(axis,l,h)");
         db.execSQL("CREATE INDEX IF NOT EXISTS contributor ON claims(source)");
     }
-    void replace(String id,JSONObject prepared)throws Exception{
+    int cached(String id,String stamp){
+        try(Cursor c=db.rawQuery("SELECT usable FROM revisions WHERE source=? AND stamp=?",new String[]{id,stamp})){
+            return c.moveToFirst()?c.getInt(0):-1;
+        }
+    }
+    void replace(String id,JSONObject prepared)throws Exception{replace(id,prepared,"",true);}
+    void replace(String id,JSONObject prepared,String stamp,boolean usable)throws Exception{
         JSONArray rows=prepared.getJSONArray("claims");
         db.beginTransaction();
         try{
@@ -44,6 +51,7 @@ final class R511Ledger implements AutoCloseable {
                 JSONArray path=links.getJSONArray(i);
                 for(int j=1;j<path.length();j++)detail(id,path.getJSONArray(j-1),path.getJSONArray(j),2);
             }
+            db.execSQL("INSERT OR REPLACE INTO revisions VALUES(?,?,?)",new Object[]{id,stamp,usable?1:0});
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }

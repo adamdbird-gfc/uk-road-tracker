@@ -64,7 +64,8 @@ const Surface511 = (() => {
       }
       batch=null;
       ledger.clear();
-      return {claims,evidence,accessLinks:result.accessLinks||[],mode};
+      return {claims,evidence,indexed:!!refs.refs.length && route.source==='saved match' &&
+        !route.removedRoadIds?.size && !evidence.some(p=>p.coverageReason==='outside-index'),accessLinks:result.accessLinks||[],mode};
     }
     return {prepare};
   }

@@ -32,23 +32,20 @@ final class R511Contributions {
         return data;
     }
 
-    static void refresh(Context app, String id, LocalRoadCoverage local,
-                        R511Surface engine,R511Ledger ledger, JSONObject neighbours) throws Exception {
-        File source=JourneyStore.archiveFile(app,id);
-        String token=JourneyStore.fileToken(source);
-        if(!source.isFile() || source.length()>4L*1024*1024)throw new IOException("deferred source");
-        LocalRoadCoverage.Prepared existing=local.cachedFoot(source,token);
-        if(existing==null)throw new IOException("native intervals pending");
+    static boolean refresh(File source,String id,String token, LocalRoadCoverage.Prepared existing,
+                        R511Surface engine,R511Ledger ledger) throws Exception {
         JSONObject journey=readOnly(source);
         if(journey==null||!id.equals(journey.getString("journey_id"))) throw new IOException("source changed");
         JSONArray rows=new JSONArray();
         append(rows,existing.spans(),null);
         append(rows,existing.majorSpans(),FootReferenceResidual.select(journey,existing));
-        JSONObject metadata=new JSONObject(neighbours.toString()).put("protectedSpans",rows);
+        JSONObject metadata=new JSONObject().put("protectedSpans",rows);
         JSONObject result=engine.prepare(journey,metadata);
         synchronized(JourneyStore.class){
             if(!source.isFile()||!token.equals(JourneyStore.fileToken(source)))throw new IOException("stale source");
-            ledger.replace(id,result);
+            boolean use=result.optBoolean("indexed")&&result.getJSONArray("claims").length()>0;
+            ledger.replace(id,use?result:new JSONObject().put("claims",new JSONArray()),token,use);
+            return use;
         }
     }
 
