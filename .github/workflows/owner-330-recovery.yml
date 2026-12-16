@@ -20,8 +20,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: adamdbird-gfc/uk-road-tracker
-      TESTED_SOURCE: 6b73feb33e7591cc3ef2075f84b9e168ff4fcfdc
-      VALIDATION_RUN: 49566634902
+      TESTED_SOURCE: c8b96488cde081db62eb13be89e7052fa34392ab
+      VALIDATION_RUN: 49656338355
       CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
       TAG: roadprints-0.25.284-330
       APK: Roadprints-0.25.284-330.apk
@@ -39,7 +39,7 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$VALIDATION_RUN" \
             --jq '{head_sha,conclusion,status}' | \
             jq -e --arg sha "$TESTED_SOURCE" '.head_sha==$sha and .conclusion=="success" and .status=="completed"'
-          gh api "repos/$GH_REPO/actions/runs/49566634886" --jq .conclusion | grep -x success
+          gh api "repos/$GH_REPO/actions/runs/49656338330" --jq .conclusion | grep -x success
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::Version 330 already exists"
             exit 1
