@@ -10,7 +10,7 @@ concurrency: owner-327-publish
 jobs:
   publish:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 18
     env:
       GH_REPO: adamdbird-gfc/uk-road-tracker
       GH_TOKEN: ${{ github.token }}
@@ -34,9 +34,9 @@ jobs:
             local tag="roadprints-$1" file="Roadprints-$1.apk" target="$2" title="$3" notes="$4"
             local url="https://github.com/$GH_REPO/releases/download/$tag/$file"
             if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" "$file" "$file.sha256" --target "$target" --prerelease --latest=false --title "$title" --notes "$notes"
+              gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --prerelease --latest=false --title "$title" --notes "$notes Signed artifact from https://github.com/$GH_REPO/actions/runs/49657351395 with build workflow source https://github.com/$GH_REPO/commit/$target."
             fi
-            gh release view "$tag" --json isDraft,isPrerelease,assets | jq -e --arg url "$url" '(.isDraft==false) and .isPrerelease and any(.assets[]; .url==$url)'
+            gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e --arg url "$url" '(.draft==false) and .prerelease and any(.assets[]; .browser_download_url==$url)'
             curl -fsSL --retry 5 --retry-all-errors --output "$RUNNER_TEMP/$file" "$url"
             cmp "$file" "$RUNNER_TEMP/$file"
             sha256sum "$file"
