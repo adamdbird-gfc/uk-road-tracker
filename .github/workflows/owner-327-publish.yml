@@ -17,6 +17,9 @@ jobs:
       SOURCE: 5ae78cc36cec00b9d026d14c7bf68b7051c75486
       RECOVERY: 5a42a4ebe6175712bd30a56defa979c5da2db270
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Retrieve only the signed pair from the successful rehearsal
         run: |
           set -euo pipefail
@@ -27,21 +30,25 @@ jobs:
           echo 'acc00cf1e8a834e8057e11dbbf0571fcca983f5bd1893d80015abc8279ccbd09  Roadprints-0.25.281-327.apk' | sha256sum -c -
           cd recovery
           sha256sum -c Roadprints-0.25.282-328.apk.sha256
-      - name: Publish recovery first and verify public APK downloads
+      - name: Publish the owner pair from the verified source tag
         run: |
           set -euo pipefail
-          publish() {
-            local tag="roadprints-$1" file="Roadprints-$1.apk" target="$2" title="$3" notes="$4"
-            local url="https://github.com/$GH_REPO/releases/download/$tag/$file"
-            if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --prerelease --latest=false --title "$title" --notes "$notes Signed artifact from https://github.com/$GH_REPO/actions/runs/49657351395 with build workflow source https://github.com/$GH_REPO/commit/$target."
-            fi
-            gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e --arg url "$url" '(.draft==false) and .prerelease and any(.assets[]; .browser_download_url==$url)'
-            curl -fsSL --retry 5 --retry-all-errors --output "$RUNNER_TEMP/$file" "$url"
-            cmp "$file" "$RUNNER_TEMP/$file"
-            sha256sum "$file"
-            echo "Verified $url"
-          }
+          TAG=roadprints-0.25.281-327
+          git diff --exit-code "$SOURCE" HEAD -- android-prototype
+          if ! git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then git push origin "$SOURCE:refs/tags/$TAG"; fi
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$SOURCE"
           cd pair
-          (cd recovery && publish 0.25.282-328 "$RECOVERY" "Roadprints 328 — Recovery only" "Install over 327 only to restore build 325 mapping behaviour. Keep the app installed and retain its data. Returning to 327 after installing this higher version requires a future higher-code candidate. Built from build 325 with version changes only.")
-          publish 0.25.281-327 "$SOURCE" "Roadprints 327 — LAB owner acceptance" "In-place update from build 325. Integrates corrected walking contributions with LAB corridor geometry. Full-archive performance, coverage and editing remain under owner validation. Some historical attribution and geographical discrepancies remain. Recovery is available as build 328."
+          APK=Roadprints-0.25.281-327.apk
+          REC=recovery/Roadprints-0.25.282-328.apk
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag "$APK" "$APK.sha256" "$REC#Recovery only - restores build 325 (328)" "$REC.sha256" --prerelease --latest=false --title "Roadprints 0.25.281 (327) — LAB owner acceptance" --notes "Install 327 over 325 for owner validation of the LAB cumulative map. Full-archive memory, stability, coverage and corrections remain under owner review. Historical attribution and geographical parity remain imperfect. Use 328 only to restore build 325 mapping in place. After recovery, 327 cannot be installed over 328. Signed pair from https://github.com/$GH_REPO/actions/runs/49657351395."
+          fi
+          for file in "$REC" "$APK"; do
+            name=$(basename "$file")
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg apk "$name" --arg sha "sha256:$sha" 'select(.prerelease and (.draft==false))|.assets[]|select(.name==$apk and .state=="uploaded" and .digest==$sha)|.browser_download_url')
+            echo "$url"
+            curl -fsSL --retry 4 --retry-all-errors --output "$RUNNER_TEMP/$name" "$url"
+            cmp "$file" "$RUNNER_TEMP/$name"
+            echo "Verified $name $sha"
+          done
