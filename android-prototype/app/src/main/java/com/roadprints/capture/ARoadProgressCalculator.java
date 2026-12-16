@@ -113,6 +113,7 @@ final class ARoadProgressCalculator {
         double percent() { return referenceKm()>0?Math.min(100,totalKm()*100/referenceKm()):0; }
     }
     static final class Anchor {
+        Anchor sharedSpan;
         final int id; final double lng,lat,x,y; final int component;
         Anchor(int id,double lng,double lat,int component) { this.id=id;this.lng=lng;this.lat=lat;this.component=component;double[] xy=mercator(lng,lat);x=xy[0];y=xy[1]; }
     }
@@ -131,6 +132,14 @@ final class ARoadProgressCalculator {
     }
     private static final class ReferenceInfo {
         final String signature;
+        // Compact pre-329 rows without a possible endpoint transition stay valid.
+        java.util.BitSet boundaries;
+        boolean needsTraversal(JSONArray indices)throws Exception{
+            if(boundaries==null)return false;
+            int seen=0;
+            for(int i=0;i<indices.length();i++)if(boundaries.get(indices.getInt(i)) && ++seen>=2)return true;
+            return false;
+        }
         final int sections;
         final double totalKm;
         ReferenceInfo(String signature, int sections, double totalKm) {
@@ -293,8 +302,10 @@ final class ARoadProgressCalculator {
     private JSONArray encodeContributions() throws Exception {
             JSONArray rows=new JSONArray();
             for(Road road:roads.values()) {
-                String signature=info(road).signature;
+                ReferenceInfo meta=info(road);
+                String signature=meta.signature;
                 JSONArray indices=new JSONArray();for(int index:road.covered)indices.put(index);
+                if(meta.needsTraversal(indices))signature+="/spans1";
                 rows.put(new JSONObject().put("id",road.id).put("ref",road.ref).put("region",road.region)
                         .put("metres",road.matchedMetres).put("indices",indices).put("reference",signature));
             }
@@ -310,9 +321,10 @@ final class ARoadProgressCalculator {
             row.getString("region"); // Required by the contribution merge.
             ReferenceInfo info = info(id, ref);
             int count = info.sections;
-            if (!info.signature.equals(row.getString("reference"))) return false;
             JSONArray indices=row.getJSONArray("indices");
             for(int j=0;j<indices.length();j++)if(indices.getInt(j)<0||indices.getInt(j)>=count)return false;
+            String expected=info.signature+(info.needsTraversal(indices)?"/spans1":"");
+            if (!expected.equals(row.getString("reference"))) return false;
         }
         return true;
     }
@@ -531,6 +543,10 @@ final class ARoadProgressCalculator {
         ReferenceInfo info = new ReferenceInfo(
                 NcnJson.hash(text.toString().getBytes(StandardCharsets.UTF_8)),
                 reference.anchors.size(), reference.totalKm);
+        for(Anchor point:reference.anchors)if(point.sharedSpan!=null){
+            if(info.boundaries==null)info.boundaries=new java.util.BitSet();
+            info.boundaries.set(point.id);
+        }
         rememberInfo(assets, new ReferenceKey(id, ref), info);
         return info;
     }
@@ -572,6 +588,7 @@ final class ARoadProgressCalculator {
         } catch (Exception invalid) {
             return null;
         }
+        indexSharedSpans(reference.anchors);
         reference.totalKm = VERIFIED_LENGTH_KM.getOrDefault(ref, totalKm);
         return reference.anchors.isEmpty() || reference.totalKm <= 0 ? null : reference;
     }
@@ -657,11 +674,79 @@ final class ARoadProgressCalculator {
         if("LineString".equals(type))matchLine(reference, road,coords);
         else if("MultiLineString".equals(type))for(int i=0;i<coords.length();i++){JSONArray line=coords.optJSONArray(i);if(line!=null)matchLine(reference, road,line);}
     }
+    // Separate path IDs can share a boundary. Nearest wins ties in asset order,
+    // so a whole two-anchor path may be invisible from either direction.
+    static void indexSharedSpans(List<Anchor> points) {
+        Map<Long,Anchor> first = new HashMap<>();
+        for (int i=0;i<points.size();i++) {
+            Anchor p=points.get(i);
+            if(i>0 && i+1<points.size() && points.get(i-1).component==p.component
+                    && points.get(i+1).component==p.component)continue;
+            long key=spatialKey(Math.round(p.lng*1e7), Math.round(p.lat*1e7));
+            Anchor old=first.putIfAbsent(key,p);
+            if(old!=null) {
+                if(old.sharedSpan==null) old.sharedSpan=p;
+                else old.sharedSpan=old; // fork, never a unique continuation
+            }
+        }
+        for(Anchor p:first.values()){
+            Anchor t=p.sharedSpan;
+            if(t==null)continue;
+            int i=t.id;
+            if(t==p || p.component==t.component || p.lng!=t.lng || p.lat!=t.lat
+                    || (i>0 && points.get(i-1).component==t.component
+                          ? i>=2 && points.get(i-2).component==t.component
+                          : i+1>=points.size() || points.get(i+1).component!=t.component
+                            || i+2<points.size() && points.get(i+2).component==t.component))
+                p.sharedSpan=null;
+        }
+    }
+
+    // Require one continuous, aligned traversal of the complete reference span.
+    // Walk outwards from the actual nearest-ID transition, never across features.
+    static boolean crosses(JSONArray line,int pivot,Anchor a,Anchor b){
+        double dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+        if(!(len>0))return false;
+        dx/=len;dy/=len;
+        boolean entered=false,exited=false;
+        for(int dir:new int[]{-1,1}){
+            for(int i=dir<0?pivot:pivot+1;i>=1 && i<line.length();i+=dir){
+                JSONArray p=line.optJSONArray(i-1),q=line.optJSONArray(i);
+                if(p==null||q==null)return false;
+                double[] x=mercator(p.optDouble(0,Double.NaN),p.optDouble(1,Double.NaN));
+                double[] y=mercator(q.optDouble(0,Double.NaN),q.optDouble(1,Double.NaN));
+                double u=(x[0]-a.x)*dx+(x[1]-a.y)*dy,v=(y[0]-a.x)*dx+(y[1]-a.y)*dy;
+                double step=Math.hypot(y[0]-x[0],y[1]-x[1]);
+                if(step==0)continue;
+                if(!(v>u && v-u>=0.9*step) || v<0 || u>len)return false;
+                double h=(x[1]-a.y)*dx-(x[0]-a.x)*dy;
+                double slope=((y[1]-x[1])*dx-(y[0]-x[0])*dy)/(v-u);
+                if(Math.max(Math.abs(h+slope*Math.max(0,-u)),Math.abs(h+slope*Math.min(0,len-v)))>ACCEPTED_FOOT_RADIUS_M)return false;
+                entered|=u<=1e-7;
+                exited|=v>=len-1e-7;
+                if(dir<0?entered:exited)break;
+            }
+            if(exited&&entered)return true;
+        }
+        return false;
+    }
+
     private void matchLine(Reference reference, Road road,JSONArray line){
+        Anchor last=null;
         for(int i=1;i<line.length();i++){JSONArray a=line.optJSONArray(i-1),b=line.optJSONArray(i);if(a==null||b==null||a.length()<2||b.length()<2)continue;
             double lng1=a.optDouble(0,Double.NaN),lat1=a.optDouble(1,Double.NaN),lng2=b.optDouble(0,Double.NaN),lat2=b.optDouble(1,Double.NaN);
             double d=distance(lng1,lat1,lng2,lat2);if(!Double.isFinite(d)||d<=0)continue;int n=Math.max(1,(int)Math.ceil(d/25));
-            for(int j=0;j<=n;j++){double f=j/(double)n;Anchor near=nearest(reference,lng1+(lng2-lng1)*f,lat1+(lat2-lat1)*f);if(near!=null)road.covered.add(near.id);}
+            for(int j=0;j<=n;j++){double f=j/(double)n;Anchor near=nearest(reference,lng1+(lng2-lng1)*f,lat1+(lat2-lat1)*f);if(near!=null){
+                    road.covered.add(near.id);
+                    if(last!=null && last.component!=near.component && last.sharedSpan!=null
+                            && near.sharedSpan!=null && last.sharedSpan.component==near.sharedSpan.component
+                            && crosses(line,i,last,near)){
+                        road.covered.add(last.sharedSpan.id);
+                        road.covered.add(near.sharedSpan.id);
+                    }
+                }
+                last=near;
+            }
         }
     }
     private Anchor nearest(Reference reference,double lng,double lat){double[] xy=mercator(lng,lat);Anchor best=null;double bd=MATCH_RADIUS_M;long gx=(long)Math.floor(xy[0]/GRID_M),gy=(long)Math.floor(xy[1]/GRID_M);

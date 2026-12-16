@@ -74,6 +74,20 @@ public class MapActivity extends Activity {
     private static final int PROGRESSIVE_MAX_QUEUED = 1;
     private static final int PROGRESSIVE_MAX_PREVIEW_LINES = 4_096;
     private GrowingStatusControl mapStatus;
+    private final WalkingRetry walkingRetry=new WalkingRetry();
+    static final class WalkingRetry {
+        private long revision=Long.MIN_VALUE, earliest;
+        int attempts;
+        boolean resume(long current,int pending,long now) {
+            if (current!=revision || pending==0) {
+                revision=current; attempts=0; earliest=0;
+            }
+            if (pending<=0 || attempts>=2 || now<earliest) return false;
+            attempts++;
+            earliest=now+60000;
+            return true;
+        }
+    }
     private boolean skipDiskMapCache,forceMapReload;
     private FrameLayout mapFrame;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -275,6 +289,18 @@ public class MapActivity extends Activity {
         RailwayTrialWorker.pause();
         navigation.resume(this);if(hasDisplayedMap&&mapView!=null){navigation.frame(mapView,"first_map","cache=retained current="+(displayedMapRevision==mapDataRevision()));if(displayedMapRevision==mapDataRevision())navigation.frame(mapView,"ready","cache=retained");}
         active = true;
+        if (hasDisplayedMap && displayedRoutes!=null && replayMessage==null
+                && !getIntent().hasExtra("settlement_code") && !mapLoadFailed
+                && loadingMapRevision==Long.MIN_VALUE && sameFilters(mapFilters,displayedFilters)
+                && displayedMapRevision==mapDataRevision()
+                && walkingRetry.resume(displayedMapRevision,displayedRoutes.labPending,
+                        android.os.SystemClock.elapsedRealtime())) {
+            // Reuse the completed contribution rows, never a pending view or snapshot.
+            forceMapReload=true;
+            skipDiskMapCache=true;
+            clearProcessMapCache();
+            PerformanceDiagnostics.timing("map_walking_retry",0,"attempt="+walkingRetry.attempts);
+        }
         startLocateAfterPermission();
         if(mapView!=null)mapView.setRenderingActive(true);
         if (replayMessage == null && mapFrame != null && mapSubtitle != null) refreshMap();
@@ -3596,7 +3622,7 @@ public class MapActivity extends Activity {
             return "Some explored A-road sections could not be shown. See diagnostics.";
         if (routes.extraRemaining.held > 0)
             return "Some unexplored A-road sections could not be shown. See diagnostics.";
-        if (routes.labPending>0) return "Updating walking routes · "+routes.labPending+" still using saved coverage. Reopen the map to retry.";
+        if (routes.labPending>0) return "Walking routes using saved coverage · "+routes.labPending+". Limited retries on return · see diagnostics.";
         if (routes.footFallbackIncomplete)
             return "Walking and running pathway display is partial · saved journeys and verified canonical coverage are preserved.";
         if (routes.internationalCoverageIncomplete)

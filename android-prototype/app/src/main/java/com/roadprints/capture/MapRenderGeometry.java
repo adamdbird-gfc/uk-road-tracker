@@ -8,14 +8,15 @@ import java.lang.ref.WeakReference;
 /** Bounded world paths plus cheap spatial records; offscreen lines need no UI Path construction. */
 final class MapRenderGeometry {
     static final class Line {
+        float endX=Float.NaN,endY;
         final Path path;final RectF bounds=new RectF();final int count;final double originX,originY;
-        Line(Line previous){count=previous.count;originX=previous.originX;originY=previous.originY;bounds.set(previous.bounds);path=null;}
+        Line(Line previous){endX=previous.endX;endY=previous.endY;count=previous.count;originX=previous.originX;originY=previous.originY;bounds.set(previous.bounds);path=null;}
         Line(JSONArray points,boolean build){count=points.length();JSONArray first=points.optJSONArray(0);
             originX=first==null?0:x(first.optDouble(0));originY=first==null?0:y(first.optDouble(1));path=build?new Path():null;
             boolean started=false;for(int i=0;i<points.length();i++){JSONArray p=points.optJSONArray(i);if(p==null||!Double.isFinite(p.optDouble(0))||!Double.isFinite(p.optDouble(1)))continue;
                 float px=(float)(x(p.optDouble(0))-originX),py=(float)(y(p.optDouble(1))-originY);
                 if(!started){if(path!=null)path.moveTo(px,py);bounds.set(px,py,px,py);started=true;}
-                else{if(path!=null)path.lineTo(px,py);bounds.left=Math.min(bounds.left,px);bounds.right=Math.max(bounds.right,px);bounds.top=Math.min(bounds.top,py);bounds.bottom=Math.max(bounds.bottom,py);}
+                else{if(count==2){endX=px;endY=py;}if(path!=null)path.lineTo(px,py);bounds.left=Math.min(bounds.left,px);bounds.right=Math.max(bounds.right,px);bounds.top=Math.min(bounds.top,py);bounds.bottom=Math.max(bounds.bottom,py);}
             }
         }
     }
@@ -148,6 +149,11 @@ final class MapRenderGeometry {
         visibleLayers.remove(rows);
     }
 
+    private final float[] pairs=new float[4096];
+    private int used;
+    private void flush(Canvas canvas,Paint paint){
+        if(used>0){canvas.drawLines(pairs,0,used,paint);used=0;}
+    }
     void drawLayer(Canvas canvas, List<JSONArray> rows, Paint paint) {
         if (rows.isEmpty()) return;
         Map<Paint, VisibleLayer> byPaint = visibleLayers.computeIfAbsent(rows, unused -> new IdentityHashMap<>());
@@ -155,11 +161,15 @@ final class MapRenderGeometry {
         VisibleLayer cached = byPaint.get(paint);
         boolean reuse = cached != null && cached.padding == padding;
         List<JSONArray> visibleRows = reuse ? cached.rows : new ArrayList<>();
+        used=0;
+        boolean batch=paint.getStyle()==Paint.Style.STROKE && paint.getPathEffect()==null
+                && paint.getAlpha()==255 && paint.getShader()==null;
         for (JSONArray points : reuse ? visibleRows : rows) {
             boolean drawn = draw(canvas, points, paint, null,
-                    viewport.scale, viewport.x, viewport.y, viewport.width, viewport.height, true, !reuse);
+                    viewport.scale, viewport.x, viewport.y, viewport.width, viewport.height, true, !reuse, batch);
             if (drawn && !reuse) visibleRows.add(points);
         }
+        flush(canvas,paint);
         if (!reuse) byPaint.put(paint, new VisibleLayer(padding, visibleRows));
     }
 
@@ -190,11 +200,11 @@ final class MapRenderGeometry {
 
     boolean draw(Canvas canvas,JSONArray points,Paint paint,Paint halo,double scale,double centreX,double centreY,int width,int height){return draw(canvas,points,paint,halo,scale,centreX,centreY,width,height,true);}
     boolean draw(Canvas canvas,JSONArray points,Paint paint,Paint halo,double scale,double centreX,double centreY,int width,int height,boolean immutable){
-        return draw(canvas, points, paint, halo, scale, centreX, centreY, width, height, immutable, true);
+        return draw(canvas, points, paint, halo, scale, centreX, centreY, width, height, immutable, true, false);
     }
 
     private boolean draw(Canvas canvas, JSONArray points, Paint paint, Paint halo, double scale,
-                         double centreX, double centreY, int width, int height, boolean immutable, boolean cull) {
+                         double centreX, double centreY, int width, int height, boolean immutable, boolean cull, boolean batch) {
         Line previous = immutable ? lines.get(points) : null;
         Line line = previous;
         if (line == null || line.count != points.length()) {
@@ -207,6 +217,17 @@ final class MapRenderGeometry {
             if (immutable && previous != line) put(points, line);
             return false;
         }
+        if(batch && Float.isFinite(line.endX) && Float.isFinite(line.endY)
+                && (line.endX!=0 || line.endY!=0)){
+            if(previous!=line)put(points,line);else hits++;
+            float x=(float)(width/2.0+(line.originX-centreX)*scale);
+            float y=(float)(height/2.0-(line.originY-centreY)*scale);
+            pairs[used++]=x;pairs[used++]=y;
+            pairs[used++]=x+line.endX*(float)scale;pairs[used++]=y-line.endY*(float)scale;
+            if(used==pairs.length)flush(canvas,paint);
+            return true;
+        }
+        if(batch)flush(canvas,paint);
         if (line.path == null) {
             line = new Line(points, true);
             builds++;

@@ -16,6 +16,54 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28)
 public class ARoadProgressCalculatorTest {
+    @Test public void retainedRetryIsBoundedAndRevisionScoped(){
+        MapActivity.WalkingRetry retry=new MapActivity.WalkingRetry();
+        assertFalse(retry.resume(1,0,0));
+        assertTrue(retry.resume(1,1,1));
+        assertFalse(retry.resume(1,1,2));
+        assertTrue(retry.resume(1,1,60001));
+        assertFalse(retry.resume(1,1,200000));
+        assertTrue(retry.resume(2,1,200001));
+        assertFalse(retry.resume(2,0,200002));
+    }
+    @Test public void sharedNodeUnionPreservesPartialContributors()throws Exception{
+        JSONArray a=new JSONArray("[0,51]"),b=new JSONArray("[0.001,51]");
+        LocalRoadCoverage.Section axis=new LocalRoadCoverage.Section("11:12","",1000,a,b,
+                java.util.Collections.singletonMap("walk",new int[]{0,600}));
+        LocalRoadCoverage.Section reverse=new LocalRoadCoverage.Section("osm:8:11:12","",1000,b,a,
+                java.util.Collections.singletonMap("drive",new int[]{200,600}));
+        LocalRoadCoverage.Section union=R511Map.combine(axis,reverse);
+        assertEquals(800,union.uniqueMillimetres);
+        assertArrayEquals(new int[]{400,800},union.history.get("drive"));
+        assertEquals(600,axis.uniqueMillimetres);
+        assertEquals(400,reverse.uniqueMillimetres);
+        assertNull(R511Map.combine(axis,new LocalRoadCoverage.Section("osm:8:11:12","",1000,
+                new JSONArray("[0.001,51.0001]"),a,reverse.history)));
+        assertNull(R511Map.combine(axis,new LocalRoadCoverage.Section("osm:8:11:13","",1000,b,a,reverse.history)));
+    }
+    @Test public void tiedEndpointsRequireTraversalInOneFeature()throws Exception{
+        ARoadProgressCalculator calculator=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+        String a="[0.2884902,51.4503616]",b="[0.2877386,51.4502172]",mid="[0.2881144,51.4502894]";
+        int i=0;
+        for(String line:new String[]{a+","+b,b+","+mid+","+a,a+","+mid,mid+","+b,a+",[0.2881144,51.4505],"+b}){
+            JSONObject feature=new JSONObject().put("type","Feature")
+                    .put("properties",new JSONObject().put("road_ref","A226").put("road_region","GB").put("distance_m",55))
+                    .put("geometry",new JSONObject().put("type","LineString").put("coordinates",new JSONArray("["+line+"]")));
+            JSONObject journey=new JSONObject().put("journey_id","cross"+i).put("mode","driving").put("processing_status","complete")
+                    .put("processing_result",new JSONObject().put("a_road_geojson",new JSONObject()
+                    .put("type","FeatureCollection").put("features",new JSONArray().put(feature))));
+            JSONArray rows=calculator.contribution(journey);
+            assertTrue(calculator.accepts(rows));
+            JSONObject row=rows.getJSONObject(0);
+            assertEquals(i<2,row.getJSONArray("indices").toString().contains("519"));
+            if(i==0){
+                row.put("reference",row.getString("reference").replace("/spans1",""));
+                assertFalse(calculator.accepts(rows));
+            }
+            i++;
+        }
+    }
+
     @Test public void compactAnchorSetMatchesCanonicalSetUnionIterationAndRemoval() {
         java.util.Set<Integer> compact = new ARoadProgressCalculator.CompactAnchorSet();
         java.util.Set<Integer> original = new java.util.HashSet<>();
