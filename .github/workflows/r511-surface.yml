@@ -1,4 +1,4 @@
-name: Native r511 offline surface acceptance
+name: Native r511 offline surface acceptance with interval credit checks
 on:
   push:
     branches: [fix/native-329-continuity]

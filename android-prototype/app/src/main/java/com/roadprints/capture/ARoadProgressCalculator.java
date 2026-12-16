@@ -91,6 +91,9 @@ final class ARoadProgressCalculator {
     static final class Road {
         final String id, ref, region;
         final Set<String> journeyIds = new HashSet<>();
+        // Lower endpoint ID of witnessed two-anchor spans, separate until union.
+        final Set<Integer> traversed = new java.util.TreeSet<>();
+        double excessKm;
         final Set<Integer> covered = new CompactAnchorSet();
         final List<JSONArray> coveredMapSections = new ArrayList<>();
         final List<JSONArray> incompleteMapSections = new ArrayList<>();
@@ -100,7 +103,7 @@ final class ARoadProgressCalculator {
         double matchedMetres, totalKm;
         boolean referenceAvailable;
         Road(String id, String ref, String region) { this.id=id; this.ref=ref; this.region=region; }
-        double percent() { return referenceAvailable && referenceSections>0 ? covered.size()*100.0/referenceSections : Double.NaN; }
+        double percent() { return referenceAvailable && referenceSections>0 ? Math.max(0,covered.size()*100.0/referenceSections-(totalKm>0?excessKm*100.0/totalKm:0)) : Double.NaN; }
         double uniqueKm() { return referenceAvailable ? totalKm * percent()/100.0 : 0; }
     }
     static final class Summary {
@@ -134,6 +137,7 @@ final class ARoadProgressCalculator {
         final String signature;
         // Compact pre-329 rows without a possible endpoint transition stay valid.
         java.util.BitSet boundaries;
+        final Map<Integer,Double> spanKm=new HashMap<>();
         boolean needsTraversal(JSONArray indices)throws Exception{
             if(boundaries==null)return false;
             int seen=0;
@@ -266,7 +270,8 @@ final class ARoadProgressCalculator {
         Road contribution = new Road(road.id, road.ref, road.region);
         matchFeature(reference, contribution, geometry);
         road.covered.addAll(contribution.covered);
-        if (contribution.covered.size() <= 256) {
+        road.traversed.addAll(contribution.traversed);
+        if (contribution.traversed.isEmpty() && contribution.covered.size() <= 256) {
             int[] indices = new int[contribution.covered.size()];
             int offset = 0;
             for (int index : contribution.covered) indices[offset++] = index;
@@ -305,8 +310,10 @@ final class ARoadProgressCalculator {
                 ReferenceInfo meta=info(road);
                 String signature=meta.signature;
                 JSONArray indices=new JSONArray();for(int index:road.covered)indices.put(index);
-                if(meta.needsTraversal(indices))signature+="/spans1";
-                rows.put(new JSONObject().put("id",road.id).put("ref",road.ref).put("region",road.region)
+                if(meta.needsTraversal(indices))signature+="/spans2";
+                JSONArray spans=new JSONArray();
+                for(int start:road.traversed)spans.put(start);
+                rows.put(new JSONObject().put("spans",spans).put("id",road.id).put("ref",road.ref).put("region",road.region)
                         .put("metres",road.matchedMetres).put("indices",indices).put("reference",signature));
             }
             return rows;
@@ -323,7 +330,9 @@ final class ARoadProgressCalculator {
             int count = info.sections;
             JSONArray indices=row.getJSONArray("indices");
             for(int j=0;j<indices.length();j++)if(indices.getInt(j)<0||indices.getInt(j)>=count)return false;
-            String expected=info.signature+(info.needsTraversal(indices)?"/spans1":"");
+            JSONArray spans=row.optJSONArray("spans");
+            if(spans!=null)for(int j=0;j<spans.length();j++)if(!info.spanKm.containsKey(spans.getInt(j)))return false;
+            String expected=info.signature+(info.needsTraversal(indices)?"/spans2":"");
             if (!expected.equals(row.getString("reference"))) return false;
         }
         return true;
@@ -432,6 +441,8 @@ final class ARoadProgressCalculator {
             Road road=roads.get(id);
             if(road==null){road=new Road(id,row.getString("ref"),row.getString("region"));roads.put(id,road);}
             applyInfo(road);
+            JSONArray spans=row.optJSONArray("spans");
+            if(spans!=null)for(int j=0;j<spans.length();j++)road.traversed.add(spans.getInt(j));
             road.matchedMetres+=row.getDouble("metres");
             if(!journeyId.isEmpty())road.journeyIds.add(journeyId);
             JSONArray indices=row.getJSONArray("indices");for(int j=0;j<indices.length();j++)road.covered.add(indices.getInt(j));
@@ -449,7 +460,7 @@ final class ARoadProgressCalculator {
             List<Anchor> anchors = reference.anchors;
             for (int i = 1; i < anchors.size(); i++) {
                 Anchor a = anchors.get(i - 1), b = anchors.get(i);
-                boolean fresh = (road.covered.contains(a.id) || road.covered.contains(b.id))
+                boolean fresh = (road.covered.contains(a.id) || road.covered.contains(b.id) || road.traversed.contains(a.id))
                         && !before.contains(a.id) && !before.contains(b.id)
                         && a.component == b.component && distance(a.lng, a.lat, b.lng, b.lat) <= 250;
                 if (!fresh) {
@@ -479,6 +490,18 @@ final class ARoadProgressCalculator {
         for(Road road:roads.values()) {
             checkInterrupted();
             applyInfo(road);
+            // Keep 327 anchor estimates for old coverage. An already green edge
+            // gains nothing. Bound each newly green edge by its supported chord.
+            if(road.referenceAvailable && !road.traversed.isEmpty()){
+                ReferenceInfo meta=info(road);
+                for(int i:road.traversed){
+                    Double length=meta.spanKm.get(i);
+                    if(length==null || road.covered.contains(i)||road.covered.contains(i+1))continue;
+                    road.covered.add(i);
+                    road.covered.add(i+1);
+                    road.excessKm+=Math.max(0,2*road.totalKm/road.referenceSections-length);
+                }
+            }
             if (!road.referenceAvailable) missing.add(road.id);
             else if (includeMapSections) {
                 Reference reference = references.remove(road.id);
@@ -546,6 +569,12 @@ final class ARoadProgressCalculator {
         for(Anchor point:reference.anchors)if(point.sharedSpan!=null){
             if(info.boundaries==null)info.boundaries=new java.util.BitSet();
             info.boundaries.set(point.id);
+            Anchor start=point.sharedSpan;
+            if(start.id+1<reference.anchors.size()){
+                Anchor end=reference.anchors.get(start.id+1);
+                if(start.component==end.component)
+                    info.spanKm.put(start.id,distance(start.lng,start.lat,end.lng,end.lat)/1000);
+            }
         }
         rememberInfo(assets, new ReferenceKey(id, ref), info);
         return info;
@@ -692,13 +721,19 @@ final class ARoadProgressCalculator {
         for(Anchor p:first.values()){
             Anchor t=p.sharedSpan;
             if(t==null)continue;
-            int i=t.id;
-            if(t==p || p.component==t.component || p.lng!=t.lng || p.lat!=t.lat
-                    || (i>0 && points.get(i-1).component==t.component
-                          ? i>=2 && points.get(i-2).component==t.component
-                          : i+1>=points.size() || points.get(i+1).component!=t.component
-                            || i+2<points.size() && points.get(i+2).component==t.component))
+            int start=t.id;
+            if(start>0 && points.get(start-1).component==t.component)start--;
+            boolean pair=start+1<points.size() && points.get(start+1).component==t.component
+                    && (start==0 || points.get(start-1).component!=t.component)
+                    && (start+2==points.size() || points.get(start+2).component!=t.component);
+            if(t==p || !pair || p.component==t.component || p.lng!=t.lng || p.lat!=t.lat){
                 p.sharedSpan=null;
+                continue;
+            }
+            Anchor end=points.get(start+(start==t.id?1:0));
+            Anchor other=first.get(spatialKey(Math.round(end.lng*1e7),Math.round(end.lat*1e7)));
+            if(other==null || other==end || other.sharedSpan!=end || other.component==p.component
+                    || end.lng!=other.lng || end.lat!=other.lat)p.sharedSpan=null;
         }
     }
 
@@ -741,8 +776,7 @@ final class ARoadProgressCalculator {
                     if(last!=null && last.component!=near.component && last.sharedSpan!=null
                             && near.sharedSpan!=null && last.sharedSpan.component==near.sharedSpan.component
                             && crosses(line,i,last,near)){
-                        road.covered.add(last.sharedSpan.id);
-                        road.covered.add(near.sharedSpan.id);
+                        road.traversed.add(Math.min(last.sharedSpan.id,near.sharedSpan.id));
                     }
                 }
                 last=near;

@@ -55,9 +55,21 @@ public class ARoadProgressCalculatorTest {
             JSONArray rows=calculator.contribution(journey);
             assertTrue(calculator.accepts(rows));
             JSONObject row=rows.getJSONObject(0);
-            assertEquals(i<2,row.getJSONArray("indices").toString().contains("519"));
+            assertEquals(i<2,row.getJSONArray("spans").toString().contains("519"));
             if(i==0){
-                row.put("reference",row.getString("reference").replace("/spans1",""));
+                calculator.addContribution("first",rows);
+                calculator.addContribution("again",rows);
+                ARoadProgressCalculator.Road merged=calculator.finish().roads.get(0);
+                assertEquals(4,merged.covered.size());
+                double delta=merged.uniqueKm()-2*merged.totalKm/merged.referenceSections;
+                assertTrue(delta>0.054 && delta<0.055);
+                ARoadProgressCalculator foot=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+                foot.addContribution("walk",new JSONArray().put(new JSONObject(row.toString())
+                        .put("indices",new JSONArray("[519]")).put("spans",new JSONArray())));
+                foot.addContribution("drive",rows);
+                assertEquals(3,foot.finish().roads.get(0).covered.size());
+                calculator=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+                row.put("reference",row.getString("reference").replace("/spans2",""));
                 assertFalse(calculator.accepts(rows));
             }
             i++;

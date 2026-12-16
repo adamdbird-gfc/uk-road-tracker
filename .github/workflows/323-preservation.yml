@@ -1,4 +1,4 @@
-name: Verify 329 coverage and archive safeguards
+name: Verify 329 coverage and archive safeguards with interval credit checks
 on:
   push:
     branches: [fix/native-329-continuity]
