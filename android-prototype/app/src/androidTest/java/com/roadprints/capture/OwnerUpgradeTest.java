@@ -33,7 +33,7 @@ public class OwnerUpgradeTest {
         throw new AssertionError("Map not ready");
     }
     @Test public void baseline()throws Exception{
-        assertEquals(327,version());
+        assertEquals(329,version());
         assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
         JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
         JourneyStore.save(ctx,fixture);
@@ -54,16 +54,28 @@ public class OwnerUpgradeTest {
             "[[-0.1074169,51.5142137],[-0.1074535,51.5142145],[-0.1075008,51.5142145],[-0.1076904,51.5142167],[-0.1077565,51.5142163],[-0.1078242,51.5142153],[-0.1079549,51.5142159],[-0.1080586,51.5142166],[-0.1081972,51.5142112],[-0.1083296,51.5142068],[-0.1084314,51.5142039],[-0.1084779,51.514202],[-0.1085364,51.5141984],[-0.1086806,51.5141928],[-0.1087319,51.5141896],[-0.1088386,51.5141803],[-0.1089133,51.514174],[-0.1090273,51.5141639],[-0.1091025,51.5141589],[-0.1091754,51.5141529],[-0.109222,51.5141488],[-0.1093043,51.5141422],[-0.1094354,51.5141251]]",
             // Public GB reference paths 214 and 1346 and their adjacent paths.
             "[[0.2886884,51.4503996],[0.2884902,51.4503616],[0.2881144,51.4502894],[0.2877386,51.4502172],[0.2875309,51.4501857]]",
-            "[[-0.5517336,51.4955336],[-0.5513665,51.4953583],[-0.5510409,51.4951986],[-0.5507154,51.4950389],[-0.5500826,51.4947551]]"};
+            "[[-0.5517336,51.4955336],[-0.5513665,51.4953583],[-0.5510409,51.4951986],[-0.5507154,51.4950389],[-0.5500826,51.4947551]]",
+            // Public OSM ways 517287921, 329032127, 732964440, 1456278171, 570004139, 416965843, 200596450, 104848782, 23816792, 4974002, 104848783
+            "[[0.3683269,51.4406529],[0.368143,51.4406877],[0.3678695,51.4407235],[0.3677533,51.4407444],[0.3675952,51.4407842],[0.3672891,51.4408699],[0.3671233,51.4409143],[0.3669433,51.4409469],[0.366726,51.4409686],[0.3665935,51.4409734],[0.3664434,51.440974],[0.3659806,51.4409896],[0.3657594,51.4410037],[0.3655183,51.4410226],[0.3651081,51.44106],[0.3650315,51.4410677],[0.3649548,51.4410753],[0.3648311,51.4410878]]",
+            "[[0.3655787,51.4337285],[0.3657508,51.4338257],[0.365858,51.433886],[0.3659471,51.4339476],[0.3660297,51.4340195],[0.3660888,51.4340855],[0.366133,51.43414],[0.3662032,51.4342461],[0.366289,51.4344005],[0.3663996,51.4345891],[0.3665136,51.4348162],[0.3665998,51.4349891],[0.3666665,51.4351316],[0.3667047,51.4352329],[0.3667452,51.4353501],[0.366772,51.4354349],[0.3667815,51.4354761],[0.3667985,51.4355631],[0.3668006,51.4355757],[0.3668014,51.435585],[0.3668024,51.4355938],[0.3668064,51.4356154],[0.3668204,51.4356759],[0.3668211,51.4356802],[0.3668216,51.4356861],[0.3668219,51.4356952],[0.366823,51.4357024],[0.3668308,51.4357424],[0.3668667,51.4358995],[0.3668988,51.4360654],[0.3669037,51.4361095],[0.3669095,51.4361647],[0.3669109,51.4362157],[0.3669043,51.4362537],[0.3668947,51.4362945],[0.3668799,51.4363393],[0.3668576,51.4363985],[0.3668185,51.4365021],[0.3667953,51.4365691],[0.3667777,51.4366248],[0.3667649,51.4366893],[0.3667603,51.4367191],[0.366751,51.4367848],[0.3667403,51.4368685],[0.3667355,51.436942],[0.3667335,51.4370122],[0.3667365,51.4370787],[0.3667428,51.4371328],[0.3667491,51.4371813],[0.3667568,51.4372178],[0.3667665,51.4372535],[0.3667828,51.4373068],[0.3668058,51.4373692],[0.3668285,51.4374186],[0.3668592,51.4374782],[0.3669041,51.4375657],[0.3669648,51.4376767],[0.3671374,51.4379837],[0.3672804,51.4382309],[0.3673615,51.4383596],[0.3674036,51.4384234],[0.3674619,51.4385097],[0.3674949,51.4385538],[0.3676137,51.4387197],[0.367672,51.4387957],[0.3677465,51.4389004],[0.3677813,51.4389596],[0.3677999,51.4390062],[0.3678069,51.4390509],[0.3678235,51.4391085],[0.3678702,51.4394079]]",
+            "[[-0.112994,51.5133472],[-0.1131678,51.5132777],[-0.1132352,51.5132359],[-0.1132718,51.5132053],[-0.1133561,51.5131246]]",
+            "[[-0.1126158,51.5135095],[-0.1127574,51.5134257],[-0.112994,51.5133472]]",
+            "[[-0.1041544,51.5121077],[-0.1041582,51.5121579],[-0.1041643,51.5122372],[-0.1041745,51.5123516],[-0.1041873,51.5125404]]",
+            "[[-0.1041873,51.5125404],[-0.1041896,51.512714],[-0.1041693,51.5130556]]",
+            "[[-0.1246758,51.5090425],[-0.1241382,51.5093166],[-0.124087,51.5093419],[-0.1239508,51.5094059],[-0.1233705,51.5096933],[-0.1230959,51.5098144],[-0.1229866,51.5098632],[-0.1226653,51.510013],[-0.1221404,51.5102319],[-0.1219193,51.5103189],[-0.1217815,51.5103773],[-0.1215798,51.5104584],[-0.1215012,51.5104881],[-0.1211895,51.5106078],[-0.1210919,51.5106453],[-0.1205906,51.5108331],[-0.1201147,51.5110098]]",
+            "[[0.3679366,51.4396378],[0.3679298,51.4396619],[0.3679176,51.4397169],[0.3679409,51.4398373],[0.3679867,51.4399687],[0.3680249,51.4400805],[0.3680768,51.4401716],[0.3681138,51.4402149],[0.3682147,51.4403238]]",
+            "[[0.3689411,51.439581],[0.368864,51.4395486],[0.3687755,51.439527],[0.3681802,51.439564],[0.3681342,51.4395686]]",
+            "[[0.3690205,51.4399904],[0.3689642,51.4397029],[0.3689547,51.439646],[0.3689411,51.439581]]",
+            "[[0.3689411,51.439581],[0.3689473,51.4392924],[0.3689528,51.4390788],[0.3689546,51.439036],[0.3689541,51.4389583],[0.3689564,51.4388849],[0.3689787,51.4385448],[0.3689856,51.4383919],[0.3689948,51.4382008],[0.3690052,51.4380869],[0.369032,51.437886],[0.3690569,51.4377153],[0.3690656,51.4376472],[0.3690741,51.4375162],[0.3690751,51.4374854],[0.3690721,51.4373593],[0.3690653,51.4372122],[0.3690614,51.4371365],[0.3690431,51.4368041]]"};
         for(int i=0;i<lines.length;i++){
             JSONObject j=JourneyStore.get(ctx,"fixture");
             j.remove("journey_corrections");
-            j.put("journey_id","example"+i).put("mode",i<6&&i%2==0?"walking":"driving");
+            j.put("journey_id","example"+i).put("mode",(i>=8 || i<6&&i%2==0)?"walking":"driving");
             if(i<6&&i%2==0)j.put("journey_corrections",new JSONObject().put("removed_road_ids",new JSONArray().put("name:other street")));
             j.getJSONObject("route_geometry").put("coordinates",new JSONArray(lines[i]));
             j.getJSONObject("processing_result").getJSONObject("geojson").getJSONArray("features")
                 .getJSONObject(0).getJSONObject("geometry").put("coordinates",new JSONArray(lines[i]));
-            if(i>=6){
+            if(i>=6 && i<8){
                 JSONObject result=j.getJSONObject("processing_result");
                 JSONObject route=result.getJSONObject("geojson");
                 route.getJSONArray("features").getJSONObject(0).getJSONObject("properties")
@@ -72,16 +84,27 @@ public class OwnerUpgradeTest {
             }
             JourneyStore.save(ctx,j);
         }
+        MapActivity.clearProcessMapCache();
+        long start=android.os.SystemClock.elapsedRealtime();
         MapActivity activity=open();
         RoutePreviewView map=(RoutePreviewView)field(activity,"mapView");
         MapActivity.MapRoutes drawn=(MapActivity.MapRoutes)field(activity,"displayedRoutes");
-        android.util.Log.i("ParityFrame","version="+build+" lines="+drawn.localRoadSegments.size()+" mm="+drawn.localRoadMillimetres+
+        android.util.Log.i("ParityFrame","version="+build+" firstMs="+(android.os.SystemClock.elapsedRealtime()-start)+" lines="+drawn.localRoadSegments.size()+" mm="+drawn.localRoadMillimetres+
             " lab="+field(drawn,"labSources")+" pending="+field(drawn,"labPending")+
             " heapMiB="+((Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())>>20));
-        double[][] views={{.36768,51.44152},{.37028,51.43262},{-.10876,51.51415},{.2881144,51.45042},{-.5510409,51.49532}};
+        android.view.ViewGroup frame=(android.view.ViewGroup)field(activity,"mapFrame");
+        double[][] views={{.36784,51.44067},{.37028,51.43262},{-.10876,51.51415},{.2881144,51.45042},{-.5510409,51.49532},
+            {-.113,51.51336},{-.10416,51.51254},{.36688,51.43634},{.36847,51.43985},{-.12214,51.51023}};
         for(int index=0;index<views.length;index++){
         double[] view=views[index];
-        runner.runOnMainSync(()->map.restoreCameraState(view[0],view[1],18));
+        runner.runOnMainSync(()->{
+            for(int child=0;child<frame.getChildCount();child++){
+                android.view.View panel=frame.getChildAt(child);
+                if(panel!=map)panel.setVisibility(android.view.View.INVISIBLE);
+            }
+            map.setOverviewLoading(false);
+            map.restoreCameraState(view[0],view[1],17);
+        });
         runner.waitForIdleSync();
         Thread.sleep(900);
         android.graphics.Bitmap image=runner.getUiAutomation().takeScreenshot();
@@ -91,13 +114,63 @@ public class OwnerUpgradeTest {
         }
         image.recycle();
         }
+        MapActivity.clearProcessMapCache();
+        start=android.os.SystemClock.elapsedRealtime();
         MapActivity.MapRoutes warm=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
+        android.util.Log.i("ParityFrame","version="+build+" preparedMs="+(android.os.SystemClock.elapsedRealtime()-start));
         assertEquals(drawn.localRoadMillimetres,warm.localRoadMillimetres);
         assertEquals(drawn.localRoadSegments.size(),warm.localRoadSegments.size());
+        if(build==331){
+            assertEquals(0,warm.footMajorPending);
+            assertEquals(0,warm.labPending);
+            assertEquals(drawn.coveredARoadSections.toString(),warm.coveredARoadSections.toString());
+            assertEquals(drawn.incompleteARoadSections.toString(),warm.incompleteARoadSections.toString());
+            assertFalse(warm.localRoadSections.stream().anyMatch(s->s.id.startsWith("road:os:GB:A226:247:")));
+        }
         for(int i=0;i<lines.length;i++)JourneyStore.delete(ctx,"example"+i);
     }
+    void checkCompact()throws Exception{
+        Context app = ctx;
+        JSONObject reference;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                app.getAssets().open("GB-A1.json"), java.nio.charset.StandardCharsets.UTF_8))) {
+            StringBuilder content = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) content.append(line);
+            reference = new JSONObject(content.toString());
+        }
+        JSONArray path = reference.getJSONArray("paths").getJSONArray(0);
+        LocalRoadNetwork.Edge correct = null;
+        ARoadProgressCalculator calc = new ARoadProgressCalculator(app, false);
+        for (int i = 1; i < path.length(); i++) {
+            JSONArray a = path.getJSONArray(i - 1), b = path.getJSONArray(i);
+            double ax = a.getDouble(0), ay = a.getDouble(1);
+            double bx = b.getDouble(0), by = b.getDouble(1);
+            int mm = RoadReference.groundMillimetres(ax, ay, bx, by);
+            if (mm < 5_000 || mm > 1_000_000) continue;
+            LocalRoadNetwork.Edge candidate = new LocalRoadNetwork.Edge(4_321, 10, 11, "A1",
+                    RoadReference.point(ax, ay), RoadReference.point(bx, by),
+                    0, false, mm, -1);
+            if (calc.addAcceptedFootSections("walking-first", java.util.Map.of(candidate,
+                    java.util.List.of(new LocalRoadNetwork.Interval(0, mm)))) > 0) {
+                correct = candidate;
+                break;
+            }
+        }
+        assertNotNull("Expected exact road geometry to hit an A1 reference anchor", correct);
+        var full = java.util.Map.of(correct, java.util.List.of(
+                new LocalRoadNetwork.Interval(0, correct.mm)));
+        JSONObject compact = calc.acceptedFootContribution(full);
+        assertTrue(compact.getInt("sections") > 0);
+        calc.releaseWorkingSet();
+        calc.compactFoot=true;
+        JSONObject streamed=calc.acceptedFootContribution(full);
+        assertEquals(compact.toString(),streamed.toString());
+        android.util.Log.i("ParityFrame","grid and compact A1 projection identical");
+    }
     @Test public void candidate()throws Exception{
-        assertEquals(329,version());
+        assertEquals(331,version());
+        checkCompact();
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
         assertEquals("integrated sources",1,field(routes,"labSources"));
@@ -107,7 +180,7 @@ public class OwnerUpgradeTest {
         // real activity callbacks and the production map worker to resume it.
         runner.runOnMainSync(()->{
             runner.callActivityOnPause(screen);
-            routes.labPending=1;
+            routes.footMajorPending=405;
             runner.callActivityOnResume(screen);
         });
         for(int i=0;i<300 && field(screen,"displayedRoutes")==routes;i++)Thread.sleep(100);
@@ -115,6 +188,7 @@ public class OwnerUpgradeTest {
         MapActivity.MapRoutes refreshed=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
         assertNotSame(routes,refreshed);
         assertEquals(0,refreshed.labPending);
+        assertEquals(0,refreshed.footMajorPending);
         assertEquals(routes.localRoadMillimetres,refreshed.localRoadMillimetres);
         runner.runOnMainSync(()->{
             runner.callActivityOnPause(screen);
@@ -156,7 +230,7 @@ public class OwnerUpgradeTest {
         assertEquals("new",ctx.getSharedPreferences("roadprints_map_journey_filters",0).getString("sentinel323",""));
     }
     @Test public void recovery()throws Exception{
-        assertEquals(330,version());
+        assertEquals(332,version());
         archive();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
         assertFalse(routes.localRoadSegments.isEmpty());
