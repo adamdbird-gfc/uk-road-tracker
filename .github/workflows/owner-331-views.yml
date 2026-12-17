@@ -47,7 +47,7 @@ jobs:
           cp -r recovery "$RUNNER_TEMP/"
           cd recovery
           sha256sum -c Roadprints-0.25.286-332.apk.sha256
-          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
       - name: Build only the disposable instrumentation driver
         id: package
         env:
