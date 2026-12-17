@@ -18,6 +18,9 @@ jobs:
       HEAD334: 921f8b8a09bc1d64c63dd81b2b24a1b714321da8
       CERT: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Retrieve only the immutable signed pair from the successful upgrade test
         run: |
           set -euo pipefail
@@ -36,18 +39,24 @@ jobs:
             "$sdk/aapt" dump badging "$apk" | grep -F "package: name='com.roadprints.capture' versionCode='${version##*-}' versionName='${version%-*}'"
             sha256sum "$apk"
           done
-      - name: Publish recovery first and verify both release digests
+      - name: Publish both assets on the verified 333 tag and compare public downloads
         run: |
           set -euo pipefail
-          publish() {
-            local version="$1" sha="$2" title="$3" notes="$4"
-            local tag="roadprints-$version" apk="Roadprints-$version.apk"
-            local hash="$(sha256sum "$apk" | cut -d' ' -f1)"
-            if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" "$apk" "$apk.sha256" --target "$sha" --prerelease --latest=false --title "$title" --notes "$notes"
-            fi
-            gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$sha" '.object.sha==$sha'
-            gh api "repos/$GH_REPO/releases/tags/$tag" | jq -er --arg file "$apk" --arg digest "sha256:$hash" 'select(.prerelease and (.draft|not)) | .assets[] | select(.name==$file and .state=="uploaded" and .digest==$digest) | .browser_download_url'
-          }
-          publish 0.25.288-334 "$HEAD334" 'Roadprints 334 · Owner recovery to Build 331 behaviour' 'Recovery only. Install over Build 333 to restore Build 331 behaviour. Keep the app installed to retain local data. Android requires a later build above 334 to upgrade again. Original 331 source c027c210. Signed recovery run 50021372349, upgrade rehearsal 50061151458.'
-          publish 0.25.287-333 "$HEAD333" 'Roadprints 333 · Owner acceptance' 'Install over Build 331. Partial centreline improvements at Woodville Place, Bath Street and Darnley Road. Remaining issues include ordinary-road junctions, residual pavement lines and uncertain interval boundaries. Full-device acceptance is pending. Signed rehearsal 50061151458. Use recovery 334 only if needed. Do not uninstall.'
+          TAG=roadprints-0.25.287-333
+          git diff --exit-code "$HEAD333" HEAD -- android-prototype
+          if ! git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then git push origin "$HEAD333:refs/tags/$TAG"; fi
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$HEAD333"
+          APK=Roadprints-0.25.287-333.apk
+          REC=Roadprints-0.25.288-334.apk
+          echo "2b1bf2c69a4c8f3d1d9d59606cae06f9a9898108a50c03d2de2ef574f6cd6d5b  $REC" | sha256sum -c -
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag "$REC#Recovery only - restores Build 331 behaviour (334)" "$REC.sha256" "$APK" "$APK.sha256" --prerelease --latest=false --title "Roadprints 0.25.287 (333) · Owner acceptance and 334 recovery" --notes "Install Build 333 in place over 331. Partial centreline improvements at Woodville Place, Darnley Road and Bath Street. Remaining pavement, interval and junction defects are tracked in #513, #514, #515, #516, #517, #518 and #519. Full Pixel archive acceptance is pending. Install Build 334 only to restore 331 behaviour in place. After recovery Android requires a later version above 334. Do not uninstall. Signed pair from https://github.com/$GH_REPO/actions/runs/50061151458. Recovery source c027c210, packaging run 50021372349."
+          fi
+          for file in "$REC" "$APK"; do
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg apk "$file" --arg sha "sha256:$sha" 'select(.prerelease and (.draft==false))|.assets[]|select(.name==$apk and .state=="uploaded" and .digest==$sha)|.browser_download_url')
+            echo "$url"
+            curl -fsSL --retry 4 --retry-all-errors --output "$RUNNER_TEMP/$file" "$url"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "Verified $file $sha"
+          done
