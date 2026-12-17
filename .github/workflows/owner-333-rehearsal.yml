@@ -20,8 +20,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: adamdbird-gfc/uk-road-tracker
-      TESTED_SOURCE: 3eb2284c76baf3aa21991352d4db20a09a6b2f24
-      VALIDATION_RUN: 50034839724
+      TESTED_SOURCE: bdb2f33a86181a18d22bacbac3bbf5b311294c0c
+      VALIDATION_RUN: 50059900602
       CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
       TAG: roadprints-0.25.287-333
       APK: Roadprints-0.25.287-333.apk
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$TESTED_SOURCE" "$GITHUB_SHA"
           git diff --exit-code "$TESTED_SOURCE" "$GITHUB_SHA" -- android-prototype/app/src/main android-prototype/app/build.gradle.kts android-prototype/tools
-          for run in "$VALIDATION_RUN" 50034839876; do
+          for run in "$VALIDATION_RUN" 50059900826; do
             for attempt in {1..45}; do
               state=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status)
               if [[ "$state" == completed ]]; then break; fi
@@ -44,7 +44,7 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$VALIDATION_RUN" \
             --jq '{head_sha,conclusion,status}' | \
             jq -e --arg sha "$TESTED_SOURCE" '.head_sha==$sha and .conclusion=="success" and .status=="completed"'
-          gh api "repos/$GH_REPO/actions/runs/50034839876" --jq .conclusion | grep -x success
+          gh api "repos/$GH_REPO/actions/runs/50059900826" --jq .conclusion | grep -x success
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::Version 333 already exists"
             exit 1
@@ -208,11 +208,11 @@ jobs:
           adb install -r "$RUNNER_TEMP/$APK"
           snapshot > "$RUNNER_TEMP/current"
           diff -u "$RUNNER_TEMP/old" "$RUNNER_TEMP/current"
+          picture 333
           (for i in {1..120}; do adb emu geo fix 0.37046 "$(awk -v i=$i 'BEGIN {printf "%.7f",51.43086+i*0.000025}')" >/dev/null; sleep 2; done) &
           gps=$!
           check candidate
           kill "$gps" || true
-          picture 333
           snapshot > "$RUNNER_TEMP/before"
           test "$(wc -l < "$RUNNER_TEMP/before")" = 3
           adb install -r "$RUNNER_TEMP/recovery/Roadprints-0.25.288-334.apk"

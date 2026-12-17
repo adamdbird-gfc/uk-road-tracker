@@ -92,7 +92,12 @@ public class OwnerUpgradeTest {
             "[[0.3683661,51.4396315],[0.36862,51.4396118],[0.3686742,51.4395807],[0.3687399,51.4395749],[0.3687798,51.4395753],[0.368817,51.4395851],[0.3688504,51.4395991],[0.3688707,51.4396196],[0.3688821,51.4396476],[0.3689751,51.4400935]]",
             "[[0.3655734,51.4430376],[0.3655523,51.4430259],[0.3655402,51.443015],[0.3655994,51.4429914]]",
             "[[0.3656581,51.4427631],[0.3656392,51.4427148],[0.3656422,51.4427005],[0.3656374,51.4426825],[0.3655658,51.4425355],[0.3655737,51.442533]]",
-            "[[0.3682147,51.4403238],[0.368356,51.4404506],[0.3683785,51.44047]]"};
+            "[[0.3682147,51.4403238],[0.368356,51.4404506],[0.3683785,51.44047]]",
+            // Public road subpaths including disjoint supported fractions.
+            "[[0.3656515,51.4425811],[0.3656769,51.4426365]]",
+            "[[0.3657248,51.4427513],[0.36570537308683004,51.44270474029996]]",
+            "[[0.36570105952897003,51.442694402169636],[0.36569366138355003,51.4426766713326]]",
+            "[[0.36569179835616,51.44267220628992],[0.3656769,51.4426365]]"};
         for(int i=0;i<lines.length;i++){
             JSONObject j=JourneyStore.get(ctx,"fixture");
             j.remove("journey_corrections");
@@ -120,7 +125,10 @@ public class OwnerUpgradeTest {
             " heapMiB="+((Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())>>20));
         android.view.ViewGroup frame=(android.view.ViewGroup)field(activity,"mapFrame");
         double[][] views={{.36784,51.44067},{.37028,51.43262},{-.10876,51.51415},{.2881144,51.45042},{-.5510409,51.49532},
-            {-.113,51.51336},{-.10416,51.51254},{.36688,51.43634},{.36847,51.43985},{-.12214,51.51023},{.36819,51.44031},{.365065,51.44148},{.36594,51.44313},{.36607,51.4410},{.36954,51.43296},{.3684,51.43956}};
+            {-.113,51.51336},{-.10416,51.51254},{.36688,51.43634},{.36847,51.43985},{-.12214,51.51023},{.36819,51.44031},{.365065,51.44148},{.36576,51.44284},{.36622,51.44098},{.36954,51.43296},{.3684,51.43956}};
+        android.util.LruCache<String,android.graphics.Bitmap> tiles=
+            (android.util.LruCache<String,android.graphics.Bitmap>)field(map,"tileBitmaps");
+        android.graphics.Bitmap blank=android.graphics.Bitmap.createBitmap(1,1,android.graphics.Bitmap.Config.ARGB_8888);
         for(int index=0;index<views.length;index++){
         double[] view=views[index];
         runner.runOnMainSync(()->{
@@ -129,7 +137,12 @@ public class OwnerUpgradeTest {
                 if(panel!=map)panel.setVisibility(android.view.View.INVISIBLE);
             }
             map.setOverviewLoading(false);
-            map.restoreCameraState(view[0],view[1],17);
+            int z=index>=10?18:17;
+            int x=(int)((view[0]+180)/360*(1<<z));
+            double lat=Math.toRadians(view[1]);
+            int y=(int)((1-Math.log(Math.tan(lat)+1/Math.cos(lat))/Math.PI)/2*(1<<z));
+            tiles.put(z+"/"+x+"/"+y,blank);
+            map.restoreCameraState(view[0],view[1],z);
         });
         runner.waitForIdleSync();
         Thread.sleep(900);
