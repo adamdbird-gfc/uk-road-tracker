@@ -45,6 +45,7 @@ def cell(p):
 class Graph:
     def __init__(self):
         self.xy={}
+        self.junctions={}
         self.links=collections.defaultdict(set)
         self.cells=collections.defaultdict(set)
 
@@ -59,6 +60,7 @@ class Graph:
             self.cells[cell(blend(a,b,i/n))].add(tuple(sorted((u,v))))
 
     def position(self,p):
+        if tuple(p) in self.junctions:return self.junctions[tuple(p)]
         x,y=cell(p)
         choices={}
         for i in range(x-1,x+2):
@@ -157,6 +159,29 @@ def compile_paths(root,assets,rows):
     graphs=collections.defaultdict(Graph)
     for n,u,v,a,b in rows:graphs[n].add(u,v,a,b)
     result={}
+    ends=collections.defaultdict(set)
+    for n,g in sorted(graphs.items()):
+        src=root/'canonical-a-roads-v5'/('GB-A%d.json'%n)
+        if not src.exists():continue
+        for path in json.loads(src.read_bytes())['paths']:
+            for point in path[:1]+path[-1:]:
+                if cell(point) in g.cells:ends[tuple(point[:2])].add(n)
+    for point,refs in ends.items():
+        if len(refs)<2:continue
+        sets=[]
+        for n in refs:
+            g=graphs[n]
+            x,y=cell(point)
+            sets.append({node for i in range(x-1,x+2) for j in range(y-1,y+2)
+                         for edge in g.cells.get((i,j),()) for node in edge
+                         if abs(metric(g.xy[node],point))<=12})
+        common=set.intersection(*sets)
+        # Do not independently move a junction onto two different roads.
+        junction=None
+        if len(common)==1:
+            u=next(iter(common))
+            junction=(u,u,0.)
+        for n in refs:graphs[n].junctions[point]=junction
     for n,g in sorted(graphs.items()):
         src=root/'canonical-a-roads-v5'/('GB-A%d.json'%n)
         if not src.exists():continue
@@ -227,11 +252,38 @@ def package(root,assets,data,records):
             if abs(row[6]-cursor)<1e-12:row=(*row[:6],cursor,*row[7:])
             cursor=row[7]
             records.append(row)
+    # Adjacent unclassified spans retain their own vertices. The endpoint
+    # of an existing catalogue connection has one shared coordinate, even
+    # where only one incident path has a full physical correspondence.
+    shared={}
+    for (n,i),chain in paths.items():
+        if (n,i) in conflict:continue
+        for point,junction in graphs[n].junctions.items():
+            if junction:shared[point]=graphs[n].xy[junction[0]]
+    for n in sorted(graphs):
+        src=root/'canonical-a-roads-v5'/('GB-A%d.json'%n)
+        if not src.exists():continue
+        paths_for_road=json.loads(src.read_bytes())['paths']
+        nodes=shared.copy()
+        for i,p in enumerate(paths_for_road):
+            if (n,i) not in paths or (n,i) in conflict:continue
+            chain=paths[n,i]
+            nodes[tuple(p[0][:2])]=chain[0][3][1]
+            nodes[tuple(p[-1][:2])]=chain[-1][4][1]
+        for i,p in enumerate(paths_for_road):
+            if (n,i) in paths and (n,i) not in conflict:continue
+            if len(p)<2:continue
+            a,b=tuple(p[0][:2]),tuple(p[-1][:2])
+            if a not in nodes and b not in nodes:continue
+            for j in sorted({1,len(p)-1}):
+                x=nodes.get(a,a) if j==1 else p[j-1][:2]
+                y=nodes.get(b,b) if j==len(p)-1 else p[j][:2]
+                shapes[n].append((i,j,0.,*x,*y,1.))
     directory=assets/'physical'
     directory.mkdir(exist_ok=True)
     for n,rows in shapes.items():
         with (directory/('A%d.bin'%n)).open('wb') as f:
             f.write(struct.pack('>i',len(rows)))
-            for row in rows:f.write(struct.pack('>ii6d',*row))
+            for row in sorted(rows):f.write(struct.pack('>ii6d',*row))
     print('Physical paths',len(paths)-len(conflict),'road edges',len(targets),'sidewalks',len(base.keys() & walks.keys()))
     assert shapes

@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+      - name: Verify physical path connectivity and ambiguity
+        run: python3 android-prototype/tools/test_physical.py
       - uses: actions/checkout@v4
         with:
           ref: 57930373ebf7bbb6268f1161262d386c4d3f870b
