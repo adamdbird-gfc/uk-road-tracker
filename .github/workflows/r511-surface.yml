@@ -1,7 +1,7 @@
 name: Native r511 offline surface acceptance with interval credit checks
 on:
   push:
-    branches: [fix/native-331-unified]
+    branches: [fix/native-333-authoritative]
     paths:
       - .github/workflows/r511-surface.yml
       - android-prototype/app/src/acceptance/**

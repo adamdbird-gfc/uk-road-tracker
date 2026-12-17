@@ -130,6 +130,7 @@ final class ARoadProgressCalculator {
     // needed for fresh matching, and are loaded one road at a time for map geometry.
     private static final int MAX_CACHED_ANCHORS = 16_384;
     private static final class Reference {
+        PhysicalPaths physical;
         final Map<Integer,List<double[]>> vertices=new HashMap<>();
         final List<Anchor> anchors = new ArrayList<>();
         android.util.LongSparseArray<List<Anchor>> grid;
@@ -626,11 +627,12 @@ final class ARoadProgressCalculator {
                 checkInterrupted();
                 String field = reader.nextName();
                 if ("paths".equals(field) && reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    if(display!=null)reference.physical=new PhysicalPaths(assets,display);
                     reader.beginArray();
                     int component = 0;
                     while (reader.hasNext()) {
                         if (reader.peek() == JsonToken.BEGIN_ARRAY) {
-                            if(display!=null && display.classified.containsKey(component))
+                            if(display!=null && (display.classified.containsKey(component) || reference.physical.has(component)))
                                 reference.vertices.put(component,new ArrayList<>());
                             if (sampleReferencePath(reference, reader, component)) component++;
                         } else reader.skipValue();
@@ -816,6 +818,53 @@ final class ARoadProgressCalculator {
     }
     private Anchor nearest(Reference reference,double lng,double lat){double[] xy=mercator(lng,lat);Anchor best=null;double bd=MATCH_RADIUS_M;long gx=(long)Math.floor(xy[0]/GRID_M),gy=(long)Math.floor(xy[1]/GRID_M);
         for(long x=gx-1;x<=gx+1;x++)for(long y=gy-1;y<=gy+1;y++){List<Anchor> bucket=reference.grid.get(spatialKey(x,y));if(bucket==null)continue;for(Anchor a:bucket){double d=Math.hypot(xy[0]-a.x,xy[1]-a.y);if(d<bd){best=a;bd=d;}}}return best;}
+    // Read-only per-road data. Catalogue distances still define all anchors,
+    // cache keys and mileage. Both colours use the same piecewise transform.
+    private static final class PhysicalPaths {
+        private java.nio.ByteBuffer data;
+        private static final int SIZE=56;
+        int begin,end;
+        PhysicalPaths(AssetManager assets,Road road) throws java.io.IOException {
+            if(!"GB".equals(road.region))return;
+            try(android.content.res.AssetFileDescriptor fd=assets.openFd("lab511/physical/"+road.ref+".bin");
+                java.io.FileInputStream in=fd.createInputStream()){
+                data=in.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,fd.getStartOffset(),fd.getLength());
+                if(4L+SIZE*(long)data.getInt(0)!=data.limit())throw new java.io.IOException("Physical index length");
+            } catch(java.io.FileNotFoundException absent){data=null;}
+        }
+        int find(int path,int edge){
+            if(data==null)return 0;
+            int lo=0,hi=data.getInt(0);
+            while(lo<hi){
+                int m=(lo+hi)>>>1,at=4+SIZE*m;
+                int p=data.getInt(at);
+                if(p<path || p==path && data.getInt(at+4)<edge)lo=m+1;
+                else hi=m;
+            }
+            return 4+SIZE*lo;
+        }
+        boolean has(int path){
+            int at=find(path,1);
+            return data!=null && at<data.limit() && data.getInt(at)==path;
+        }
+        void boundaries(int path,int edge,java.util.Set<Double> cuts){
+            begin=find(path,edge);
+            end=find(path,edge+1);
+            for(int i=begin;i<end;i+=SIZE)cuts.add(data.getDouble(i+48));
+        }
+        JSONArray point(ARoadProgressCalculator owner,double[] a,double[] b,double t){
+            for(int i=begin;i<end;i+=SIZE){
+                double lo=data.getDouble(i+8),hi=data.getDouble(i+48);
+                if(t>hi)continue;
+                double f=Math.max(0,(t-lo)/(hi-lo));
+                double x=data.getDouble(i+16),y=data.getDouble(i+24);
+                try{return new JSONArray().put(x+f*(data.getDouble(i+32)-x)).put(y+f*(data.getDouble(i+40)-y));}
+                catch(org.json.JSONException bad){throw new IllegalArgumentException(bad);}
+            }
+            return owner.interpolate(a,b,t);
+        }
+    }
+
     private JSONArray interpolate(double[] a,double[] b,double t){
         try{return new JSONArray().put(a[0]+t*(b[0]-a[0])).put(a[1]+t*(b[1]-a[1]));}
         catch(org.json.JSONException bad){throw new IllegalArgumentException(bad);}
@@ -825,7 +874,7 @@ final class ARoadProgressCalculator {
     // reference, including bends that are lost in a sampled chord.
     private void classifiedPath(Road road,Reference reference,Anchor first){
         List<double[]> points=reference.vertices.get(first.component);
-        Map<Integer,List<double[]>> spans=road.classified.get(first.component);
+        Map<Integer,List<double[]>> spans=road.classified.getOrDefault(first.component,Collections.emptyMap());
         double offset=0;
         JSONArray line=null;
         Boolean colour=null;
@@ -837,6 +886,8 @@ final class ARoadProgressCalculator {
             List<double[]> ranges=spans.getOrDefault(edge,Collections.emptyList());
             java.util.TreeSet<Double> cuts=new java.util.TreeSet<>();
             cuts.add(1d);
+            PhysicalPaths shape=reference.physical;
+            shape.boundaries(first.component,edge,cuts);
             for(double[] r:ranges){cuts.add(r[0]);cuts.add(r[1]);}
             for(double pos=(Math.floor(offset/SAMPLE_M)+1)*SAMPLE_M;pos<offset+length;pos+=SAMPLE_M)
                 cuts.add(Math.min(1,(pos-offset)/length));
@@ -851,10 +902,10 @@ final class ARoadProgressCalculator {
                 for(double[] r:ranges)if(r[0]<=mid && mid<r[1]){green=true;break;}
                 if(line==null || colour!=green){
                     addSection(road,line,colour);
-                    line=new JSONArray().put(interpolate(a,b,lo));
+                    line=new JSONArray().put(shape.point(this,a,b,lo));
                     colour=green;
                 }
-                line.put(interpolate(a,b,hi));
+                line.put(shape.point(this,a,b,hi));
                 lo=hi;
             }
             offset+=length;

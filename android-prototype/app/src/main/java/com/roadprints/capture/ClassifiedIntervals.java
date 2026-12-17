@@ -14,13 +14,14 @@ final class ClassifiedIntervals {
     int direct,projected;
     ClassifiedIntervals(AssetManager assets,ARoadProgressCalculator calculator)throws IOException {
         this.calculator=calculator;
-        try(DataInputStream in=new DataInputStream(assets.open("lab511/classified.bin"))){
-            axes=in.readInt();aliases=in.readInt();
-            if(axes<1||axes>65000||aliases<1||aliases>65000)throw new IOException("Invalid r511 index");
+        try(android.content.res.AssetFileDescriptor fd=assets.openFd("lab511/classified.bin");
+            FileInputStream in=fd.createInputStream()){
+            ByteBuffer mapped=in.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,fd.getStartOffset(),fd.getLength());
+            axes=mapped.getInt();aliases=mapped.getInt();
+            if(axes<1||axes>65000||aliases<1||aliases>1000000)throw new IOException("Invalid r511 index");
             offset=axes*AXIS;
-            byte[] bytes=new byte[offset+aliases*ALIAS];
-            in.readFully(bytes);
-            data=ByteBuffer.wrap(bytes);
+            if(mapped.remaining()!=offset+aliases*ALIAS)throw new IOException("Invalid classified length");
+            data=mapped.slice();
         }
     }
     private boolean same(int i,JSONArray p){
@@ -64,7 +65,7 @@ final class ClassifiedIntervals {
                 direct++;
                 return true;
             }
-            if(s.id.startsWith("public:footway:"))return false;
+
             String key=R511Map.physical(s.id);
             int split=key.indexOf(':');
             if(split<=0 || split!=key.lastIndexOf(':'))return false;

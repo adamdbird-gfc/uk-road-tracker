@@ -21,6 +21,9 @@ for key,a,b,l,h,target,u,v in data["classifiedAliases"]:
     x,y=map(int,key.split(":"))
     assert x<y and 0<=l<h<=1 and 0<=min(u,v)<max(u,v)<=1
     records.append((x,y,*fixed(a,b),l,h,*axes[target][:3],u,v))
+if (assets.parent/"uk-road-reference-v1.bin").exists():
+    import physical
+    physical.package(root,assets,data,records)
 with (assets/"classified.bin").open("wb") as out:
     out.write(struct.pack(">ii",len(axes),len(records)))
     for row in sorted(axes.values()):out.write(struct.pack(">7i",*row))
