@@ -144,13 +144,13 @@ public class OwnerUpgradeTest {
         android.graphics.Bitmap blank=android.graphics.Bitmap.createBitmap(1,1,android.graphics.Bitmap.Config.ARGB_8888);
         for(int index=0;index<views.length;index++){
         double[] view=views[index];
+        final int z=index>=10?18:17;
         runner.runOnMainSync(()->{
             for(int child=0;child<frame.getChildCount();child++){
                 android.view.View panel=frame.getChildAt(child);
                 if(panel!=map)panel.setVisibility(android.view.View.INVISIBLE);
             }
             map.setOverviewLoading(false);
-            int z=index>=10?18:17;
             int x=(int)((view[0]+180)/360*(1<<z));
             double lat=Math.toRadians(view[1]);
             int y=(int)((1-Math.log(Math.tan(lat)+1/Math.cos(lat))/Math.PI)/2*(1<<z));
