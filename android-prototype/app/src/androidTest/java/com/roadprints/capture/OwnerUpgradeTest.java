@@ -116,8 +116,21 @@ public class OwnerUpgradeTest {
             JourneyStore.save(ctx,j);
         }
         MapActivity.clearProcessMapCache();
+        java.util.concurrent.atomic.AtomicBoolean sampling=new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.atomic.AtomicLong peak=new java.util.concurrent.atomic.AtomicLong();
+        Thread probe=new Thread(()->{
+            Runtime heap=Runtime.getRuntime();
+            while(sampling.get()){
+                peak.accumulateAndGet(heap.totalMemory()-heap.freeMemory(),Math::max);
+                android.os.SystemClock.sleep(25);
+            }
+        });
+        probe.setDaemon(true);
+        probe.start();
         long start=android.os.SystemClock.elapsedRealtime();
-        MapActivity activity=open();
+        MapActivity activity;
+        try{activity=open();}finally{sampling.set(false);probe.join();}
+        android.util.Log.i("ParityFrame","version="+build+" peakJavaBytes="+peak.get()+" limit="+Runtime.getRuntime().maxMemory());
         RoutePreviewView map=(RoutePreviewView)field(activity,"mapView");
         MapActivity.MapRoutes drawn=(MapActivity.MapRoutes)field(activity,"displayedRoutes");
         android.util.Log.i("ParityFrame","version="+build+" firstMs="+(android.os.SystemClock.elapsedRealtime()-start)+" lines="+drawn.localRoadSegments.size()+" mm="+drawn.localRoadMillimetres+

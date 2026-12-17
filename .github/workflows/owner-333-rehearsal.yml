@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: roadprints-333-upgrade
+  group: roadprints-333-interval-rehearsal
   cancel-in-progress: false
 
 jobs:
@@ -20,8 +20,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: adamdbird-gfc/uk-road-tracker
-      TESTED_SOURCE: bdb2f33a86181a18d22bacbac3bbf5b311294c0c
-      VALIDATION_RUN: 50059900602
+      TESTED_SOURCE: 8e592c290b4f9727e2360759bb2202b55a364b30
+      VALIDATION_RUN: 50060423589
       CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
       TAG: roadprints-0.25.287-333
       APK: Roadprints-0.25.287-333.apk
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$TESTED_SOURCE" "$GITHUB_SHA"
           git diff --exit-code "$TESTED_SOURCE" "$GITHUB_SHA" -- android-prototype/app/src/main android-prototype/app/build.gradle.kts android-prototype/tools
-          for run in "$VALIDATION_RUN" 50059900826; do
+          for run in "$VALIDATION_RUN" 50060423674; do
             for attempt in {1..45}; do
               state=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status)
               if [[ "$state" == completed ]]; then break; fi
@@ -44,7 +44,7 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$VALIDATION_RUN" \
             --jq '{head_sha,conclusion,status}' | \
             jq -e --arg sha "$TESTED_SOURCE" '.head_sha==$sha and .conclusion=="success" and .status=="completed"'
-          gh api "repos/$GH_REPO/actions/runs/50059900826" --jq .conclusion | grep -x success
+          gh api "repos/$GH_REPO/actions/runs/50060423674" --jq .conclusion | grep -x success
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::Version 333 already exists"
             exit 1
@@ -201,7 +201,7 @@ jobs:
               test -s "$RUNNER_TEMP/$1-$i.png"
               base64 -w 3000 "$RUNNER_TEMP/$1-$i.png" | sed "s/^/OSMSHOT-$1-$i-/"
             done
-            adb logcat -d -s ParityFrame:I
+            adb logcat -d -s ParityFrame:I | tee "$RUNNER_TEMP/frame-$1"
           }
           picture 331
           snapshot > "$RUNNER_TEMP/old"
@@ -209,6 +209,9 @@ jobs:
           snapshot > "$RUNNER_TEMP/current"
           diff -u "$RUNNER_TEMP/old" "$RUNNER_TEMP/current"
           picture 333
+          cat "$RUNNER_TEMP/frame-331" "$RUNNER_TEMP/frame-333" | grep 'version=33[13] firstMs=' | sed -E 's/.*version=([0-9]+).* mm=([0-9]+).*/\1 \2/' | sort -u | tee "$RUNNER_TEMP/mm"
+          test "$(wc -l < "$RUNNER_TEMP/mm")" -eq 2
+          test "$(cut -d' ' -f2 "$RUNNER_TEMP/mm" | sort -u | wc -l)" -eq 1
           (for i in {1..120}; do adb emu geo fix 0.37046 "$(awk -v i=$i 'BEGIN {printf "%.7f",51.43086+i*0.000025}')" >/dev/null; sleep 2; done) &
           gps=$!
           check candidate
