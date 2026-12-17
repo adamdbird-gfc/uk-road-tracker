@@ -1,0 +1,54 @@
+name: Publish rehearsed owner acceptance pair 331 and 332
+on:
+  push:
+    branches: [fix/native-331-unified]
+    paths: [.github/workflows/owner-331-publish.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: owner-331-publish
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    env:
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: c027c210a4015a1d28e98fd33fe246ccf3e27f03
+      RECOVERY: 965488b0f74ae0515dee1a0c469ef1e6e35f612e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Retrieve only the signed pair from the successful rehearsal
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50002603421" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .conclusion=="success"'
+          gh run download 50002603421 -n owner-331-verified-pair -D pair
+          cd pair
+          sha256sum -c Roadprints-0.25.285-331.apk.sha256
+          echo '379e0e1ca25f2548ec2369656f6ea6b13bb4472a65d83416ae1e7c6edfbcd4ea  Roadprints-0.25.285-331.apk' | sha256sum -c -
+          cd recovery
+          sha256sum -c Roadprints-0.25.286-332.apk.sha256
+      - name: Publish the owner pair from the verified source tag
+        run: |
+          set -euo pipefail
+          TAG=roadprints-0.25.285-331
+          git diff --exit-code "$SOURCE" HEAD -- android-prototype
+          if ! git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then git push origin "$SOURCE:refs/tags/$TAG"; fi
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$SOURCE"
+          cd pair
+          APK=Roadprints-0.25.285-331.apk
+          REC=recovery/Roadprints-0.25.286-332.apk
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag "$APK" "$APK.sha256" "$REC#Recovery only - restores build 329 (332)" "$REC.sha256" --prerelease --latest=false --title "Roadprints 0.25.285 (331) — Cumulative road and pavement coverage" --notes "Install 331 in place over 329 or 330. On the cumulative map, verified LAB walks and road coverage now share one green line on supported A-road intervals. The physical mileage ledger is unchanged. Under memory pressure, walking projection can use one reference at a time. Pending work gets limited retries on return. Separate paths and unresolved junctions can still appear. Western Strand, Fleet Street and Prince of Orange remain unresolved. Full archive performance on the owner device remains unverified. Install 332 only to restore 329 mapping in place. Android will then require a higher version to upgrade. Viewport controls https://github.com/$GH_REPO/actions/runs/50005318724. Signed pair from https://github.com/$GH_REPO/actions/runs/50002603421."
+          fi
+          for file in "$REC" "$APK"; do
+            name=$(basename "$file")
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg apk "$name" --arg sha "sha256:$sha" 'select(.prerelease and (.draft==false))|.assets[]|select(.name==$apk and .state=="uploaded" and .digest==$sha)|.browser_download_url')
+            echo "$url"
+            curl -fsSL --retry 4 --retry-all-errors --output "$RUNNER_TEMP/$name" "$url"
+            cmp "$file" "$RUNNER_TEMP/$name"
+            echo "Verified $name $sha"
+          done
