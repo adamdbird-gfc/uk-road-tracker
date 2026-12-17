@@ -1,5 +1,5 @@
 import unittest
-from physical import Graph, blend, metric
+from physical import conflicting_paths, Graph, blend, metric
 
 class PhysicalTests(unittest.TestCase):
     def setUp(self):
@@ -20,6 +20,19 @@ class PhysicalTests(unittest.TestCase):
             self.assertEqual(rows[0][3][0],0)
             self.assertEqual(rows[-1][4][0],1)
             self.assertAlmostEqual(sum(r[4][0]-r[3][0] for r in rows),1.)
+
+    def test_conflict_is_interval_scoped(self):
+        rows={(1,2):[(0.,.5,1,1),(.4,.8,1,2),(.8,1.,1,3)]}
+        self.assertEqual(conflicting_paths(rows),{(1,1),(1,2)})
+
+    def test_shared_knot_exact(self):
+        path=self.g.route(self.line)
+        for j in (1,2):
+            rows=[r for r in path if r[0]==j]
+            self.assertEqual(rows[-1][4][0],1.)
+        for i in range(4):
+            rows=[r for r in path if r[1]==i]
+            self.assertEqual(rows[-1][4][2],1.)
 
     def test_reverse(self):
         rows=self.g.route(self.line[::-1])

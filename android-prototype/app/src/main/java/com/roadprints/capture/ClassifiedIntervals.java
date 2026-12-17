@@ -93,7 +93,8 @@ final class ClassifiedIntervals {
                     double stop=Math.min(b,end);
                     if(pass==1){
                         double u=data.getDouble(i+60),v=data.getDouble(i+68);
-                        double p=u+(v-u)*(cursor-a)/(b-a),q=u+(v-u)*(stop-a)/(b-a);
+                        double p=cursor==a?u:u+(v-u)*(cursor-a)/(b-a);
+                        double q=stop==b?v:u+(v-u)*(stop-a)/(b-a);
                         calculator.addClassified(ref,data.getInt(i+52),data.getInt(i+56),Math.min(p,q),Math.max(p,q),s.history.keySet());
                     }
                     cursor=stop;

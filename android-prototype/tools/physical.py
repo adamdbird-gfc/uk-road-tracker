@@ -138,6 +138,8 @@ class Graph:
                 while i+2<len(s) and s[i+1]/s[-1]<=l+1e-12:i+=1
                 while j+2<len(m) and m[j+1]/m[-1]<=l+1e-12:j+=1
                 def part(k,dist,f):
+                    if f==dist[k]/dist[-1]:return 0.
+                    if f==dist[k+1]/dist[-1]:return 1.
                     return max(0.,min(1.,(f-dist[k]/dist[-1])/((dist[k+1]-dist[k])/dist[-1])))
                 u,v,a,b=chain[j]
                 pair=[]
@@ -192,6 +194,20 @@ def compile_paths(root,assets,rows):
             if chain:result[n,i]=chain
     return graphs,result
 
+def conflicting_paths(physical):
+    conflict=set()
+    for rows in physical.values():
+        # Reject only participants in an overlap. A third path that
+        # ends at the same node may own a disjoint part of this edge.
+        active=[]
+        for lo,hi,n,i in sorted(rows):
+            active=[r for r in active if r[0]>lo+1e-9]
+            if active:
+                conflict.add((n,i))
+                conflict.update((a,b) for _,a,b in active)
+            active.append((hi,n,i))
+    return conflict
+
 def package(root,assets,data,records):
     graphs,paths=compile_paths(root,assets,network(assets))
     physical=collections.defaultdict(list)
@@ -200,14 +216,7 @@ def package(root,assets,data,records):
     for (n,i),chain in paths.items():
         for j,u,v,(_,_,a),(_,_,b) in chain:
             physical[u,v].append((min(a,b),max(a,b),n,i))
-    conflict=set()
-    for rows in physical.values():
-        right=-1
-        for lo,hi,n,i in sorted(rows):
-            if lo<right-1e-9:
-                conflict.update((r[2],r[3]) for r in rows)
-                break
-            right=hi
+    conflict=conflicting_paths(physical)
     owners=collections.defaultdict(list)
     for (n,i),chain in paths.items():
         if (n,i) in conflict:continue
