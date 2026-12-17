@@ -1,7 +1,7 @@
-name: Verify 329 coverage and archive safeguards with interval credit checks
+name: Verify 331 coverage and archive safeguards with interval credit checks
 on:
   push:
-    branches: [fix/native-329-continuity]
+    branches: [fix/native-331-unified]
     paths: [.github/workflows/323-preservation.yml, 'android-prototype/app/src/androidTest/**/R511Test.java']
 permissions:
   contents: read

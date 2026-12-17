@@ -293,7 +293,7 @@ public class MapActivity extends Activity {
                 && !getIntent().hasExtra("settlement_code") && !mapLoadFailed
                 && loadingMapRevision==Long.MIN_VALUE && sameFilters(mapFilters,displayedFilters)
                 && displayedMapRevision==mapDataRevision()
-                && walkingRetry.resume(displayedMapRevision,displayedRoutes.labPending,
+                && walkingRetry.resume(displayedMapRevision,displayedRoutes.labPending+displayedRoutes.footMajorPending,
                         android.os.SystemClock.elapsedRealtime())) {
             // Reuse the completed contribution rows, never a pending view or snapshot.
             forceMapReload=true;
@@ -867,7 +867,7 @@ public class MapActivity extends Activity {
             // This is an in-process, explicitly incomplete interactive view,
             // NOT an authoritative disk snapshot. Do not materialise another
             // copy of its 44k local-road lines.
-            boolean retainInteractive = mapRoutes.labPending==0 && mapRoutes.canRetainInteractiveMap(freeHeadroom);
+            boolean retainInteractive = mapRoutes.labPending==0 && mapRoutes.footMajorPending==0 && mapRoutes.canRetainInteractiveMap(freeHeadroom);
             if (retainInteractive && selection.isAll()
                     && generation == mapLoadGeneration && currentRevision == revision) {
                 synchronized (MAP_CACHE_LOCK) {
@@ -1390,9 +1390,14 @@ public class MapActivity extends Activity {
         CompactJourneyCache.Reader project = file -> {
             Runtime runtime = Runtime.getRuntime();
             long available = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
-            if (available < 40L * 1024 * 1024
-                    || !expectedToken.equals(JourneyStore.fileToken(file))) return null;
-            return calculator.acceptedFootContribution(spans);
+            if(!expectedToken.equals(JourneyStore.fileToken(file)))return null;
+            if(available>=40L*1024*1024)return calculator.acceptedFootContribution(spans);
+            calculator.releaseWorkingSet();
+            if(available<12L*1024*1024)return null;
+            calculator.compactFoot=true;
+            calculator.compactFootBatches++;
+            try{return calculator.acceptedFootContribution(spans);}
+            finally{calculator.compactFoot=false;calculator.releaseWorkingSet();}
         };
         JSONObject row = cache.get(source, project);
         if (row != null && !calculator.accepts(row.getJSONArray("rows"))) {
@@ -1819,10 +1824,32 @@ public class MapActivity extends Activity {
                 local == null ? 0 : local.pendingChangedEdges());
         if (local != null) {
             long started = System.nanoTime();
+            lab.releaseEngine();
+            aRoadCalculator.releaseWorkingSet();
+            // Retry a bounded exact-foot batch before finalising A-road layers.
+            for (DeferredFootContribution pending : deferredFoot) {
+                JSONObject footRow = acceptedFootProjection(footMajorCache, aRoadCalculator,
+                        pending.source(), pending.token(), pending.spans());
+                if (footRow == null) continue;
+                aRoadCalculator.addContribution(pending.journeyId(), footRow.getJSONArray("rows"));
+                acceptedFootCanonicalA[0] += footRow.getInt("sections");
+                deferredFootCanonicalA[0] -= pending.spans().size();
+                retriedFootSections[0] += pending.spans().size();
+            }
+            deferredFoot.clear();
+            output.footMajorPending=deferredFootCanonicalA[0];
+            if (deferredFootCanonicalA[0] > 0) {
+                output.localCoverageDegraded = true;
+                output.localCoverageResourceDegraded = true;
+            }
+            PerformanceDiagnostics.timing("map_foot_major_retry", 0,
+                    "retried_sections=" + retriedFootSections[0]
+                            + " remaining=" + deferredFootCanonicalA[0]
+                            + " compact_batches="+aRoadCalculator.compactFootBatches+" pending_interval_limit=4096");
             markMapHeap("before_local_sections");
             // Each section is already retained by MapRoutes; avoid a second
             // temporary all-sections list at the highest archive heap watermark.
-            lab.finish(output,local);
+            lab.finish(output,local,aRoadCalculator);
             // Display only. Share local section union and tap history, never
             // feed the progress ledger, canonical totals or disk snapshots.
             footLinks.finishDeferred(local);
@@ -1837,26 +1864,6 @@ public class MapActivity extends Activity {
                     +" no_anchor="+footLinks.skipped+" heap_holds="+footLinks.heapHolds
                     +" large_files="+footLinks.largeFiles+" changed="+footLinks.changed
                     +" capacity="+footLinks.capacity+" errors="+footLinks.errors);
-            // Reference tiles and working edge keys are no longer retained.
-            // Retry a bounded exact-foot batch before finalising A-road layers.
-            for (DeferredFootContribution pending : deferredFoot) {
-                JSONObject footRow = acceptedFootProjection(footMajorCache, aRoadCalculator,
-                        pending.source(), pending.token(), pending.spans());
-                if (footRow == null) continue;
-                aRoadCalculator.addContribution(pending.journeyId(), footRow.getJSONArray("rows"));
-                acceptedFootCanonicalA[0] += footRow.getInt("sections");
-                deferredFootCanonicalA[0] -= pending.spans().size();
-                retriedFootSections[0] += pending.spans().size();
-            }
-            deferredFoot.clear();
-            if (deferredFootCanonicalA[0] > 0) {
-                output.localCoverageDegraded = true;
-                output.localCoverageResourceDegraded = true;
-            }
-            PerformanceDiagnostics.timing("map_foot_major_retry", 0,
-                    "retried_sections=" + retriedFootSections[0]
-                            + " remaining=" + deferredFootCanonicalA[0]
-                            + " pending_interval_limit=4096");
             markMapHeap("after_local_sections");
             mapGc.checkpoint("after_sections", counts[0], 0, local.pendingChangedEdges());
             output.localCoverageDegraded |= local.held > 0 || local.overBudget > 0 || local.unresolvedMm > 0;
@@ -3622,6 +3629,7 @@ public class MapActivity extends Activity {
             return "Some explored A-road sections could not be shown. See diagnostics.";
         if (routes.extraRemaining.held > 0)
             return "Some unexplored A-road sections could not be shown. See diagnostics.";
+        if(routes.footMajorPending>0)return "Walking coverage pending on "+routes.footMajorPending+" road edges · red may change. Limited retries on return.";
         if (routes.labPending>0) return "Walking routes using saved coverage · "+routes.labPending+". Limited retries on return · see diagnostics.";
         if (routes.footFallbackIncomplete)
             return "Walking and running pathway display is partial · saved journeys and verified canonical coverage are preserved.";
@@ -3680,7 +3688,7 @@ public class MapActivity extends Activity {
         boolean internationalCoverageIncomplete;
         boolean footFallbackIncomplete;
         long localRoadMillimetres;
-        int labSources,labPending;
+        int labSources,labPending,footMajorPending;
         boolean hasFootLinks;
 
         /** A complete assessment with explicitly held source rows is reusable.

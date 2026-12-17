@@ -86,8 +86,16 @@ final class R511Map implements AutoCloseable {
         try{return new LocalRoadCoverage.Section(axis.id,axis.label,axis.length,axis.first,axis.last,history);}
         catch(Exception e){throw new IllegalStateException(e);}
     }
+    void releaseEngine(){if(engine!=null){engine.close();engine=null;}}
     void finish(MapActivity.MapRoutes out,LocalRoadCoverage local)throws Exception{
-        if(engine!=null){engine.close();engine=null;}
+        finish(out,local,null);
+    }
+    void finish(MapActivity.MapRoutes out,LocalRoadCoverage local,ARoadProgressCalculator major)throws Exception{
+        releaseEngine();
+        ClassifiedIntervals catalogue=null;
+        if(major!=null)try{catalogue=new ClassifiedIntervals(app.getAssets(),major);}
+        catch(java.io.IOException absent){PerformanceDiagnostics.timing("map_classified_unavailable",0,"fallback=physical");}
+        final ClassifiedIntervals classified=catalogue;
         Map<String,LocalRoadCoverage.Section> axes=new LinkedHashMap<>();
         int[] merged={0};
         if(!selected.isEmpty())ledger.sections(selected,true,s->{
@@ -96,7 +104,7 @@ final class R511Map implements AutoCloseable {
             if(previous==null)return;
             LocalRoadCoverage.Section union=combine(previous,s);
             if(union!=null){axes.put(key,union);merged[0]++;}
-            else{out.localRoadSections.add(s);out.localRoadSegments.addAll(s.lines);}
+            else{if(classified==null || !classified.accept(s)){out.localRoadSections.add(s);out.localRoadSegments.addAll(s.lines);}}
         });
         local.drainSections(s->{
             // Keep the exact 322 physical union for accounting, including repeated
@@ -112,18 +120,19 @@ final class R511Map implements AutoCloseable {
                 LocalRoadCoverage.Section union=combine(axes.get(key),s);
                 if(union!=null){axes.put(key,union);merged[0]++;return;}
             }
-            out.localRoadSections.add(s);
-            out.localRoadSegments.addAll(s.lines);
+            if(classified==null || !classified.accept(s)){out.localRoadSections.add(s);out.localRoadSegments.addAll(s.lines);}
         });
         if(!selected.isEmpty()){
             for(LocalRoadCoverage.Section s:axes.values()){
-                out.localRoadSections.add(s);out.localRoadSegments.addAll(s.lines);
+                if(classified==null || !classified.accept(s)){out.localRoadSections.add(s);out.localRoadSegments.addAll(s.lines);}
             }
             axes.clear();
             for(R511Ledger.Detail kind:R511Ledger.Detail.values())
                 ledger.details(selected,kind,s->out.localRoadSegments.addAll(s.lines));
         }
         if(ledger!=null && ledger.degenerate>0)out.footFallbackIncomplete=true;
+        if(classified!=null)PerformanceDiagnostics.timing("map_classified_union",0,
+                "axes="+classified.direct+" aliases="+classified.projected);
         out.labSources=selected.size();
         out.labPending=pending;
         out.hasFootLinks|=!selected.isEmpty()||pending>0;

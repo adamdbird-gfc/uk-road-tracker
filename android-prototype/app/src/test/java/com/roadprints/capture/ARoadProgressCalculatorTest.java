@@ -16,6 +16,19 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28)
 public class ARoadProgressCalculatorTest {
+    @Test public void classifiedUnionRespectsBothPartialEndpoints()throws Exception{
+        ARoadProgressCalculator c=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+        assertTrue(c.hasClassified(226));
+        for(double[] r:new double[][]{{.5,.75},{.25,.6},{.25,.6}})
+            c.addClassified(226,247,2,r[0],r[1],java.util.Collections.singleton("walk"));
+        ARoadProgressCalculator.Road road=c.finish().roads.get(0);
+        assertEquals(0,road.uniqueKm(),0);
+        assertEquals(1,road.coveredMapSections.size());
+        JSONArray line=road.coveredMapSections.get(0);
+        assertEquals(.3683192-.0001969*.25,line.getJSONArray(0).getDouble(0),1e-9);
+        assertEquals(.3683192-.0001969*.75,line.getJSONArray(line.length()-1).getDouble(0),1e-9);
+        assertEquals(1,road.journeyIds.size());
+    }
     @Test public void retainedRetryIsBoundedAndRevisionScoped(){
         MapActivity.WalkingRetry retry=new MapActivity.WalkingRetry();
         assertFalse(retry.resume(1,0,0));

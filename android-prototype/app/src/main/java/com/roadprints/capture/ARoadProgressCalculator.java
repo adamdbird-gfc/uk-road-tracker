@@ -90,6 +90,7 @@ final class ARoadProgressCalculator {
 
     static final class Road {
         final String id, ref, region;
+        final Map<Integer,Map<Integer,List<double[]>>> classified = new HashMap<>();
         final Set<String> journeyIds = new HashSet<>();
         // Lower endpoint ID of witnessed two-anchor spans, separate until union.
         final Set<Integer> traversed = new java.util.TreeSet<>();
@@ -129,6 +130,7 @@ final class ARoadProgressCalculator {
     // needed for fresh matching, and are loaded one road at a time for map geometry.
     private static final int MAX_CACHED_ANCHORS = 16_384;
     private static final class Reference {
+        final Map<Integer,List<double[]>> vertices=new HashMap<>();
         final List<Anchor> anchors = new ArrayList<>();
         android.util.LongSparseArray<List<Anchor>> grid;
         double totalKm;
@@ -345,6 +347,13 @@ final class ARoadProgressCalculator {
     private static final double ACCEPTED_FOOT_HEADING_COS = .9;
     private static final int MAX_ACCEPTED_FOOT_REFERENCE_CELLS = 160;
 
+    int compactFootBatches;
+    boolean compactFoot;
+    void releaseWorkingSet(){
+        references.clear();
+        retainedAnchors=0;
+        projectedFeatures.clear();
+    }
     int addAcceptedFootSections(String journeyId,
             Map<LocalRoadNetwork.Edge, List<LocalRoadNetwork.Interval>> sections) {
         if (completedSummary != null) throw new IllegalStateException("Coverage is finished");
@@ -363,9 +372,10 @@ final class ARoadProgressCalculator {
             String id = region + ":" + ref;
             Road road = roads.get(id);
             if (road == null) road = new Road(id, ref, region);
+            if(compactFoot && !references.containsKey(id))releaseWorkingSet();
             Reference reference = reference(road);
             if (reference == null) continue;
-            prepareGrid(reference);
+            if(!compactFoot)prepareGrid(reference);
             double matched = 0;
             for (LocalRoadNetwork.Interval span : entry.getValue()) {
                 checkInterrupted();
@@ -400,8 +410,10 @@ final class ARoadProgressCalculator {
         if ((right - left + 1) * (top - bottom + 1) > MAX_ACCEPTED_FOOT_REFERENCE_CELLS)
             return false;
         int accepted = 0;
+        boolean scan = reference.grid==null;
+        if(scan){right=left;top=bottom;}
         for (long x = left; x <= right; x++) for (long y = bottom; y <= top; y++) {
-            List<Anchor> anchors = reference.grid.get(spatialKey(x, y));
+            List<Anchor> anchors = scan ? reference.anchors : reference.grid.get(spatialKey(x, y));
             if (anchors == null) continue;
             for (Anchor anchor : anchors) {
                 double projection = ((anchor.x - start[0]) * dx + (anchor.y - start[1]) * dy) / length2;
@@ -477,10 +489,21 @@ final class ARoadProgressCalculator {
         return result;
     }
 
+    boolean hasClassified(int number){return index.containsKey("GB:A"+number);}
+
+    // Display union only. Physical accounting remains with the source ledger.
+    void addClassified(int number,int path,int edge,double lo,double hi,Set<String> journeys){
+        String ref="A"+number,id="GB:"+ref;
+        Road road=roads.computeIfAbsent(id,key->new Road(key,ref,"GB"));
+        road.journeyIds.addAll(journeys);
+        road.classified.computeIfAbsent(path,key->new HashMap<>())
+            .computeIfAbsent(edge,key->new ArrayList<>()).add(new double[]{lo,hi});
+    }
+
     boolean populateMapSections(Road road) {
-        Reference reference = readReference(road);
+        Reference reference = readReference(road.id,road.ref,road);
         if (reference == null) return false;
-        buildMapSections(road, reference.anchors);
+        buildMapSections(road, reference);
         return true;
     }
 
@@ -503,11 +526,12 @@ final class ARoadProgressCalculator {
                 }
             }
             if (!road.referenceAvailable) missing.add(road.id);
+            else if(includeMapSections && !road.classified.isEmpty())populateMapSections(road);
             else if (includeMapSections) {
                 Reference reference = references.remove(road.id);
                 if (reference == null) reference = readReference(road);
                 else retainedAnchors -= reference.anchors.size();
-                if (reference != null) buildMapSections(road, reference.anchors);
+                if (reference != null) buildMapSections(road, reference);
             }
         }
         List<Road> sorted=new ArrayList<>(roads.values());
@@ -585,6 +609,9 @@ final class ARoadProgressCalculator {
     }
 
     private Reference readReference(String id, String ref) {
+        return readReference(id,ref,null);
+    }
+    private Reference readReference(String id,String ref,Road display){
         JSONObject entry = index.get(id);
         String file = entry == null ? null : entry.optString("file", null);
         if (file == null) return null;
@@ -603,6 +630,8 @@ final class ARoadProgressCalculator {
                     int component = 0;
                     while (reader.hasNext()) {
                         if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                            if(display!=null && display.classified.containsKey(component))
+                                reference.vertices.put(component,new ArrayList<>());
                             if (sampleReferencePath(reference, reader, component)) component++;
                         } else reader.skipValue();
                     }
@@ -617,7 +646,7 @@ final class ARoadProgressCalculator {
         } catch (Exception invalid) {
             return null;
         }
-        indexSharedSpans(reference.anchors);
+        if(display==null)indexSharedSpans(reference.anchors);
         reference.totalKm = VERIFIED_LENGTH_KM.getOrDefault(ref, totalKm);
         return reference.anchors.isEmpty() || reference.totalKm <= 0 ? null : reference;
     }
@@ -638,6 +667,8 @@ final class ARoadProgressCalculator {
             while (reader.hasNext()) reader.skipValue();
             reader.endArray();
             if (!Double.isFinite(lon) || !Double.isFinite(lat)) continue;
+            List<double[]> raw=reference.vertices.get(component);
+            if(raw!=null)raw.add(new double[]{lon,lat});
             if (++points == 2) addAnchor(reference, previousLon, previousLat, component);
             if (points >= 2) {
                 double metres = distance(previousLon, previousLat, lon, lat);
@@ -785,8 +816,61 @@ final class ARoadProgressCalculator {
     }
     private Anchor nearest(Reference reference,double lng,double lat){double[] xy=mercator(lng,lat);Anchor best=null;double bd=MATCH_RADIUS_M;long gx=(long)Math.floor(xy[0]/GRID_M),gy=(long)Math.floor(xy[1]/GRID_M);
         for(long x=gx-1;x<=gx+1;x++)for(long y=gy-1;y<=gy+1;y++){List<Anchor> bucket=reference.grid.get(spatialKey(x,y));if(bucket==null)continue;for(Anchor a:bucket){double d=Math.hypot(xy[0]-a.x,xy[1]-a.y);if(d<bd){best=a;bd=d;}}}return best;}
-    private void buildMapSections(Road road, List<Anchor> anchors){JSONArray current=null;Boolean covered=null;Anchor prev=null;
-        for(Anchor a:anchors){if(prev==null){prev=a;continue;}if(a.component!=prev.component||distance(prev.lng,prev.lat,a.lng,a.lat)>250){addSection(road,current,covered);current=null;covered=null;prev=a;continue;}
+    private JSONArray interpolate(double[] a,double[] b,double t){
+        try{return new JSONArray().put(a[0]+t*(b[0]-a[0])).put(a[1]+t*(b[1]-a[1]));}
+        catch(org.json.JSONException bad){throw new IllegalArgumentException(bad);}
+    }
+
+    // Split at accepted endpoints and anchor boundaries on the original
+    // reference, including bends that are lost in a sampled chord.
+    private void classifiedPath(Road road,Reference reference,Anchor first){
+        List<double[]> points=reference.vertices.get(first.component);
+        Map<Integer,List<double[]>> spans=road.classified.get(first.component);
+        double offset=0;
+        JSONArray line=null;
+        Boolean colour=null;
+        for(int edge=1;edge<points.size();edge++){
+            checkInterrupted();
+            double[] a=points.get(edge-1),b=points.get(edge);
+            double length=distance(a[0],a[1],b[0],b[1]);
+            if(!(length>0))continue;
+            List<double[]> ranges=spans.getOrDefault(edge,Collections.emptyList());
+            java.util.TreeSet<Double> cuts=new java.util.TreeSet<>();
+            cuts.add(1d);
+            for(double[] r:ranges){cuts.add(r[0]);cuts.add(r[1]);}
+            for(double pos=(Math.floor(offset/SAMPLE_M)+1)*SAMPLE_M;pos<offset+length;pos+=SAMPLE_M)
+                cuts.add(Math.min(1,(pos-offset)/length));
+            double lo=0;
+            for(double hi:cuts){
+                if(hi<=lo)continue;
+                double mid=(lo+hi)/2;
+                int j=first.id+(int)Math.floor((offset+mid*length)/SAMPLE_M);
+                boolean green=j+1<reference.anchors.size()
+                    && reference.anchors.get(j+1).component==first.component
+                    && (road.covered.contains(j)||road.covered.contains(j+1));
+                for(double[] r:ranges)if(r[0]<=mid && mid<r[1]){green=true;break;}
+                if(line==null || colour!=green){
+                    addSection(road,line,colour);
+                    line=new JSONArray().put(interpolate(a,b,lo));
+                    colour=green;
+                }
+                line.put(interpolate(a,b,hi));
+                lo=hi;
+            }
+            offset+=length;
+        }
+        addSection(road,line,colour);
+    }
+
+    private void buildMapSections(Road road,Reference reference){
+        List<Anchor> anchors=reference.anchors;JSONArray current=null;Boolean covered=null;Anchor prev=null;
+        for(Anchor a:anchors){
+            if(reference.vertices.containsKey(a.component)){
+                addSection(road,current,covered);current=null;covered=null;prev=null;
+                if(a.id==0 || anchors.get(a.id-1).component!=a.component)classifiedPath(road,reference,a);
+                continue;
+            }
+            if(prev==null){prev=a;continue;}if(a.component!=prev.component||distance(prev.lng,prev.lat,a.lng,a.lat)>250){addSection(road,current,covered);current=null;covered=null;prev=a;continue;}
             boolean next=road.covered.contains(prev.id)||road.covered.contains(a.id);
             if(current==null||covered==null||covered!=next){addSection(road,current,covered);current=new JSONArray();current.put(coord(prev));covered=next;}current.put(coord(a));prev=a;
         }addSection(road,current,covered);
