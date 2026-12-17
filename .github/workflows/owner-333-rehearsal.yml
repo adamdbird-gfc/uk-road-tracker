@@ -20,8 +20,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: adamdbird-gfc/uk-road-tracker
-      TESTED_SOURCE: 8e592c290b4f9727e2360759bb2202b55a364b30
-      VALIDATION_RUN: 50060423589
+      TESTED_SOURCE: e09502345b7314d0b4fc70ceab562fd3185db9f7
+      VALIDATION_RUN: 50061092573
       CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
       TAG: roadprints-0.25.287-333
       APK: Roadprints-0.25.287-333.apk
@@ -44,7 +44,8 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$VALIDATION_RUN" \
             --jq '{head_sha,conclusion,status}' | \
             jq -e --arg sha "$TESTED_SOURCE" '.head_sha==$sha and .conclusion=="success" and .status=="completed"'
-          gh api "repos/$GH_REPO/actions/runs/50060423674" --jq .conclusion | grep -x success
+          git diff --exit-code 8e592c290b4f9727e2360759bb2202b55a364b30 "$GITHUB_SHA" -- android-prototype/app/src/main android-prototype/app/build.gradle.kts android-prototype/tools
+          gh api "repos/$GH_REPO/actions/runs/50060423674" --jq '{head_sha,conclusion}' | jq -e '.head_sha=="8e592c290b4f9727e2360759bb2202b55a364b30" and .conclusion=="success"'
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::Version 333 already exists"
             exit 1
