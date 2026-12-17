@@ -1,0 +1,53 @@
+name: Publish verified 333 and 334 owner acceptance assets
+on:
+  push:
+    branches: [fix/native-333-authoritative]
+    paths: [.github/workflows/owner-333-publish.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-roadprints-owner-333
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      HEAD333: 2faa38eda4afc837bebf866f12c224631ff622ab
+      HEAD334: 921f8b8a09bc1d64c63dd81b2b24a1b714321da8
+      CERT: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
+    steps:
+      - name: Retrieve only the immutable signed pair from the successful upgrade test
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50061151458" | jq -e --arg sha "$HEAD333" '.head_sha==$sha and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/50021372349" | jq -e --arg sha "$HEAD334" '.head_sha==$sha and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/17120754433/zip" > pair.zip
+          echo 'd963e9dd4071103b47ca0215bae60ccd2a691bdf7c3dcb3f8b3c248948749a73  pair.zip' | sha256sum -c -
+          unzip -j pair.zip '*.apk' '*.apk.sha256'
+          echo 'c8f930455de4e525a822b7330dcd50886d5fc9f5d5049b99f992c31252e10003  Roadprints-0.25.287-333.apk' | sha256sum -c -
+          for apk in Roadprints-0.25.287-333.apk Roadprints-0.25.288-334.apk; do
+            sha256sum -c "$apk.sha256"
+            version=${apk#Roadprints-}
+            version=${version%.apk}
+            sdk="$ANDROID_HOME/build-tools/35.0.0"
+            "$sdk/apksigner" verify --print-certs "$apk" | grep -F "certificate SHA-256 digest: $CERT"
+            "$sdk/aapt" dump badging "$apk" | grep -F "package: name='com.roadprints.capture' versionCode='${version##*-}' versionName='${version%-*}'"
+            sha256sum "$apk"
+          done
+      - name: Publish recovery first and verify both release digests
+        run: |
+          set -euo pipefail
+          publish() {
+            local version="$1" sha="$2" title="$3" notes="$4"
+            local tag="roadprints-$version" apk="Roadprints-$version.apk"
+            local hash="$(sha256sum "$apk" | cut -d' ' -f1)"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$apk" "$apk.sha256" --target "$sha" --prerelease --latest=false --title "$title" --notes "$notes"
+            fi
+            gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$sha" '.object.sha==$sha'
+            gh api "repos/$GH_REPO/releases/tags/$tag" | jq -er --arg file "$apk" --arg digest "sha256:$hash" 'select(.prerelease and (.draft|not)) | .assets[] | select(.name==$file and .state=="uploaded" and .digest==$digest) | .browser_download_url'
+          }
+          publish 0.25.288-334 "$HEAD334" 'Roadprints 334 · Owner recovery to Build 331 behaviour' 'Recovery only. Install over Build 333 to restore Build 331 behaviour. Keep the app installed to retain local data. Android requires a later build above 334 to upgrade again. Original 331 source c027c210. Signed recovery run 50021372349, upgrade rehearsal 50061151458.'
+          publish 0.25.287-333 "$HEAD333" 'Roadprints 333 · Owner acceptance' 'Install over Build 331. Partial centreline improvements at Woodville Place, Bath Street and Darnley Road. Remaining issues include ordinary-road junctions, residual pavement lines and uncertain interval boundaries. Full-device acceptance is pending. Signed rehearsal 50061151458. Use recovery 334 only if needed. Do not uninstall.'
