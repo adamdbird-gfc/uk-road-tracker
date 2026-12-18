@@ -33,7 +33,7 @@ public class OwnerUpgradeTest {
         throw new AssertionError("Map not ready");
     }
     @Test public void baseline()throws Exception{
-        assertEquals(331,version());
+        assertEquals(333,version());
         assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
         JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
         JourneyStore.save(ctx,fixture);
@@ -221,7 +221,7 @@ public class OwnerUpgradeTest {
         android.util.Log.i("ParityFrame","grid and compact A1 projection identical");
     }
     @Test public void candidate()throws Exception{
-        assertEquals(333,version());
+        assertEquals(335,version());
         checkCompact();
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
@@ -282,11 +282,94 @@ public class OwnerUpgradeTest {
         assertEquals("new",ctx.getSharedPreferences("roadprints_map_journey_filters",0).getString("sentinel323",""));
     }
     @Test public void recovery()throws Exception{
-        assertEquals(334,version());
+        assertEquals(336,version());
         archive();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
         assertFalse(routes.localRoadSegments.isEmpty());
         assertTrue((int)field(routes,"labSources")>=1);
         archive();
+    }
+    // Representative volume, deliberately independent of any owner's archive.
+    private void largeMap(java.io.File dir, PerformanceDiagnostics.ArchiveHeapSample heap)throws Exception{
+        MapActivity.MapRoutes m=new MapActivity.MapRoutes();
+        JSONArray a=new JSONArray("[0.37,51.43]"), b=new JSONArray("[0.371,51.43]");
+        for(int i=0;i<46408;i++){
+            var history=new java.util.LinkedHashMap<String,int[]>();
+            history.put("synthetic-"+(i%1836),new int[]{1000,9000});
+            history.put("repeat-"+(i%1836),new int[]{4000,13000});
+            var s=new LocalRoadCoverage.Section("osm:"+i,"partial",70000,
+                    new JSONArray(a.toString()),new JSONArray(b.toString()),history);
+            if(i<45940)m.addLocalRoad(s);else m.localRoadSegments.addAll(s.lines);
+            if(i%1024==0)heap.sample();
+        }
+        m.hasFootLinks=true;
+        m.matchedJourneys=1546;
+        JSONArray segment=new JSONArray().put(a).put(b).put(a);
+        for(int i=0;i<72027;i++)m.extraRemaining.add(segment);
+        for(int i=0;i<5409;i++)m.extraCovered.add(segment);
+        assertEquals(0,m.extraRemaining.held+m.extraCovered.held);
+        m.sections.add(segment);
+        m.footResidualIndices.add(0);
+        m.corridorContributorIds.add(java.util.Set.of("walker"));
+        m.retainedPoints=3;
+        var continuation=OverseasContinuation.decode("abroad",android.util.Base64.encodeToString(
+                java.nio.ByteBuffer.allocate(32).putDouble(2).putDouble(48).putDouble(2.001).putDouble(48).array(),
+                android.util.Base64.NO_WRAP),1);
+        assertNotNull(continuation);
+        m.continuations.add(continuation);m.continuationEdges=1;
+        for(int i=0;i<5000;i++){
+            JSONArray line=new JSONArray();
+            for(int j=0;j<30;j++)line.put(new JSONArray().put(.37+j*.00001).put(51.43));
+            m.incompleteARoadSections.add(line);
+            m.incompleteARoadPoints+=line.length();
+            m.incompleteRoadSegments.add(new MapActivity.RoadCoverageSegment("A"+i,line,5,12,1));
+        }
+        heap.sample();
+        assertEquals(702565L,m.snapshotPoints());
+        assertFalse(m.canRetainInteractiveMap(Long.MAX_VALUE));
+        m.footMajorPending=1;
+        assertFalse(PreparedMapCache.write(dir,335,m));
+        m.footMajorPending=0;
+        assertTrue(PreparedMapCache.write(dir,335,m));
+    }
+    @Test public void volume()throws Exception{
+        assertEquals(335,version());
+        java.io.File dir=new java.io.File(ctx.getCacheDir(),"volume335");
+        dir.mkdirs();
+        var heap=new PerformanceDiagnostics.ArchiveHeapSample();
+        largeMap(dir,heap);
+        android.util.Log.i("ParityFrame","large assembly "+heap.description());
+        assertNull(PreparedMapCache.read(dir,336));
+        for(int pass=0;pass<2;pass++)restoreLargeMap(dir);
+        try(var f=new java.io.RandomAccessFile(new java.io.File(dir,"prepared-map-335.bin"),"rw")){
+            f.seek(301);
+            int value=f.read();f.seek(301);f.write(value^1);
+        }
+        assertNull(PreparedMapCache.read(dir,335));
+        for(var file:dir.listFiles())file.delete();
+        dir.delete();
+    }
+    private void restoreLargeMap(java.io.File dir)throws Exception{
+        var heap=new PerformanceDiagnostics.ArchiveHeapSample();
+        long start=android.os.SystemClock.elapsedRealtime();
+        var m=PreparedMapCache.read(dir,335);
+        assertNotNull(m);
+        heap.sample();
+        assertEquals(702565L,m.snapshotPoints());
+        assertEquals(46408,m.localRoadSegments.size());
+        assertEquals(45940,m.localRoadSections.size());
+        assertEquals(45940L*12000,m.localRoadMillimetres);
+        assertEquals(144054,m.extraRemaining.edges());
+        assertEquals(10818,m.extraCovered.edges());
+        assertEquals(1,m.continuationEdges);
+        assertEquals(0,m.footMajorPending);
+        assertTrue(m.hasFootLinks);
+        assertTrue(m.footResidualIndices.contains(0));
+        assertTrue(m.corridorContributorIds.get(0).contains("walker"));
+        assertEquals("A4999",m.incompleteRoadSegments.get(4999).label);
+        assertEquals(.37+29*.00001,m.incompleteRoadSegments.get(4999).points[58],0);
+        assertArrayEquals(new int[]{1000,9000},m.localRoadSections.get(1837).history.get("synthetic-1"));
+        android.util.Log.i("ParityFrame","restored points="+m.snapshotPoints()+" ms="+
+                (android.os.SystemClock.elapsedRealtime()-start)+" "+heap.description());
     }
 }

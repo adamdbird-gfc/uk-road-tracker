@@ -1,4 +1,4 @@
-name: Verify 335 coverage and archive safeguards with interval credit checks
+name: Verify 335 coverage and archive safeguards with interval credit checks and recovery evidence
 on:
   push:
     branches: [fix/native-335-coverage]
@@ -56,5 +56,9 @@ jobs:
           import xml.etree.ElementTree as ET,glob
           suites=[ET.parse(f).getroot() for f in glob.glob('app/build/test-results/testAcceptanceUnitTest/TEST-*.xml')]
           for suite in suites: print(suite.attrib['name'],suite.attrib['tests'])
+          for suite in suites:
+              for log in suite.findall("system-out"):
+                  for line in (log.text or "").splitlines():
+                      if line.startswith("Public network supported edges="): print(line)
           assert len(suites)>=11
           PY

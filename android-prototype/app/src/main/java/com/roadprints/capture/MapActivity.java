@@ -1475,6 +1475,7 @@ public class MapActivity extends Activity {
         final Map<String, String> overseasExcluded = overseasCache.excludedSources(
                 index -> index.optInt(0, 1) != 0);
         output.localReferenceAvailable = local != null;
+        if(local!=null && selection.isAll())local.audit=new RecoveryAudit(getApplicationContext());
         // Track only on actual first-use cold reconstruction; no extra index
         // or immutable snapshots on already-retained Map navigation.
         if (local != null && progressiveMapActive) local.enableIncrementalTracking();

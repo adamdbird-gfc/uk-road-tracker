@@ -41,11 +41,17 @@ final class BulkJourneyDiagnostics {
 
     static int write(Context context, OutputStream output, BooleanSupplier cancelled, Progress progress)
             throws IOException {
-        return write(JourneyStore.diagnosticSources(context), output, cancelled, progress);
+        long revision=JourneyStore.mapRevision(context);
+        return write(JourneyStore.diagnosticSources(context), output, cancelled, progress,context,revision);
     }
 
     static int write(List<JourneyStore.DiagnosticSource> sources, OutputStream output,
                      BooleanSupplier cancelled, Progress progress) throws IOException {
+        return write(sources,output,cancelled,progress,null,0);
+    }
+
+    private static int write(List<JourneyStore.DiagnosticSource> sources,OutputStream output,
+                             BooleanSupplier cancelled,Progress progress,Context context,long revision)throws IOException{
         try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(output))) {
             List<String[]> index = new ArrayList<>(sources.size());
             Set<String> uniqueIds = new HashSet<>();
@@ -80,6 +86,7 @@ final class BulkJourneyDiagnostics {
                 progress.update(index.size(), sources.size());
             }
             checkCancellation(cancelled);
+            RecoveryAudit.export(context,revision,zip);
             zip.putNextEntry(new ZipEntry("manifest.json"));
             JsonWriter manifest = writer(zip);
             manifest.beginObject()

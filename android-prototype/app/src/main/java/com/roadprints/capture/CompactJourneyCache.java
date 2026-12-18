@@ -236,6 +236,12 @@ final class CompactJourneyCache implements AutoCloseable {
         return null;
     }
 
+    // A failed optional write must not discard the valid in-memory result.
+    boolean checkpoint(File source,String token,String key,JSONObject value){
+        try{page(source,token,key,value);return true;}
+        catch(Exception unavailable){writeFailures++;return false;}
+    }
+
     void page(File source,String token,String page,JSONObject value)throws Exception {
         byte[] data=value.toString().getBytes(StandardCharsets.UTF_8);
         if(data.length>900000)throw new java.io.IOException("Oversized contribution page");
@@ -247,6 +253,12 @@ final class CompactJourneyCache implements AutoCloseable {
         if(db.insertWithOnConflict("rows",null,row,SQLiteDatabase.CONFLICT_REPLACE)<0)
             throw new java.io.IOException("Contribution checkpoint unavailable");
         commitPeriodically();
+        if(writes-committedRows>=4){
+            db.setTransactionSuccessful();
+            db.endTransaction();
+            committedRows=writes;
+            db.beginTransaction();
+        }
     }
 
     private ContentValues key(File file, String token) {

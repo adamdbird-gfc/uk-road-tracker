@@ -1,4 +1,4 @@
-name: Build 335 native r511 offline surface acceptance with interval credit checks
+name: Build 335 native r511 offline surface acceptance with interval credit checks and recovery evidence
 on:
   push:
     branches: [fix/native-335-coverage]

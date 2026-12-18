@@ -897,4 +897,53 @@ public class LocalRoadCoverageTest {
             assertEquals(2,roads.calculated);
         }finally{file.delete();}
     }
+
+    @Test public void oversizedColdPublicNetworkMatchesUnboundedProjectionAndResumes()throws Exception{
+        Context ctx=RuntimeEnvironment.getApplication();
+        File file=File.createTempFile("public335-",".json",ctx.getCacheDir());
+        try(MapJourneyStore store=new MapJourneyStore(ctx);LocalRoadCoverage roads=LocalRoadCoverage.open(ctx)){
+            var f=LocalRoadCoverage.class.getDeclaredField("reference");f.setAccessible(true);
+            RoadReference ref=(RoadReference)f.get(roads);
+            var tile=RoadReference.class.getDeclaredMethod("tile",int.class,int.class);
+            tile.setAccessible(true);
+            JSONArray coordinates=new JSONArray();
+            Set<String> ids=new java.util.HashSet<>();
+            outer:for(int x=-10;x<=0;x++)for(int y=2574;y<=2578;y++){
+                var network=(LocalRoadNetwork)tile.invoke(ref,x,y);
+                if(network==null)continue;
+                for(Edge e:network.edges.values()){
+                    if(e.footOnly || e.mm<10000 || e.mm>200000 || !ids.add(e.id()))continue;
+                    coordinates.put(new JSONArray()
+                        .put(new JSONArray().put(ukLongitude(e.a)).put(ukLatitude(e.a)))
+                        .put(new JSONArray().put(ukLongitude(e.b)).put(ukLatitude(e.b))));
+                    if(coordinates.length()==6500)break outer;
+                }
+            }
+            JSONObject geometry=new JSONObject().put("type","MultiLineString").put("coordinates",coordinates);
+            JSONObject j=new JSONObject().put("mode","walking").put("processing_status","complete")
+                .put("journey_corrections",new JSONObject().put("removed_matched_segments",new JSONArray().put(521)))
+                .put("processing_result",new JSONObject().put("geojson",new JSONObject()
+                .put("features",new JSONArray().put(new JSONObject().put("geometry",geometry)))));
+            var expected=AcceptedRoadRoute.project(ref,j,true);
+            int total=expected.sections().size()+expected.majorSections().size();
+            System.out.println("Public network supported edges="+total+" local="+expected.sections().size()+" major="+expected.majorSections().size());
+            assertTrue("supported="+total,total>4096);
+            assertFalse(expected.majorSections().isEmpty());
+            Files.write(file.toPath(),j.toString().getBytes());
+            String token=JourneyStore.fileToken(file);
+            var record=store.new Record(file,token,j,null,true);
+            var field=LocalRoadCoverage.class.getDeclaredField("cache");field.setAccessible(true);
+            var db=(CompactJourneyCache)field.get(roads);
+            db.get(file,ignored->new JSONObject().put("heldReason","interval_limit"));
+            for(int pass=0;pass<2;pass++){
+                var p=roads.contribution(record,null,"public335");
+                assertNotNull(roads.failureBreakdown(),p);
+                assertEquals(expected.sections(),p.spans());
+                assertEquals(expected.majorSections(),p.majorSpans());
+                assertEquals(0,roads.held);
+            }
+            assertEquals(1,roads.reused);
+            assertEquals(expected.majorSections(),roads.cachedFoot(file,token).majorSpans());
+        }finally{file.delete();}
+    }
 }
