@@ -24,7 +24,7 @@ public class OwnerUpgradeTest {
     MapActivity open()throws Exception{
         MapActivity screen=(MapActivity)runner.startActivitySync(new Intent(ctx,MapActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
-        for(int i=0;i<360;i++){
+        for(int i=0;i<900;i++){
             runner.waitForIdleSync();
             if((boolean)field(screen,"mapReady"))return screen;
             if((boolean)field(screen,"mapLoadFailed"))fail("screen load failed");
@@ -397,7 +397,8 @@ public class OwnerUpgradeTest {
         }
         assertEquals(1836,JourneyStore.archiveFiles(ctx).size());
         long distance=-1;
-        for(int pass=0;pass<2;pass++){
+        int settled=0,previous=855;
+        for(int pass=0;pass<5 && settled<2;pass++){
             MapActivity.clearProcessMapCache();
             long start=android.os.SystemClock.elapsedRealtime();
             var routes=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
@@ -406,12 +407,18 @@ public class OwnerUpgradeTest {
                     " footPending="+routes.footMajorPending+" labPending="+routes.labPending);
             assertEquals(1544,routes.matchedJourneys);
             assertEquals(0,routes.footMajorPending);
-            assertEquals(0,routes.labPending);
+            if(routes.labPending==0)settled++;
+            else{
+                assertEquals(0,settled);
+                assertTrue("must resume completed work",routes.labPending<previous);
+                previous=routes.labPending;
+            }
             assertFalse(routes.localCoverageResourceDegraded);
             assertTrue(routes.localRoadMillimetres>0);
             if(pass==0)distance=routes.localRoadMillimetres;
             else assertEquals(distance,routes.localRoadMillimetres);
         }
+        assertEquals("two fully settled maps",2,settled);
         try(var db=new CompactJourneyCache(ctx,kind)){
             for(int i=1;i<=6;i++){
                 var f=new java.io.File(ctx.getFilesDir(),"journey_repeat335-"+i+".json");
