@@ -372,4 +372,47 @@ public class OwnerUpgradeTest {
         android.util.Log.i("ParityFrame","restored points="+m.snapshotPoints()+" ms="+
                 (android.os.SystemClock.elapsedRealtime()-start)+" "+heap.description());
     }
+    @Test public void archiveVolume()throws Exception{
+        assertEquals(335,version());
+        assertEquals(1,JourneyStore.archiveFiles(ctx).size());
+        JSONObject j=JourneyStore.get(ctx,"fixture");
+        String kind;
+        try(var roads=LocalRoadCoverage.open(ctx)){kind=RoadReference.ALGORITHM+"-"+roads.referenceVersion();}
+        // Simulate a pre-upgrade archive in the isolated emulator. Identical
+        // geometry makes duplicate mileage detectable across 1,544 records.
+        try(var db=new CompactJourneyCache(ctx,kind)){
+            for(int i=1;i<1836;i++){
+                String id="repeat335-"+i;
+                j.put("journey_id",id).put("mode",i<=690?"driving":"walking")
+                        .put("processing_status",i<=1543?"complete":"pending");
+                var file=new java.io.File(ctx.getFilesDir(),"journey_"+id+".json");
+                java.nio.file.Files.write(file.toPath(),j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                if(i<=6)db.get(file,ignored->new JSONObject().put("heldReason","interval_limit"));
+            }
+        }
+        assertEquals(1836,JourneyStore.archiveFiles(ctx).size());
+        long distance=-1;
+        for(int pass=0;pass<2;pass++){
+            MapActivity.clearProcessMapCache();
+            long start=android.os.SystemClock.elapsedRealtime();
+            var routes=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
+            android.util.Log.i("ParityFrame","archive=1836 pass="+pass+" shown="+routes.matchedJourneys+
+                    " ms="+(android.os.SystemClock.elapsedRealtime()-start)+" mm="+routes.localRoadMillimetres+
+                    " footPending="+routes.footMajorPending+" labPending="+routes.labPending);
+            assertEquals(1544,routes.matchedJourneys);
+            assertEquals(0,routes.footMajorPending);
+            assertEquals(0,routes.labPending);
+            assertFalse(routes.localCoverageResourceDegraded);
+            assertTrue(routes.localRoadMillimetres>0);
+            if(pass==0)distance=routes.localRoadMillimetres;
+            else assertEquals(distance,routes.localRoadMillimetres);
+        }
+        try(var db=new CompactJourneyCache(ctx,kind)){
+            for(int i=1;i<=6;i++){
+                var f=new java.io.File(ctx.getFilesDir(),"journey_repeat335-"+i+".json");
+                assertTrue(db.page(f,JourneyStore.fileToken(f),"index").getBoolean("legacyHold"));
+            }
+        }
+        for(int i=1;i<1836;i++)assertTrue(new java.io.File(ctx.getFilesDir(),"journey_repeat335-"+i+".json").delete());
+    }
 }
