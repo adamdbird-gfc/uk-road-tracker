@@ -345,7 +345,14 @@ public class OwnerUpgradeTest {
         largeMap(dir,heap);
         android.util.Log.i("ParityFrame","large assembly "+heap.description());
         assertNull(PreparedMapCache.read(dir,336));
-        for(int pass=0;pass<2;pass++)restoreLargeMap(dir);
+    }
+    @Test public void restoreVolume()throws Exception{
+        assertEquals(335,version());
+        restoreLargeMap(new java.io.File(ctx.getCacheDir(),"volume335"));
+    }
+    @Test public void corruptVolume()throws Exception{
+        assertEquals(335,version());
+        var dir=new java.io.File(ctx.getCacheDir(),"volume335");
         try(var f=new java.io.RandomAccessFile(new java.io.File(dir,"prepared-map-335.bin"),"rw")){
             f.seek(301);
             int value=f.read();f.seek(301);f.write(value^1);

@@ -142,6 +142,9 @@ jobs:
           snapshot > "$RUNNER_TEMP/current"
           diff -u "$RUNNER_TEMP/old" "$RUNNER_TEMP/current"
           check volume
+          check restoreVolume
+          check restoreVolume
+          check corruptVolume
           adb logcat -d -s ParityFrame:I
           check archiveVolume
           adb logcat -d -s RoadprintsTiming:I | grep -E "map_(records |interval_recovery |mode_coverage |local_roads |coverage_finish )" | tail -12 || true
