@@ -39,7 +39,10 @@ public class OwnerUpgradeTest {
         JourneyStore.save(ctx,fixture);
         ctx.getSharedPreferences("roadprints_map_journey_filters",0).edit().putInt("mode",0)
                 .putString("status","all").putString("sentinel","owner-322").commit();
-        assertFalse(((MapActivity.MapRoutes)field(open(),"displayedRoutes")).localRoadSegments.isEmpty());
+        var baseline=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
+        assertFalse(baseline.localRoadSegments.isEmpty());
+        var parity=baseline.localRoadMillimetres+"/"+baseline.localRoadSegments.size();
+        java.nio.file.Files.write(new java.io.File(ctx.getFilesDir(),"parity335").toPath(),parity.getBytes());
     }
     // Public OSM ways 1334827267 and 700497658/654/23108673. Disposable records only.
     @Test public void picture() throws Exception {
@@ -226,6 +229,8 @@ public class OwnerUpgradeTest {
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
         assertEquals("integrated sources",1,field(routes,"labSources"));
+        assertEquals(new String(java.nio.file.Files.readAllBytes(new java.io.File(ctx.getFilesDir(),"parity335").toPath())),
+                routes.localRoadMillimetres+"/"+routes.localRoadSegments.size());
         assertEquals(0,field(routes,"labPending"));
         assertTrue(routes.localRoadSections.stream().anyMatch(s->s.id.equals("32959605:32959606")));
         // Emulate the pending result of a budget-limited first load, then use

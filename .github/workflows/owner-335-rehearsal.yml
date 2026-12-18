@@ -156,6 +156,14 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/333.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/333.apk" | grep -F "versionCode='333'"
           cat "$RUNNER_TEMP/$APK.sha256"
+      - name: Store the signed candidate for repeatable offline validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-335-staging
+          compression-level: 0
+          retention-days: 2
+          path: |
+            ${{ runner.temp }}/Roadprints-0.25.289-335.apk*
       - name: Rehearse in-place replacement on disposable AOSP emulator
         timeout-minutes: 20
         run: |
@@ -187,7 +195,8 @@ jobs:
           adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
           adb install "$(find android-prototype/app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)"
           check() {
-            adb shell am instrument -w -e disposable yes -e class "com.roadprints.capture.OwnerUpgradeTest#$1" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/result"
+            echo "Checking $1"
+            timeout 220 adb shell am instrument -w -e disposable yes -e class "com.roadprints.capture.OwnerUpgradeTest#$1" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/result" || { adb logcat -d -s AndroidRuntime:E ParityFrame:I RoadprintsTiming:I | tail -70; exit 1; }
             if ! grep -F 'OK (1 test)' "$RUNNER_TEMP/result" >/dev/null; then adb logcat -d -s AndroidRuntime:E ParityFrame:I RoadprintsTiming:I | tail -65; fi
             grep -F 'OK (1 test)' "$RUNNER_TEMP/result"
           }
@@ -195,11 +204,6 @@ jobs:
             adb shell -T "run-as $pkg sh -c 'sha256sum files/journey_*.json shared_prefs/roadprints_map_journey_filters.xml'" | sort
           }
           check baseline
-          picture() {
-            check picture
-            adb logcat -d -s ParityFrame:I | tee "$RUNNER_TEMP/frame-$1"
-          }
-          picture 333
           snapshot > "$RUNNER_TEMP/old"
           adb install -r "$RUNNER_TEMP/$APK"
           snapshot > "$RUNNER_TEMP/current"
@@ -208,10 +212,6 @@ jobs:
           check archiveVolume
           adb logcat -d -s RoadprintsTiming:I | grep -E "map_(records |interval_recovery |mode_coverage |local_roads |coverage_finish )" | tail -12 || true
           adb logcat -d -s ParityFrame:I
-          picture 335
-          cat "$RUNNER_TEMP/frame-333" "$RUNNER_TEMP/frame-335" | grep 'version=33[35] firstMs=' | sed -E 's/.*version=([0-9]+).* mm=([0-9]+).*/\1 \2/' | sort -u | tee "$RUNNER_TEMP/mm"
-          test "$(wc -l < "$RUNNER_TEMP/mm")" -eq 2
-          test "$(cut -d' ' -f2 "$RUNNER_TEMP/mm" | sort -u | wc -l)" -eq 1
           (for i in {1..120}; do adb emu geo fix 0.37046 "$(awk -v i=$i 'BEGIN {printf "%.7f",51.43086+i*0.000025}')" >/dev/null; sleep 2; done) &
           gps=$!
           check candidate
