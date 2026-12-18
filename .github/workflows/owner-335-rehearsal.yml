@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: roadprints-335-interval-rehearsal
+  group: roadprints-335-verified-rehearsal
   cancel-in-progress: false
 
 jobs:
@@ -60,9 +60,15 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code 130b50bcb4cf3cfa0680364bec703a60c00668bd HEAD -- android-prototype/app/src/main android-prototype/app/build.gradle.kts android-prototype/tools
-          gh run download 50317829826 -n signed-335-staging -D "$RUNNER_TEMP"
+          for i in 1 2 3; do
+            timeout 150 gh api "repos/$GH_REPO/actions/artifacts/17236980830/zip" > signed.zip && echo "78b4b55b25d79e0de62a6ab3d982ac75532c3f3a5743943a89c03702803ccab9  signed.zip" | sha256sum -c - && break
+          done
+          unzip -j signed.zip "*.apk" "*.apk.sha256" -d "$RUNNER_TEMP"
+          rm signed.zip
           echo "e89962be335c1e29dd7e57bfbebd7235e57c00f6302bef91b5149070b9c11ed5  $RUNNER_TEMP/$APK" | sha256sum -c -
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            timeout 180 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          fi
       - name: Compile only the disposable validation driver
         id: package
         env:
@@ -91,7 +97,9 @@ jobs:
       - name: Verify identity against installed release and immutable source
         run: |
           set -euo pipefail
-          gh run download 50310288988 -n verified-333-recovery-336 -D "$RUNNER_TEMP/recovery"
+          for i in 1 2 3; do
+            timeout 150 gh run download 50310288988 -n verified-333-recovery-336 -D "$RUNNER_TEMP/recovery" && break
+          done
           (cd "$RUNNER_TEMP/recovery" && sha256sum -c Roadprints-0.25.290-336.apk.sha256)
           gh release download roadprints-0.25.287-333 --pattern Roadprints-0.25.287-333.apk --output "$RUNNER_TEMP/333.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/333.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
