@@ -820,4 +820,81 @@ public class LocalRoadCoverageTest {
         }
         Files.write(JourneyStore.archiveFile(context, id).toPath(), row.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
+
+    @Test public void sixLegacyHoldsResumeFromPagesAndDeduplicateAcrossSources() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        File[] files=new File[6];
+        JSONArray points=new JSONArray();
+        for(int i=0;i<=4608;i++)points.put(new JSONArray().put(0.37).put(51.43));
+        JSONObject geometry=new JSONObject().put("type","LineString").put("coordinates",points);
+        JSONObject journey=new JSONObject().put("mode","driving").put("processing_status","complete")
+                .put("processing_result",new JSONObject().put("geojson",new JSONObject()
+                .put("features",new JSONArray().put(new JSONObject().put("geometry",geometry)))));
+        try(MapJourneyStore store=new MapJourneyStore(ctx)){
+            for(int pass=0;pass<2;pass++)try(LocalRoadCoverage roads=LocalRoadCoverage.open(ctx)){
+                var field=LocalRoadCoverage.class.getDeclaredField("cache");
+                field.setAccessible(true);
+                CompactJourneyCache db=(CompactJourneyCache)field.get(roads);
+                for(int source=0;source<6;source++){
+                    if(pass==0){
+                        files[source]=File.createTempFile("recovery335-",".json",ctx.getCacheDir());
+                        Files.write(files[source].toPath(),journey.toString().getBytes());
+                    }
+                    File file=files[source];
+                    String token=JourneyStore.fileToken(file);
+                    if(pass==0){
+                        db.get(file,f->new JSONObject().put("heldReason","interval_limit"));
+                        // Simulate interrupted page persistence before index publication.
+                        for(int offset=0;offset<4608;offset+=512){
+                            JSONArray spans=new JSONArray();
+                            for(int i=offset;i<offset+512;i++)
+                                spans.put(new JSONArray().put(i+1).put(i+2).put(i+3).put("partial")
+                                    .put(.37).put(51.43).put(.371).put(51.43).put(70000)
+                                    .put(1000+source*100).put(6000+source*100));
+                            db.page(file,token,offset+"-"+(offset+512),new JSONObject()
+                                .put("spans",spans).put("intervals",512).put("residual",new JSONArray())
+                                .put("unresolvedMm",0).put("excludedMm",0).put("majorOrOtherMm",0)
+                                .put("unresolvedLegs",new JSONObject()));
+                        }
+                    }
+                    String id="source"+source;
+                    var r=store.new Record(file,token,journey,null,true);
+                    var coverage=roads.contribution(r,null,id);
+                    assertNotNull(roads.failureBreakdown(),coverage);
+                    assertEquals(4608,coverage.spans().size());
+                    roads.add(id,coverage.spans());
+                    assertNotNull(db.page(file,token,"index"));
+                    assertNull(db.get(file,f->null));
+                }
+                assertEquals(0,roads.held);
+                assertEquals(6*pass,roads.reused);
+                long[] total={0};
+                roads.drainSections(s->{assertEquals(6,s.history.size());total[0]+=s.uniqueMillimetres;});
+                assertEquals(4608L*5500,total[0]);
+            }
+        }finally{for(File f:files)if(f!=null)f.delete();}
+    }
+
+    @Test public void coldWindowRecalculationHonoursGlobalOwnerExclusionAndTokenChange()throws Exception{
+        Context ctx=RuntimeEnvironment.getApplication();
+        File file=File.createTempFile("windows335-",".json",ctx.getCacheDir());
+        JSONArray points=new JSONArray();
+        for(int i=0;i<=513;i++)points.put(new JSONArray("[0.3753447,51.44112821]"));
+        points.put(new JSONArray("[0.3753871,51.44128429]"));
+        JSONObject geometry=new JSONObject().put("type","LineString").put("coordinates",points);
+        JSONObject j=new JSONObject().put("mode","driving").put("processing_status","complete")
+                .put("processing_result",new JSONObject().put("geojson",new JSONObject()
+                .put("features",new JSONArray().put(new JSONObject().put("geometry",geometry)))));
+        try(MapJourneyStore store=new MapJourneyStore(ctx);LocalRoadCoverage roads=LocalRoadCoverage.open(ctx)){
+            for(int edit=0;edit<2;edit++){
+                if(edit==1)j.put("journey_corrections",new JSONObject().put("removed_matched_segments",new JSONArray().put(513)));
+                Files.write(file.toPath(),j.toString().getBytes());
+                var r=store.new Record(file,JourneyStore.fileToken(file),j,null,true);
+                var result=roads.contribution(r);
+                assertNotNull(roads.failureBreakdown(),result);
+                assertEquals(edit==1,result.spans().isEmpty());
+            }
+            assertEquals(2,roads.calculated);
+        }finally{file.delete();}
+    }
 }

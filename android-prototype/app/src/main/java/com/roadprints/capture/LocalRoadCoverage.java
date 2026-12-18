@@ -110,6 +110,8 @@ final class LocalRoadCoverage implements AutoCloseable {
     // re-run attribution, charge the interval budget or add coverage twice.
     Prepared cachedFoot(File source,String token) throws Exception {
         if(!token.equals(JourneyStore.fileToken(source))) return null;
+        JSONObject manifest=cache.page(source,token,"index");
+        if(manifest!=null)return paged(source,token,true,manifest).coverage;
         JSONObject row=cache.getRoad(source, ignored -> null, true);
         return row==null || !row.has("spans") ? null : decodePrepared(row,true);
     }
@@ -173,7 +175,7 @@ final class LocalRoadCoverage implements AutoCloseable {
         try {
             int hits = cache.hits;
             boolean onFoot = JourneyFilters.isFootMode(record.header.optString("mode"));
-            JSONObject row = cache.getRoad(record.source, file -> readAcceptedContribution(reference, file), onFoot);
+            JSONObject row = cache.getRoad(record.source, file -> readAcceptedContribution(reference, file,cache), onFoot);
             if (row == null || !record.token.equals(JourneyStore.fileToken(record.source))) return null;
             boolean refreshedLegacyFootRow = false;
             // Older disposable rows contain covered intervals but no reason
@@ -185,7 +187,7 @@ final class LocalRoadCoverage implements AutoCloseable {
                     && row.has("spans")) {
                 cache.invalidate(record.source);
                 refreshedLegacyFootRow = true;
-                row = cache.getRoad(record.source, file -> readAcceptedContribution(reference, file), onFoot);
+                row = cache.getRoad(record.source, file -> readAcceptedContribution(reference, file,cache), onFoot);
                 if (row == null) return null;
             }
             // Earlier builds incorrectly stored {} for a non-projectable route.
@@ -193,7 +195,7 @@ final class LocalRoadCoverage implements AutoCloseable {
             if (row.length() == 0) {
                 cache.invalidate(record.source);
                 refreshedLegacyFootRow = true;
-                row = cache.getRoad(record.source, file -> readAcceptedContribution(reference, file), onFoot);
+                row = cache.getRoad(record.source, file -> readAcceptedContribution(reference, file,cache), onFoot);
                 if (row == null) return null;
             }
             boolean reusedRow = cache.hits != hits && !refreshedLegacyFootRow;
@@ -201,6 +203,22 @@ final class LocalRoadCoverage implements AutoCloseable {
             // result. Reuse it instead of repeatedly decoding thousands of
             // matched legs, but never grant road coverage for this source.
             String holdReason = row.optString("heldReason", "");
+            Paged pages=null;
+            if("interval_limit".equals(holdReason) || row.has("pageCount")){
+                phase="resume_pages";
+                JSONObject manifest=cache.page(record.source,record.token,"index");
+                boolean resumed=manifest!=null;
+                if(manifest==null)manifest=row.has("pageCount")?row:pageIndex(record.source,record.token);
+                pages=paged(record.source,record.token,onFoot,manifest);
+                if(!record.token.equals(JourneyStore.fileToken(record.source)))return null;
+                if(!resumed)cache.page(record.source,record.token,"index",manifest);
+                if("interval_limit".equals(holdReason))cache.invalidate(record.source);
+                row=pages;
+                reusedRow=resumed;
+                holdReason="";
+                if(!id.isEmpty() && (pages.rawCount>MAX_INTERVALS_PER_JOURNEY || manifest.optBoolean("legacyHold")))
+                    recovered.put(id,new Recovery(pages.rawCount,pages.coverage.spans().size(),pages.majorCount));
+            }
             if (!holdReason.isEmpty()) {
                 if (!"no_accepted_projection".equals(holdReason)
                         && !"interval_limit".equals(holdReason))
@@ -215,7 +233,7 @@ final class LocalRoadCoverage implements AutoCloseable {
                 overBudget++;
                 return null;
             }
-            Prepared prepared=decodePrepared(row,onFoot);
+            Prepared prepared=pages==null?decodePrepared(row,onFoot):pages.coverage;
             JSONArray residual=prepared.residual();
             int majorCount=onFoot ? row.optInt("majorIntervals",0) : 0;
             long unresolved = row.getLong("unresolvedMm"), excluded = row.getLong("excludedMm");
@@ -305,6 +323,7 @@ final class LocalRoadCoverage implements AutoCloseable {
             String owner = frame.getClassName();
             if (!owner.startsWith("com.roadprints.capture.")) continue;
             origin = owner.substring(owner.lastIndexOf('.') + 1) + "." + frame.getMethodName();
+            if(origin.equals("LocalRoadCoverage.readEvidence"))origin="LocalRoadCoverage.readAcceptedContribution";
             break;
         }
         // Exception messages can contain journey paths or coordinate data.
@@ -312,6 +331,25 @@ final class LocalRoadCoverage implements AutoCloseable {
     }
 
     static JSONObject readAcceptedContribution(RoadReference reference, File source) throws Exception {
+        return readAcceptedContribution(reference,source,null);
+    }
+
+    private static JSONObject readAcceptedContribution(RoadReference reference,File source,CompactJourneyCache paging)throws Exception {
+        String token=JourneyStore.fileToken(source);
+        if(paging!=null){
+            JSONObject index=paging.page(source,token,"index");
+            if(index!=null)return index;
+        }
+        JSONObject journey=readEvidence(source);
+        if(paging!=null && legs(journey)>WINDOW && eligible(journey))return indexFor(journey,false);
+        AcceptedRoadRoute.Projection projection=AcceptedRoadRoute.project(reference,journey,
+                JourneyFilters.isFootMode(journey.optString("mode")));
+        if(projection==null)return heldContribution("no_accepted_projection");
+        if(paging!=null && size(projection)>MAX_INTERVALS_PER_JOURNEY)return indexFor(journey,false);
+        return encodeProjection(reference,journey,projection);
+    }
+
+    private static JSONObject readEvidence(File source)throws Exception {
         JSONObject journey = new JSONObject();
         try (JsonReader reader = journeyReader(source)) {
             reader.beginObject();
@@ -335,18 +373,11 @@ final class LocalRoadCoverage implements AutoCloseable {
             }
             reader.endObject();
         }
-        AcceptedRoadRoute.Projection projection;
-        try {
-            projection = AcceptedRoadRoute.project(reference, journey,
-                    JourneyFilters.isFootMode(journey.optString("mode")));
-        } catch (IllegalArgumentException limit) {
-            if ("Matched route exceeds per-journey interval limit".equals(limit.getMessage())
-                    || "Accepted route exceeds interval limit".equals(limit.getMessage()))
-                return heldContribution("interval_limit");
-            throw limit;
-        }
-        if (projection == null) return heldContribution("no_accepted_projection");
-        try {
+        return journey;
+    }
+
+    private static JSONObject encodeProjection(RoadReference reference,JSONObject journey,
+                                               AcceptedRoadRoute.Projection projection)throws Exception {
         int count = 0;
         JSONArray spans = new JSONArray();
         for (Map.Entry<Edge, List<Interval>> section : projection.sections().entrySet()) {
@@ -408,12 +439,168 @@ final class LocalRoadCoverage implements AutoCloseable {
             cached.put("footResidualHeldLong", footResidual == null ? 0 : footResidual.heldLong());
         }
         return cached;
-        } catch (IllegalArgumentException limit) {
-            if ("Matched route exceeds per-journey interval limit".equals(limit.getMessage())
-                    || "Accepted route exceeds interval limit".equals(limit.getMessage()))
-                return heldContribution("interval_limit");
-            throw limit;
+    }
+
+    // The unit of cache recovery is a source-token + global leg range.
+    // Only fully validated ranges are folded into one journey membership.
+    static final int WINDOW=512;
+    private static int legs(JSONObject j){
+        int total=0;
+        for(JSONArray line:AcceptedRoadRoute.matchedLines(j.optJSONObject("processing_result")))
+            total=Math.addExact(total,line.length()-1);
+        return total;
+    }
+    private static boolean eligible(JSONObject j){
+        JSONObject result=j.optJSONObject("processing_result");
+        return result!=null && "ok".equals(result.optString("status","ok"))
+                && "complete".equals(j.optString("processing_status"))
+                && AcceptedRoadRoute.eligibleMode(j.optString("mode"));
+    }
+    private static int size(AcceptedRoadRoute.Projection p){
+        int n=0;
+        for(var v:p.sections().values())n+=v.size();
+        for(var v:p.majorSections().values())n+=v.size();
+        return n;
+    }
+    private static JSONObject indexFor(JSONObject journey,boolean legacy)throws Exception {
+        int n=legs(journey);
+        return new JSONObject().put("pageCount",(n+WINDOW-1)/WINDOW).put("legs",n).put("legacyHold",legacy);
+    }
+    private static JSONObject pageIndex(File source,String token)throws Exception{
+        JSONObject j=readEvidence(source);
+        if(!eligible(j)||legs(j)==0||!token.equals(JourneyStore.fileToken(source)))
+            throw new java.io.IOException("Invalid held source");
+        return indexFor(j,true);
+    }
+
+    private static final class Paged extends JSONObject {
+        final Map<Edge,List<Interval>> local=new LinkedHashMap<>(),major=new LinkedHashMap<>();
+        final JSONArray fragments=new JSONArray();
+        final Map<String,Integer> reasons=new LinkedHashMap<>();
+        Prepared coverage;
+        int rawCount,majorCount;
+        long unresolved,excluded,other;
+        int near,far;
+        boolean truncated;
+        static void fold(Map<Edge,List<Interval>> all,Map<Edge,List<Interval>> part){
+            for(var e:part.entrySet()){
+                var prior=all.putIfAbsent(e.getKey(),e.getValue());
+                if(prior!=null){
+                    var combined=new ArrayList<>(prior);
+                    combined.addAll(e.getValue());
+                    all.put(e.getKey(),union(combined));
+                }
+            }
         }
+        void append(JSONObject row,boolean foot)throws Exception{
+            Prepared p=decodePrepared(row,foot);
+            fold(local,p.spans());
+            fold(major,p.majorSpans());
+            if(foot)for(int i=0;i<p.residual().length();i++)fragments.put(p.residual().get(i));
+            majorCount+=row.optInt("majorIntervals");
+            rawCount+=row.getInt("intervals")+row.optInt("majorIntervals");
+            unresolved+=row.getLong("unresolvedMm");
+            excluded+=row.getLong("excludedMm");
+            other+=row.getLong("majorOrOtherMm");
+            near+=row.optInt("footResidualHeldNear");
+            far+=row.optInt("footResidualHeldLong");
+            truncated|=row.optBoolean("footResidualTruncated");
+            JSONObject counts=row.getJSONObject("unresolvedLegs");
+            var it=counts.keys();
+            while(it.hasNext()){String k=it.next();reasons.merge(k,counts.getInt(k),Integer::sum);}
+        }
+        void finish()throws Exception{
+            coverage=new Prepared(local,major,fragments);
+            int n=0,m=0;
+            for(var v:local.values())n+=v.size();
+            for(var v:major.values())m+=v.size();
+            put("intervals",n).put("majorIntervals",m).put("unresolvedMm",unresolved)
+                .put("excludedMm",excluded).put("majorOrOtherMm",other)
+                .put("unresolvedLegs",new JSONObject(reasons)).put("footResidualHeldNear",near)
+                .put("footResidualHeldLong",far).put("footResidualTruncated",truncated);
+        }
+    }
+    private void range(File source,String token,boolean foot,int first,int end,JSONObject[] input,Paged out)throws Exception {
+        if(Thread.currentThread().isInterrupted())throw new CancellationException();
+        String key=first+"-"+end;
+        JSONObject row=cache.page(source,token,key);
+        if(row==null){
+            if(input[0]==null)input[0]=readEvidence(source);
+            var p=AcceptedRoadRoute.projectWindow(reference,input[0],foot,first,end);
+            if(p==null)throw new java.io.IOException("Unprojectable interval page");
+            if(size(p)>MAX_INTERVALS_PER_JOURNEY){
+                if(end-first==1)throw new java.io.IOException("Invalid leg fanout");
+                row=new JSONObject().put("split",true);
+            }else{
+                row=encodeProjection(reference,input[0],p);
+                if(!foot)row.remove("majorSpans");
+                if(row.toString().length()>190000 && end-first>1)row=new JSONObject().put("split",true);
+            }
+            cache.page(source,token,key,row);
+        }
+        if(row.optBoolean("split")){
+            if(end-first<2)throw new java.io.IOException("Corrupt page");
+            int mid=first+(end-first)/2;
+            range(source,token,foot,first,mid,input,out);
+            range(source,token,foot,mid,end,input,out);
+        }else out.append(row,foot);
+    }
+    private Paged paged(File source,String token,boolean foot,JSONObject manifest)throws Exception {
+        Paged out=new Paged();
+        JSONObject[] input={null};
+        int n=manifest.getInt("legs");
+        if(n<=0 || manifest.getInt("pageCount")!=(n+WINDOW-1)/WINDOW)throw new java.io.IOException("Invalid page index");
+        for(int i=0;i<n;i+=WINDOW)range(source,token,foot,i,Math.min(n,i+WINDOW),input,out);
+        if(!token.equals(JourneyStore.fileToken(source)))throw new java.io.IOException("Evidence changed");
+        out.finish();
+        return out;
+    }
+
+    private static final class Recovery {
+        final int count,edges,major;
+        long gain;
+        String sample="";
+        Recovery(int n,int e,int m){count=n;edges=e;major=m;}
+    }
+    private final Map<String,Recovery> recovered=new LinkedHashMap<>();
+    private void accountRecovery(Map<String,int[]> history,Edge edge){
+        if(recovered.isEmpty())return;
+        boolean hit=false;
+        for(String id:history.keySet())if(recovered.containsKey(id)){hit=true;break;}
+        if(!hit)return;
+        List<CumulativeRoadUnion.Interval> known=new ArrayList<>();
+        for(var e:history.entrySet())if(!recovered.containsKey(e.getKey())){
+            int[] x=e.getValue();
+            for(int i=0;i<x.length;i+=2)known.add(new CumulativeRoadUnion.Interval(x[i],x[i+1]));
+        }
+        for(var e:recovered.entrySet()){
+            int[] x=history.get(e.getKey());
+            if(x==null)continue;
+            for(int i=0;i<x.length;i+=2){
+                var span=new CumulativeRoadUnion.Interval(x[i],x[i+1]);
+                var fresh=List.of(span);
+                for(var prior:known)fresh=CumulativeRoadUnion.subtract(fresh,prior);
+                for(var r:fresh){
+                    Recovery item=e.getValue();
+                    item.gain+=r.endMm()-r.startMm();
+                    if(item.sample.isEmpty())item.sample=" edge="+edge.id()+" mm="+r.startMm()+"-"+r.endMm();
+                }
+                known.add(span);
+            }
+        }
+    }
+    private void reportRecovery(){
+        if(recovered.isEmpty())return;
+        long sum=0;
+        StringBuilder details=new StringBuilder();
+        for(var e:recovered.entrySet()){
+            Recovery r=e.getValue();
+            sum+=r.gain;
+            if(details.length()<2000)details.append(" ").append(e.getKey(),0,Math.min(8,e.getKey().length()))
+                .append(" intervals=").append(r.count).append(" major=").append(r.major)
+                .append(" local_edges=").append(r.edges).append(" added_mm=").append(r.gain).append(r.sample);
+        }
+        PerformanceDiagnostics.timing("map_interval_recovery",0,"sources="+recovered.size()+" marginal_local_mm="+sum+details);
     }
 
     /** Cached negative assessment is not successful road coverage. */
@@ -526,7 +713,7 @@ final class LocalRoadCoverage implements AutoCloseable {
     void add(String journeyId, Map<Edge, List<Interval>> contribution) {
         for (Map.Entry<Edge, List<Interval>> section : contribution.entrySet()) {
             Map<String, int[]> history = contributors.computeIfAbsent(section.getKey(),
-                    ignored -> new LinkedHashMap<>());
+                    ignored -> new LinkedHashMap<>(2));
             int[] next = endpoints(section.getValue());
             int[] previous = history.put(journeyId, next);
             intervalCount += section.getValue().size() - (previous == null ? 0 : previous.length / 2);
@@ -640,12 +827,14 @@ final class LocalRoadCoverage implements AutoCloseable {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             var entry = entries.next();
             Edge edge = entry.getKey();
+            accountRecovery(entry.getValue(),edge);
             accept.accept(new Section(edge.id(), edge.label, edge.mm,
                     new JSONArray().put(ukLongitude(edge.a)).put(ukLatitude(edge.a)),
                     new JSONArray().put(ukLongitude(edge.b)).put(ukLatitude(edge.b)),
                     entry.getValue()));
             entries.remove();
         }
+        reportRecovery();
     }
 
     /** Retained for callers that explicitly need a standalone list. */
@@ -759,6 +948,14 @@ final class LocalRoadCoverage implements AutoCloseable {
             // tens of thousands of times on the overview Map. Encode each
             // validated pair in one primitive long; signed sort orders start,
             // then end, exactly as LocalRoadNetwork.union() does.
+            if(history.size()==1){
+                int[] v=history.values().iterator().next();
+                if(v.length==2){
+                    lines=Collections.singletonList(coveredLine(v[0],v[1]));
+                    uniqueMillimetres=(long)v[1]-v[0];
+                    return;
+                }
+            }
             int count = 0;
             for (int[] values : history.values()) count += values.length / 2;
             long[] endpoints = new long[count];

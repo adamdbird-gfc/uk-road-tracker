@@ -191,7 +191,7 @@ final class CompactJourneyCache implements AutoCloseable {
                         commitPeriodically();
                     }
                 }
-                if (fresh) {
+                if (fresh && !value.has("pageCount")) {
                     byte[] data = storageRow(value, omitMajorSpans).toString().getBytes(StandardCharsets.UTF_8);
                     if (data.length <= 900_000) {
                         ContentValues row = key(file, token);
@@ -223,6 +223,32 @@ final class CompactJourneyCache implements AutoCloseable {
         }
         return value;
     }
+    // Same disposable rows table, disjoint namespace. Older APKs never read
+    // a new manifest as an ordinary contribution or a partial contribution.
+    JSONObject page(File source,String token,String page)throws Exception {
+        try(Cursor c=db.rawQuery("SELECT data,sha FROM rows WHERE kind=? AND source=? AND token=?",
+                new String[]{kind+"/pages335/"+page,source.getName(),token})){
+            if(c.moveToFirst()){
+                byte[] data=c.getBlob(0);
+                if(NcnJson.hash(data).equals(c.getString(1)))return new JSONObject(new String(data,StandardCharsets.UTF_8));
+            }
+        }catch(org.json.JSONException invalid){return null;}
+        return null;
+    }
+
+    void page(File source,String token,String page,JSONObject value)throws Exception {
+        byte[] data=value.toString().getBytes(StandardCharsets.UTF_8);
+        if(data.length>900000)throw new java.io.IOException("Oversized contribution page");
+        if(!token.equals(JourneyStore.fileToken(source)))throw new java.io.IOException("Changed evidence");
+        ContentValues row=key(source,token);
+        row.put("kind",kind+"/pages335/"+page);
+        row.put("data",data);
+        row.put("sha",NcnJson.hash(data));
+        if(db.insertWithOnConflict("rows",null,row,SQLiteDatabase.CONFLICT_REPLACE)<0)
+            throw new java.io.IOException("Contribution checkpoint unavailable");
+        commitPeriodically();
+    }
+
     private ContentValues key(File file, String token) {
         ContentValues row = new ContentValues();
         row.put("kind", kind);

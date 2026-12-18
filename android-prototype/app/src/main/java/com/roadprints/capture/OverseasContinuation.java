@@ -103,4 +103,22 @@ final class OverseasContinuation {
         }
         return hit;
     }
+
+    private OverseasContinuation(String id,double[] xy){
+        journeyId=id;
+        coordinates=xy;
+    }
+    void writeTo(java.io.DataOutput out)throws java.io.IOException{
+        out.writeUTF(journeyId);
+        out.writeInt(size());
+        for(double d:coordinates)out.writeDouble(d);
+    }
+    static OverseasContinuation restore(java.io.DataInput in,int remaining)throws java.io.IOException{
+        String id=in.readUTF();
+        int n=in.readInt();
+        if(n<1 || n>Math.min(PER_SOURCE,remaining))throw new java.io.IOException();
+        double[] xy=new double[n*4];
+        for(int i=0;i<xy.length;i++)xy[i]=in.readDouble();
+        return new OverseasContinuation(id,xy);
+    }
 }

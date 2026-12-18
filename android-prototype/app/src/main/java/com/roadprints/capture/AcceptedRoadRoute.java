@@ -62,6 +62,13 @@ final class AcceptedRoadRoute {
 
     static Projection project(RoadReference reference, JSONObject journey, boolean partitionFoot)
             throws IOException, JSONException {
+        return projectWindow(reference,journey,partitionFoot,0,MAX_LEGS);
+    }
+
+    // Keep correction indices global. Every window subtracts the same denied
+    // physical intervals, including edits outside the current window.
+    static Projection projectWindow(RoadReference reference,JSONObject journey,boolean partitionFoot,
+                                    int first,int until) throws IOException,JSONException {
         JSONObject result = journey.optJSONObject("processing_result");
         if (result == null || !"complete".equals(journey.optString("processing_status"))
                 || !eligibleMode(journey.optString("mode"))
@@ -75,7 +82,7 @@ final class AcceptedRoadRoute {
         int legCount = 0;
         for (JSONArray line : lines) {
             legCount += line.length() - 1;
-            if (legCount > MAX_LEGS) return null;
+            if (legCount > MAX_LEGS && until-first>LocalRoadCoverage.WINDOW) return null;
         }
         // An invalid index has no trustworthy physical scope. Keep the legacy view.
         for (int index : indices) if (index < 0 || index >= legCount) return null;
@@ -109,8 +116,11 @@ final class AcceptedRoadRoute {
         long eligibleMm = 0, excludedMm = 0, unresolvedMm = 0, majorOrOtherMm = 0;
         int index = 0;
         for (JSONArray line : lines) {
+            if(index>=until)break;
+            int skip=Math.min(line.length()-1,Math.max(0,first-index));
+            index+=skip;
             JSONArray current = null;
-            for (int i = 1; i < line.length(); i++, index++) {
+            for (int i = 1+skip; i < line.length() && index<until; i++, index++) {
                 if (Thread.currentThread().isInterrupted()) throw new CancellationException();
                 JSONArray a = line.optJSONArray(i - 1), b = line.optJSONArray(i);
                 boolean removed = indices.contains(index);

@@ -834,6 +834,10 @@ public class MapActivity extends Activity {
                     markMapStage("archive_lock_acquired", queuedAt);
                     long cacheStarted = android.os.SystemClock.elapsedRealtime();
                     boolean diskCacheEligible = selection.isAll() && !skipDiskMapCache;
+                    if(diskCacheEligible){
+                        MapRoutes ready=PreparedMapCache.read(getCacheDir(),revision);
+                        if(ready!=null && revision==mapDataRevision() && generation==mapLoadGeneration)return ready;
+                    }
                     JSONObject saved = diskCacheEligible
                             ? PersistentScreenCache.read(getApplicationContext(), "map-routes", revision) : null;
                     MapRoutes restored = null;
@@ -900,6 +904,13 @@ public class MapActivity extends Activity {
             final MapRoutes prepared=mapRoutes;
             PerformanceDiagnostics.timing("map_navigation", android.os.SystemClock.elapsedRealtime()-queuedAt,
                     "source="+(archivePrepared?"archive":"disk_snapshot")+" "+heap.description());
+            if(archivePrepared && selection.isAll() && PreparedMapCache.eligible(prepared)
+                    && generation==mapLoadGeneration && currentRevision==revision){
+                ScreenDataLoader.cache(()->{
+                    if(generation==mapLoadGeneration && revision==mapDataRevision())
+                        PreparedMapCache.write(getCacheDir(),revision,prepared);
+                });
+            }
             if(archivePrepared&&prepared.canCacheSnapshot()&&generation==mapLoadGeneration&&selection.isAll()
                     &&prepared.snapshotPoints()<=240000&&freeHeadroom>=96L*1024L*1024L)
                 ScreenDataLoader.cache(()->{
@@ -1663,6 +1674,8 @@ public class MapActivity extends Activity {
                                 deferredFoot.add(new DeferredFootContribution(record.source, record.token,
                                         journeyId, coverage.majorSpans()));
                                 pendingFootIntervals[0] += intervals;
+                            } else {
+                                deferredFoot.add(new DeferredFootContribution(record.source,record.token,journeyId,null));
                             }
                         } else {
                             aRoadCalculator.addContribution(journeyId, footRow.getJSONArray("rows"));
@@ -1828,13 +1841,22 @@ public class MapActivity extends Activity {
             aRoadCalculator.releaseWorkingSet();
             // Retry a bounded exact-foot batch before finalising A-road layers.
             for (DeferredFootContribution pending : deferredFoot) {
+                var spans=pending.spans();
+                if(spans==null){
+                    try{
+                        var cached=local.cachedFoot(pending.source(),pending.token());
+                        if(cached==null)continue;
+                        spans=cached.majorSpans();
+                    }catch(java.util.concurrent.CancellationException cancelled){throw cancelled;}
+                    catch(Exception unavailable){continue;}
+                }
                 JSONObject footRow = acceptedFootProjection(footMajorCache, aRoadCalculator,
-                        pending.source(), pending.token(), pending.spans());
+                        pending.source(), pending.token(), spans);
                 if (footRow == null) continue;
                 aRoadCalculator.addContribution(pending.journeyId(), footRow.getJSONArray("rows"));
                 acceptedFootCanonicalA[0] += footRow.getInt("sections");
-                deferredFootCanonicalA[0] -= pending.spans().size();
-                retriedFootSections[0] += pending.spans().size();
+                deferredFootCanonicalA[0] -= spans.size();
+                retriedFootSections[0] += spans.size();
             }
             deferredFoot.clear();
             output.footMajorPending=deferredFootCanonicalA[0];
@@ -1868,6 +1890,7 @@ public class MapActivity extends Activity {
             mapGc.checkpoint("after_sections", counts[0], 0, local.pendingChangedEdges());
             output.localCoverageDegraded |= local.held > 0 || local.overBudget > 0 || local.unresolvedMm > 0;
             output.footFallbackIncomplete |= local.footResidualTruncated > 0;
+            if(local.held>0)output.localCoverageResourceDegraded=true;
             if (local.overBudget > 0) {
                 output.simplified = true;
                 output.localCoverageResourceDegraded = true;
@@ -3746,7 +3769,7 @@ public class MapActivity extends Activity {
         final List<RoadCoverageSegment> incompleteRoadSegments = new ArrayList<>();
     }
 
-    private static final class RoadCoverageSegment {
+    static final class RoadCoverageSegment {
         final String label;
         final double[] points;
         final double completedPercent;

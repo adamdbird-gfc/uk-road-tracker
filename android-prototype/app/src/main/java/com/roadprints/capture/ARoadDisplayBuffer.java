@@ -171,4 +171,32 @@ final class ARoadDisplayBuffer {
         }
         return result;
     }
+
+    void writeTo(java.io.DataOutput out)throws java.io.IOException{
+        out.writeInt(sections);
+        out.writeInt(edges);
+        out.writeInt(blocks.size());
+        for(Block b:blocks){
+            out.writeInt(b.count);
+            out.writeInt(b.minX); out.writeInt(b.minY);
+            out.writeInt(b.maxX); out.writeInt(b.maxY);
+            for(int i=0;i<b.count;i++)out.writeInt(b.xy[i]);
+        }
+    }
+    void restore(java.io.DataInput in)throws java.io.IOException{
+        sections=in.readInt();
+        edges=in.readInt();
+        int n=in.readInt();
+        if(n<0 || (long)n*WORDS>4L*limit || edges<0 || edges>4*limit || sections<0 || sections>edges)
+            throw new java.io.IOException();
+        while(n-->0){
+            Block b=new Block();
+            b.count=in.readInt();
+            if(b.count<=0 || b.count>WORDS)throw new java.io.IOException();
+            b.minX=in.readInt(); b.minY=in.readInt();
+            b.maxX=in.readInt(); b.maxY=in.readInt();
+            for(int i=0;i<b.count;i++)b.xy[i]=in.readInt();
+            blocks.add(b);
+        }
+    }
 }
