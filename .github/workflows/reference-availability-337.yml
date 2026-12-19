@@ -1,0 +1,22 @@
+name: Locate existing offline CI reference bundles
+on:
+  push:
+    branches: [fix/native-337-centrelines]
+    paths: [.github/workflows/reference-availability-337.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 4
+    steps:
+      - name: Check repository reference fixtures, no external data access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh api "repos/$GH_REPO/actions/artifacts?name=roadprints-reference-pins-v2" --jq '.artifacts[] | [.id,.expired,.size_in_bytes,.digest]'
+          gh api "repos/$GH_REPO/actions/caches?key=reference-pins-v2" --jq '.actions_caches[] | [.ref,.key,.size_in_bytes]'
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[]|.tag_name as $tag|.assets[]|select(.name|test("reference|ncn|catalogue|boundaries";"i"))|[$tag,.id,.name,.size,.digest]'
