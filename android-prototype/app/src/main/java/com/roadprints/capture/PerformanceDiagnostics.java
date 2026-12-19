@@ -133,7 +133,15 @@ final class PerformanceDiagnostics {
         String previous=p.getString("recent","");
         String combined=entry+previous;
         if(combined.length()>16000)combined=combined.substring(0,16000);
-        p.edit().putString("recent",combined).apply();
+        android.content.SharedPreferences.Editor edit = p.edit().putString("recent",combined);
+        // Important coverage diagnostics must survive the 16KB rolling log.
+        // Otherwise a large map can rotate the relevant attribution counters out
+        // before the owner opens Utilities to copy a report.
+        if (value.startsWith("map_interval_recovery ") || value.startsWith("map_failure_stage ") || value.startsWith("map_lab_surface ") || value.startsWith("map_mode_coverage ") || value.startsWith("map_local_roads ")
+                || value.startsWith("map_timeout_stage ") || value.startsWith("archive_prepare_lock_wait ")
+                || value.startsWith("map_archive_progress ") || value.startsWith("map_slow_contribution "))
+            edit.putString(value.substring(0, value.indexOf(' ')), entry.trim());
+        edit.apply();
     }
     static void clear(Context context){
         context.getSharedPreferences(PREFS,0).edit().clear().apply();
@@ -144,6 +152,21 @@ final class PerformanceDiagnostics {
         ReferenceDataDiagnostics.initialize(context.getFilesDir());
         String bandwidth=ReferenceDataDiagnostics.report();
         String timings=context.getSharedPreferences(PREFS,0).getString("recent","");
-        return bandwidth.isEmpty()?timings:timings.isEmpty()?bandwidth:bandwidth+"\n"+timings;
+        android.content.SharedPreferences prefs = context.getSharedPreferences(PREFS,0);
+        String latestModes = prefs.getString("map_mode_coverage", "");
+        String latestRoads = prefs.getString("map_local_roads", "");
+        String latestTimeout = prefs.getString("map_timeout_stage", "");
+        String latestArchiveWait = prefs.getString("archive_prepare_lock_wait", "");
+        String latestProgress = prefs.getString("map_archive_progress", "");
+        String latestSlowContribution = prefs.getString("map_slow_contribution", "");
+        String summary = prefs.getString("map_interval_recovery","")+"\n"+prefs.getString("map_failure_stage","")+"\n"+prefs.getString("map_lab_surface","")+"\n"
+                + (latestModes.isEmpty() ? "" : latestModes + "\n")
+                + (latestRoads.isEmpty() ? "" : latestRoads + "\n")
+                + (latestTimeout.isEmpty() ? "" : latestTimeout + "\n")
+                + (latestArchiveWait.isEmpty() ? "" : latestArchiveWait + "\n")
+                + (latestProgress.isEmpty() ? "" : latestProgress + "\n")
+                + (latestSlowContribution.isEmpty() ? "" : latestSlowContribution + "\n");
+        String details = summary + timings;
+        return bandwidth.isEmpty() ? details : bandwidth + "\n" + details;
     }
 }

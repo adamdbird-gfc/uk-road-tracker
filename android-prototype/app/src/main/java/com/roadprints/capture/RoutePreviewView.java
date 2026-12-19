@@ -351,8 +351,55 @@ public class RoutePreviewView extends View {
         routeFitPending = false;
     }
 
+    private LocalRoadLayer localRoadLayer;
+    // UI-owned, read-only during drawing. No per-journey raw polylines.
+    // The preview uses a strict ~2MiB conservative geometry/index budget.
+    // It is disposable and never retains attribution history or GPS tracks.
+    private final CanonicalPreviewIndex<CanonicalPreviewGeometry> progressiveLocalRoadLayers =
+            new CanonicalPreviewIndex<>(8_192, 16_384, 2 * 1024 * 1024);
+    void clearProgressiveLocalRoadLayers() {
+        progressiveLocalRoadLayers.clear();
+        invalidate();
+    }
+    void replaceProgressiveLocalRoadSections(
+            java.util.List<CanonicalPreviewGeometry> replacements) {
+        boolean changed = false;
+        for (CanonicalPreviewGeometry section : replacements) {
+            if (progressiveLocalRoadLayers.replace(section.id, section, section.lineCount()))
+                changed = true;
+        }
+        if (changed) {
+            localRoadPaint.setColor(MapLayerPreferences.LOCAL_ROAD_COLOR);
+            localRoadPaint.setStyle(Paint.Style.STROKE);
+            localRoadPaint.setStrokeWidth(dp(4));
+            localRoadPaint.setStrokeCap(Paint.Cap.BUTT);
+            coordinatesValid = true;
+            invalidate();
+        }
+    }
+    int progressivePreviewSections() { return progressiveLocalRoadLayers.sectionCount(); }
+    int progressivePreviewLines() { return progressiveLocalRoadLayers.lineCount(); }
+    int progressivePreviewEstimatedBytes() { return progressiveLocalRoadLayers.estimatedBytes(); }
+    int progressivePreviewRejectedUpdates() { return progressiveLocalRoadLayers.rejectedUpdates(); }
+    private final float[] localRoadBatch = new float[4096];
+    private final Paint localRoadPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<JSONArray> ferrySegments=new ArrayList<>();
     private final Paint ferryPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    void setLocalRoadLayer(LocalRoadLayer layer) {
+        progressiveLocalRoadLayers.clear();
+        localRoadLayer = layer;
+        localRoadPaint.setColor(MapLayerPreferences.LOCAL_ROAD_COLOR);
+        localRoadPaint.setStyle(Paint.Style.STROKE);
+        localRoadPaint.setStrokeWidth(dp(4));
+        localRoadPaint.setStrokeCap(Paint.Cap.BUTT);
+        if (layer != null && !layer.isEmpty()) {
+            coordinatesValid = true;
+            routeFitPending = true;
+            fitRouteIfReady();
+        }
+        invalidate();
+    }
+
     public void setFerrySegments(List<JSONArray> routes) {
         renderGeometry.invalidateLayer(ferrySegments);
         ferrySegments.clear();
@@ -363,7 +410,18 @@ public class RoutePreviewView extends View {
         routeFitPending=coordinatesValid;invalidate();
     }
 
+    interface ContinuationTap { void onTap(double lat, double lon, List<String> ids); }
+    private List<OverseasContinuation> continuations = java.util.Collections.emptyList();
+    private ContinuationTap continuationTap;
+    void setContinuations(List<OverseasContinuation> lines, ContinuationTap listener) {
+        continuations = lines;
+        continuationTap = listener;
+        invalidate();
+    }
+
     public void setRouteData(JSONArray coordinates, List<JSONArray> sections) {
+        continuations = java.util.Collections.emptyList();
+        continuationTap = null;
         // A caller may republish a mutated array with the same point count.
         // Identity lookup avoids structural JSON hashing while retiring its old world path.
         java.util.IdentityHashMap<JSONArray,Boolean> previous=new java.util.IdentityHashMap<>();
@@ -391,6 +449,16 @@ public class RoutePreviewView extends View {
 
     public interface OnMapRoadTapListener {
         void onMapRoadTap(double latitude, double longitude);
+    }
+
+    interface OnLocalRoadTapListener {
+        void onLocalRoadTap(LocalRoadCoverage.Line line, double fraction);
+    }
+
+    private OnLocalRoadTapListener localRoadTapListener;
+
+    void setLocalRoadTapListener(OnLocalRoadTapListener listener) {
+        localRoadTapListener = listener;
     }
 
     private OnMapRoadTapListener mapRoadTapListener;
@@ -625,7 +693,24 @@ public class RoutePreviewView extends View {
         invalidate();
     }
 
+    private ARoadDisplayBuffer extraRemaining, extraCovered;
+
+    void setARoadBuffers(ARoadDisplayBuffer remaining, ARoadDisplayBuffer covered) {
+        extraRemaining = remaining;
+        extraCovered = covered;
+        invalidate();
+    }
+
+    private void drawARoadBuffer(Canvas canvas, ARoadDisplayBuffer buffer, Paint paint) {
+        if (buffer == null || buffer.edges() == 0) return;
+        double scale = mapTileSize() * Math.pow(2.0, cameraZoom);
+        buffer.draw(canvas, paint, getWidth() / 2.0 - longitudeToUnitX(centerLongitude) * scale,
+                getHeight() / 2.0 - latitudeToUnitY(centerLatitude) * scale,
+                scale, getWidth(), getHeight(), localRoadBatch);
+    }
+
     public void setARoadCoverageSegments(List<JSONArray> incomplete, List<JSONArray> covered) {
+        extraRemaining = extraCovered = null;
         replaceSegments(incompleteARoadSegments, incomplete);
         replaceSegments(coveredARoadSegments, covered);
         if (!incompleteARoadSegments.isEmpty() || !coveredARoadSegments.isEmpty()) {
@@ -732,11 +817,38 @@ public class RoutePreviewView extends View {
                 drawRoute(canvas, coordinates, routePaint,
                         flatRoadMapStyle ? null : routeHaloPaint);
             }
+            if (travelVisible && !continuations.isEmpty()) {
+                double scale = mapTileSize() * Math.pow(2.0, cameraZoom);
+                double left = getWidth() / 2.0 - longitudeToUnitX(centerLongitude) * scale;
+                double top = getHeight() / 2.0 - latitudeToUnitY(centerLatitude) * scale;
+                for (OverseasContinuation part : continuations)
+                    part.draw(canvas, routePaint, left, top, scale, getWidth(), getHeight(), localRoadBatch);
+            }
+            if (travelVisible && ((localRoadLayer != null && !localRoadLayer.isEmpty())
+                    || progressiveLocalRoadLayers.sectionCount() != 0)) {
+                double world = mapTileSize() * Math.pow(2.0, cameraZoom);
+                double xOffset = getWidth() / 2.0 - longitudeToUnitX(centerLongitude) * world;
+                double yOffset = getHeight() / 2.0 - latitudeToUnitY(centerLatitude) * world;
+                if (localRoadLayer != null && !localRoadLayer.isEmpty())
+                    localRoadLayer.draw(canvas, localRoadPaint, xOffset, yOffset,
+                            world, getWidth(), getHeight(), localRoadBatch);
+                int previewBatchFloats = 0;
+                for (CanonicalPreviewGeometry chunk : progressiveLocalRoadLayers.layers())
+                    previewBatchFloats = chunk.appendVisibleLines(canvas, localRoadPaint,
+                            xOffset, yOffset, world, getWidth(), getHeight(),
+                            localRoadBatch, previewBatchFloats);
+                if (previewBatchFloats != 0)
+                    canvas.drawLines(localRoadBatch, 0, previewBatchFloats, localRoadPaint);
+            }
             if (remainingVisible) {
                 drawRoadLayer(canvas, incompleteMotorwaySegments, motorwayIncompletePaint);
                 drawRoadLayer(canvas, incompleteARoadSegments, aRoadIncompletePaint);
+                drawARoadBuffer(canvas, extraRemaining, aRoadIncompletePaint);
             }
-            if (aRoadVisible) drawRoadLayer(canvas, coveredARoadSegments, aRoadPaint);
+            if (aRoadVisible) {
+                drawRoadLayer(canvas, coveredARoadSegments, aRoadPaint);
+                drawARoadBuffer(canvas, extraCovered, aRoadPaint);
+            }
             if (motorwayVisible) {
                 drawRoadLayer(canvas, coveredMotorwaySegments, motorwayPaint);
                 drawRoadLayer(canvas, motorwaySegments, motorwayPaint);
@@ -892,6 +1004,12 @@ public class RoutePreviewView extends View {
             } else {
                 fitRoutes.addAll(ferrySegments);
                 fitRoutes.addAll(matchedSegments);
+                if (localRoadLayer != null && !localRoadLayer.isEmpty()) {
+                    minX = longitudeToUnitX(localRoadLayer.west);
+                    maxX = longitudeToUnitX(localRoadLayer.east);
+                    minY = latitudeToUnitY(localRoadLayer.north);
+                    maxY = latitudeToUnitY(localRoadLayer.south);
+                }
                 fitRoutes.addAll(routeExtensions);
                 if (hasRoutePoints(coordinates)) fitRoutes.add(coordinates);
                 fitRoutes.addAll(motorwaySegments);
@@ -1076,6 +1194,7 @@ public class RoutePreviewView extends View {
     private void tapNearestRouteEdge(float tapX, float tapY) {
         int nearestIndex = -1;
         float nearestDistance = Float.MAX_VALUE;
+        RouteRemoval.Segment nearest = null;
         int edgeIndex = 0;
         for (JSONArray route : matchedSegments) {
             for (int index = 1; index < route.length(); index++, edgeIndex++) {
@@ -1085,6 +1204,7 @@ public class RoutePreviewView extends View {
                         && distance < nearestDistance) {
                     nearestDistance = distance;
                     nearestIndex = edgeIndex;
+                    nearest = RouteRemoval.segment(route.optJSONArray(index - 1), route.optJSONArray(index));
                 }
             }
         }
@@ -1093,19 +1213,19 @@ public class RoutePreviewView extends View {
         // too far from a matched edge instead of snapping to another line.
         if (nearestIndex < 0 || nearestDistance > dp(32) || routeEdgeTapListener == null) return;
 
-        // Select only truly coincident strokes. A narrow tolerance preserves the
-        // one-tap stacked-line removal without catching a neighbouring road below.
-        float stackTolerance = dp(4);
-        float stackLimit = nearestDistance + stackTolerance;
         Set<Integer> selected = new java.util.LinkedHashSet<>();
-        edgeIndex = 0;
-        for (JSONArray route : matchedSegments) {
-            for (int index = 1; index < route.length(); index++, edgeIndex++) {
-                float distance = editableEdgeDistance(route, index, tapX, tapY);
-                if (Float.isFinite(distance)
-                        && removedRouteEdges.contains(edgeIndex) == restoreRouteMode
-                        && distance <= stackLimit) {
-                    selected.add(edgeIndex);
+        selected.add(nearestIndex);
+        if (nearest != null) {
+            double scaleX = 111_195.08 * Math.cos(Math.toRadians(nearest.a().y()));
+            RouteRemoval.Segment target = RouteRemoval.metres(nearest, scaleX, 111_195.08);
+            edgeIndex = 0;
+            for (JSONArray route : matchedSegments) {
+                for (int index = 1; index < route.length(); index++, edgeIndex++) {
+                    if (edgeIndex == nearestIndex || removedRouteEdges.contains(edgeIndex) != restoreRouteMode
+                            || editableEdgeDistance(route, index, tapX, tapY) > nearestDistance + dp(4)) continue;
+                    RouteRemoval.Segment edge = RouteRemoval.segment(route.optJSONArray(index - 1), route.optJSONArray(index));
+                    if (edge != null && RouteRemoval.sameSection(target, RouteRemoval.metres(edge, scaleX, 111_195.08)))
+                        selected.add(edgeIndex);
                 }
             }
         }
@@ -1139,7 +1259,22 @@ public class RoutePreviewView extends View {
         float nearest = Float.MAX_VALUE;
         double selectedLongitude = Double.NaN;
         double selectedLatitude = Double.NaN;
+        LocalRoadCoverage.Line selectedLocalRoad = null;
+        float selectedFraction = 0;
         List<List<JSONArray>> groups = new ArrayList<>();
+        if (travelVisible && localRoadTapListener != null && localRoadLayer != null) {
+            double world = mapTileSize() * Math.pow(2.0, cameraZoom);
+            LocalRoadLayer.Hit hit = localRoadLayer.nearest(
+                    longitudeToUnitX(centerLongitude) + (x - getWidth() / 2.0) / world,
+                    latitudeToUnitY(centerLatitude) + (y - getHeight() / 2.0) / world, dp(42) / world);
+            if (hit != null) {
+                selectedLocalRoad = hit.line();
+                selectedFraction = (float) hit.fraction();
+                selectedLongitude = hit.x() * 360 - 180;
+                selectedLatitude = unitYToLatitude(hit.y());
+                nearest = (float) (hit.distance() * world);
+            }
+        }
         if(travelVisible) groups.add(matchedSegments);
         if(travelVisible) groups.add(routeExtensions);
         if(motorwayVisible) groups.add(motorwaySegments);
@@ -1148,6 +1283,10 @@ public class RoutePreviewView extends View {
         if(remainingVisible) groups.add(incompleteARoadSegments);
         if(aRoadVisible) groups.add(coveredARoadSegments);
         for (List<JSONArray> group : groups) {
+            // The cumulative stroke is drawn over saved journey traces. Honour
+            // that order for a tap inside the stroke while keeping distinct lines selectable.
+            if (selectedLocalRoad != null && nearest <= localRoadPaint.getStrokeWidth() / 2
+                    && (group == matchedSegments || group == routeExtensions)) continue;
             for (JSONArray route : group) {
                 for (int i = 1; i < route.length(); i++) {
                     JSONArray a = route.optJSONArray(i - 1);
@@ -1163,6 +1302,8 @@ public class RoutePreviewView extends View {
                     float distance = (float) Math.hypot(x - projectedX, y - projectedY);
                     if (distance >= nearest) continue;
                     nearest = distance;
+                    selectedLocalRoad = null;
+                    selectedFraction = amount;
                     double ax = longitudeToUnitX(a.optDouble(0));
                     double bx = longitudeToUnitX(b.optDouble(0));
                     double ay = latitudeToUnitY(clampLatitude(a.optDouble(1)));
@@ -1172,11 +1313,50 @@ public class RoutePreviewView extends View {
                 }
             }
         }
+        for (int pass = 0; pass < 2; pass++) {
+            ARoadDisplayBuffer buffer = pass == 0 ? extraCovered : extraRemaining;
+            if (buffer == null || buffer.edges() == 0 || !(pass == 0 ? aRoadVisible : remainingVisible)) continue;
+            double scale = mapTileSize() * Math.pow(2.0, cameraZoom);
+            ARoadDisplayBuffer.Hit hit = buffer.nearest(
+                    longitudeToUnitX(centerLongitude) + (x - getWidth() / 2.0) / scale,
+                    latitudeToUnitY(centerLatitude) + (y - getHeight() / 2.0) / scale,
+                    Math.min(nearest, dp(42)) / scale);
+            if (hit != null) {
+                nearest = (float)(hit.distance() * scale);
+                selectedLocalRoad = null;
+                selectedLongitude = hit.x() * 360 - 180;
+                selectedLatitude = unitYToLatitude(hit.y());
+            }
+        }
+        if (travelVisible && continuationTap != null && !continuations.isEmpty()
+                && (selectedLocalRoad == null || nearest > localRoadPaint.getStrokeWidth() / 2)) {
+            double world = mapTileSize() * Math.pow(2.0, cameraZoom);
+            double wx = longitudeToUnitX(centerLongitude) + (x - getWidth() / 2.0) / world;
+            double wy = latitudeToUnitY(centerLatitude) + (y - getHeight() / 2.0) / world;
+            double limit = Math.min(nearest, dp(42)) / world;
+            OverseasContinuation.Hit best = null;
+            List<String> ids = new ArrayList<>();
+            for (OverseasContinuation part : continuations) {
+                OverseasContinuation.Hit hit = part.nearest(wx, wy, limit);
+                if (hit == null) continue;
+                if (best == null || hit.distance() < limit) {
+                    best = hit;
+                    limit = hit.distance();
+                    ids.clear();
+                }
+                if (hit.x() == best.x() && hit.y() == best.y()) ids.add(hit.source());
+            }
+            if (best != null) {
+                continuationTap.onTap(unitYToLatitude(best.y()), best.x() * 360 - 180, ids);
+                return true;
+            }
+        }
         // Resolve from the closest point on the rendered road line, not the finger
         // coordinate. This compensates for thick strokes and low zoom levels.
         if (nearest > dp(42) || !Double.isFinite(selectedLatitude)
                 || !Double.isFinite(selectedLongitude)) return false;
-        mapRoadTapListener.onMapRoadTap(selectedLatitude, selectedLongitude);
+        if (selectedLocalRoad != null) localRoadTapListener.onLocalRoadTap(selectedLocalRoad, selectedFraction);
+        else mapRoadTapListener.onMapRoadTap(selectedLatitude, selectedLongitude);
         return true;
     }
 
@@ -1473,6 +1653,13 @@ public class RoutePreviewView extends View {
     /** Returns the current map centre and zoom for restoring the user's view. */
     public double[] cameraState() {
         return new double[]{centerLongitude, centerLatitude, cameraZoom};
+    }
+
+    /** Bounds of the pixels currently visible to the user, for explicit export. */
+    MapCorridorGeometry.Bounds visibleGeometryWindow() {
+        double[] camera = cameraState();
+        return MapCorridorGeometry.visibleWindow(camera[0],camera[1],camera[2],
+                getWidth(),getHeight(),mapTileSize());
     }
 
     /** Restores a saved view and prevents the initial route fit from replacing it. */

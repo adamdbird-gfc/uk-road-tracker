@@ -223,15 +223,15 @@ final class MotorwayProgressCalculator {
         if (completedSummary != null) throw new IllegalStateException("Coverage calculation is already finished");
         if (journey == null || !"complete".equals(journey.optString("processing_status", ""))) return;
         String mode = journey.optString("mode", "unknown").toLowerCase(Locale.ROOT);
-        if (!("driving".equals(mode) || "bus".equals(mode))) return;
+        if (!AcceptedRoadRoute.eligibleMode(mode)) return;
         JSONObject result = journey.optJSONObject("processing_result");
         JSONObject geojson = result == null ? null : result.optJSONObject("motorway_geojson");
         JSONArray features = geojson == null ? null : geojson.optJSONArray("features");
         if (features == null) return;
         String journeyId = journey.optString("journey_id", "");
         for (int index = 0; index < features.length(); index++) {
-            JSONObject feature = features.optJSONObject(index);
-            if (feature == null || !UkRoadScope.candidateFeature(feature) || JourneyCorrectionUtils.excludesRoadFeature(journey, feature)) continue;
+            JSONObject feature = JourneyCorrectionUtils.retainedRoadFeature(journey, features.optJSONObject(index));
+            if (feature == null || !UkRoadScope.candidateFeature(feature)) continue;
             JSONObject properties = feature.optJSONObject("properties");
             if (properties == null) continue;
             String rawRef = properties.optString("road_ref", "");

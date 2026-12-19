@@ -148,15 +148,51 @@ public class VenueCollectionFrameworkTest {
         VenueVisitStore.recordJourney(app,"services",journey);VenueVisitStore.recordJourney(app,"services",journey);
         assertEquals(1,VenueVisitStore.completed(app,"services").size());
     }
+    @Test public void intermediateHistoryRetainsActivityAndOneReviewableRecord() throws Exception {
+        JSONObject journey=IntermediateVisitTest.drive().put("journey_id","short-visit").put("mode","driving")
+                .put("started_at","2023-11-14T22:13:20Z").put("ended_at","2023-11-14T22:15:08Z");
+        JSONArray stations=ServiceStationStore.stations(app);
+        Location anchor=null;
+        for(int i=0;i<stations.length();i++){
+            JSONObject station=stations.getJSONObject(i);
+            Location point=fix(station);
+            if(ServiceSiteBoundary.supports(station,point.getLatitude(),point.getLongitude(),52)){
+                anchor=point;break;
+            }
+        }
+        assertNotNull(anchor);
+        JSONArray samples=journey.getJSONArray("raw_capture_samples");
+        for(int i=0;i<samples.length();i++){
+            JSONArray p=samples.getJSONArray(i);
+            p.put(0,anchor.getLongitude()).put(1,anchor.getLatitude()+(p.getDouble(1)-51));
+        }
+        JourneyStore.save(app,journey);
+        assertEquals(1,VenueVisitStore.records(app,"services").length());
+        long revision=JourneyStore.dataRevision(app);
+        app.getSharedPreferences(VenueVisitStore.PREFS,0).edit().putString("services:records","{}")
+                .putLong("services:native_scan_revision",revision).putInt("services:native_evidence_version",2).commit();
+        java.lang.reflect.Method scan=VenueVisitStore.class.getDeclaredMethod("ensureNativeHistory",Context.class,String.class);
+        scan.setAccessible(true);
+        scan.invoke(null,app,"services");
+        VenueVisitStore.recordJourney(app,"services",journey);
+        JSONArray records=VenueVisitStore.records(app,"services");
+        assertEquals(1,records.length());
+        assertEquals("vehicle_walk_return",records.getJSONObject(0).getJSONObject("evidence").getString("source"));
+        VenueVisitStore.removeProof(app,"services",records.getJSONObject(0).getString("record_key"));
+        VenueVisitStore.recordJourney(app,"services",journey);
+        assertEquals(0,VenueVisitStore.records(app,"services").length());
+        assertEquals(revision,JourneyStore.dataRevision(app));
+    }
+
     @Test public void changedEvidencePolicyRescansSavedJourneyWithoutJourneyEdits()throws Exception{
         JSONObject journey=capture(service,false,0).put("mode","driving").put("started_at","2026-10-16T10:00:00Z").put("ended_at","2026-10-16T10:10:00Z");
         JourneyStore.save(app,journey);
         app.getSharedPreferences(VenueVisitStore.PREFS,0).edit().putString("services:records","{}")
-                .putLong("services:native_scan_revision",JourneyStore.dataRevision(app)).putInt("services:native_evidence_version",1).commit();
+                .putLong("services:native_scan_revision",JourneyStore.dataRevision(app)).putInt("services:native_evidence_version",2).commit();
         java.lang.reflect.Method scan=VenueVisitStore.class.getDeclaredMethod("ensureNativeHistory",Context.class,String.class);scan.setAccessible(true);
         scan.invoke(null,app,"services");
         assertTrue(VenueVisitStore.completed(app,"services").contains(service.getString("id")));
-        assertEquals(2,app.getSharedPreferences(VenueVisitStore.PREFS,0).getInt("services:native_evidence_version",0));
+        assertEquals(3,app.getSharedPreferences(VenueVisitStore.PREFS,0).getInt("services:native_evidence_version",0));
     }
 
 }

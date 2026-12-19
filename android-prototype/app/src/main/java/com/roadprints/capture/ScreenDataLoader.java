@@ -19,11 +19,25 @@ final class ScreenDataLoader {
     static java.util.concurrent.Future<?> interactive(Runnable task) { return INTERACTIVE.submit(task); }
 
     // User map refreshes must not queue behind history, recap or Progress scans.
-    private static final ExecutorService MAP = Executors.newSingleThreadExecutor(task -> {
-        Thread thread = new Thread(task, "roadprints-map-data");
-        thread.setPriority(Thread.NORM_PRIORITY - 1);return thread;
-    });
-    static java.util.concurrent.Future<?> map(Runnable task) { return MAP.submit(task); }
+    private static final java.util.concurrent.ThreadPoolExecutor MAP =
+            new java.util.concurrent.ThreadPoolExecutor(
+                    1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(1),
+                    task -> {
+                        Thread thread = new Thread(task, "roadprints-map-data");
+                        thread.setPriority(Thread.NORM_PRIORITY - 1);
+                        return thread;
+                    });
+    /** Only the newest not-yet-started Map request is relevant to the visible screen. */
+    static java.util.concurrent.Future<?> map(Runnable task) {
+        java.util.concurrent.FutureTask<Void> submitted = new java.util.concurrent.FutureTask<>(task, null);
+        synchronized (MAP) {
+            Runnable queued = MAP.getQueue().poll();
+            if (queued instanceof java.util.concurrent.Future<?> previous) previous.cancel(false);
+            MAP.execute(submitted);
+        }
+        return submitted;
+    }
 
     private static final java.util.concurrent.ThreadPoolExecutor CACHE=new java.util.concurrent.ThreadPoolExecutor(
             1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(1),
@@ -44,10 +58,18 @@ final class ScreenDataLoader {
     static boolean preparingArchive() { return preparingArchive; }
 
     static <T> T prepareArchive(java.util.concurrent.Callable<T> prepare) throws Exception {
+        long waitedAt = android.os.SystemClock.elapsedRealtime();
         ARCHIVE_PREPARATION.lockInterruptibly();
+        long acquiredAt = android.os.SystemClock.elapsedRealtime();
         preparingArchive = true;
+        PerformanceDiagnostics.timing("archive_prepare_lock_wait", acquiredAt - waitedAt,
+                "thread=" + Thread.currentThread().getName());
         try {
+            long railwayAt = android.os.SystemClock.elapsedRealtime();
             RailwayTrialWorker.releaseCatalogueForScreen();
+            PerformanceDiagnostics.timing("archive_prepare_railway_release",
+                    android.os.SystemClock.elapsedRealtime() - railwayAt,
+                    "thread=" + Thread.currentThread().getName());
             return prepare.call();
         } finally {
             preparingArchive = false;
