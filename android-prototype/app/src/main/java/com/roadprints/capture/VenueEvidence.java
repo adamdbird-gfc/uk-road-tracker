@@ -49,12 +49,12 @@ final class VenueEvidence {
         JSONArray samples=ArrivalDwellEvidence.samples(journey);
         // The same accurate stop detector supplies candidate evidence for both catalogues.
         JSONArray stops=journey.optJSONArray("stops");
-        for(VenueStopDetector.Stop observed:VenueStopDetector.stops(samples,venues)){
+        for(VenueStopDetector.Stop observed:VenueStopDetector.visits(journey,samples,venues,definition.radius)){
             String id=observed.id;JSONObject venue=VenueVisitStore.find(venues,id);if(venue==null)continue;
             long at=observed.first;JSONObject evidence=null;
             if(!VenueCollection.supports(venue,observed.lat,observed.lng,0,definition.radius))continue;
             boolean automatic=definition.siteStop&&!requiresConfirmation(definition,venue);
-            if(stops!=null)for(int i=0;i<stops.length();i++){
+            if(!observed.intermediate && stops!=null)for(int i=0;i<stops.length();i++){
                 JSONObject stop=stops.optJSONObject(i);if(stop==null||!"arrival".equals(stop.optString("role")))continue;
                 double accuracy=stop.optDouble("accuracy_m",Double.NaN);
                 if(!Double.isFinite(accuracy)||accuracy<=0||accuracy>50||stop.optLong("dwell_seconds")<180
@@ -73,7 +73,7 @@ final class VenueEvidence {
                         &&"map_footprint_and_dwell".equals(stop.optString("source"));
             }
             // Unknown nearby GPS stops are review proposals, never automatic pub credit.
-            if(evidence==null)evidence=new JSONObject().put("source","raw_timed_stationary_samples").put("from_ms",observed.first).put("to_ms",observed.last).put("lat",observed.lat).put("lng",observed.lng).put("accuracy_m",observed.accuracy);
+            if(evidence==null)evidence=new JSONObject().put("source",observed.intermediate?"vehicle_walk_return":"raw_timed_stationary_samples").put("from_ms",observed.first).put("to_ms",observed.last).put("lat",observed.lat).put("lng",observed.lng).put("accuracy_m",observed.accuracy);
             out.put(new JSONObject().put("venue",venue).put("automatic",automatic).put("stop_key",id+":"+at)
                     .put("visited_at",Instant.ofEpochMilli(at).toString()).put("evidence",evidence));
         }return out;

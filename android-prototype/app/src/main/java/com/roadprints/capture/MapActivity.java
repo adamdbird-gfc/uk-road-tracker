@@ -35,6 +35,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MapActivity extends Activity {
+    /** Development-only entry from Utilities; the regular Map has no diagnostic gesture. */
+    static final String EXTRA_GEOMETRY_EXPORT_MODE = "roadprints.geometry_export_mode";
     private final NavigationTrace navigation=new NavigationTrace("main_map");
     private static final int NAVY = 0xFF0B1C50;
     private static final int NAV_BAR = 0xFF10275D;
@@ -53,10 +55,39 @@ public class MapActivity extends Activity {
     private static final int MAX_MAP_ROUTES = 5_000;
     private static final Object MAP_CACHE_LOCK = new Object();
     private static MapRoutes processMapCache;
+    private static java.lang.ref.WeakReference<MapRoutes> displayedMapCache =
+            new java.lang.ref.WeakReference<>(null);
     private static long processMapCacheRevision = Long.MIN_VALUE;
+    private MapRoutes displayedRoutes;
+    private static final int EXPORT_VISIBLE_MAP_DOCUMENT = 4821;
+    private MapRoutes pendingEvidenceRoutes;
+    private MapCorridorGeometry.Bounds pendingEvidenceBounds;
+    private double[] pendingEvidenceCamera;
+    private long pendingEvidenceRevision;
+    private String pendingEvidenceFilter;
+    private boolean mapEvidenceExportBusy;
     private TextView mapSubtitle, legendButton;
     private MapLoadingView loadingCard;
+    private volatile boolean progressiveMapActive;
+    private double[] progressiveSavedCamera;
+    private final java.util.concurrent.atomic.AtomicInteger progressivePending = new java.util.concurrent.atomic.AtomicInteger();
+    private static final int PROGRESSIVE_MAX_QUEUED = 1;
+    private static final int PROGRESSIVE_MAX_PREVIEW_LINES = 4_096;
     private GrowingStatusControl mapStatus;
+    private final WalkingRetry walkingRetry=new WalkingRetry();
+    static final class WalkingRetry {
+        private long revision=Long.MIN_VALUE, earliest;
+        int attempts;
+        boolean resume(long current,int pending,long now) {
+            if (current!=revision || pending==0) {
+                revision=current; attempts=0; earliest=0;
+            }
+            if (pending<=0 || attempts>=2 || now<earliest) return false;
+            attempts++;
+            earliest=now+60000;
+            return true;
+        }
+    }
     private boolean skipDiskMapCache,forceMapReload;
     private FrameLayout mapFrame;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -75,8 +106,18 @@ public class MapActivity extends Activity {
     private java.util.concurrent.Future<?> mapPending;
     private Runnable mapDeadline;
     private long mapStartedAt;
+    private volatile String mapLoadStage = "idle";
+    private volatile long mapStageStartedAt;
+    private volatile MapScanDeadline scanDeadline = new MapScanDeadline();
     private View mapRecovery;
-    static final long MAP_TIMEOUT_MS = 120_000; // Cold archive/reference preparation can legitimately exceed 30 seconds.
+    static final long MAP_TIMEOUT_MS = 120_000; // Initial hard limit unless useful archive work is advancing.
+    static final long MAP_PROGRESS_GRACE_MS = MapScanDeadline.WINDOW_MS;
+    // Compatibility for callers checking one window. Each new window now
+    // requires another completed record in MapScanDeadline.
+    static boolean allowMapProgressGrace(String phase, long progressAgeMs, boolean alreadyExtended) {
+        return !alreadyExtended && "journey_records_scanning".equals(phase)
+                && progressAgeMs >= 0 && progressAgeMs <= 15_000;
+    }
     interface MapRouteLoader {
         MapRoutes load(MapActivity screen, JourneyFilters selection, java.time.LocalDate today, java.time.ZoneId zone) throws Exception;
     }
@@ -198,10 +239,31 @@ public class MapActivity extends Activity {
         legendButton=new TextView(this);legendButton.setText("☷ Legend");legendButton.setTextSize(14);legendButton.setTextColor(NAVY);
         legendButton.setTypeface(null,Typeface.BOLD);legendButton.setGravity(Gravity.CENTER);legendButton.setMinHeight(dp(48));
         legendButton.setPadding(dp(14),dp(10),dp(14),dp(10));legendButton.setBackground(roundRect(GOLD,dp(14)));legendButton.setTag("map_legend_button");
-        legendButton.setContentDescription("Legend, map layer visibility and collection selection");
+        legendButton.setContentDescription("Legend and map layers.");
         legendButton.setOnClickListener(v->MapLegendPanel.show(this,getIntent().hasExtra("settlement_code"),this::applyCollectionLayer));
+        // No hidden long-press diagnostics on the regular Map's Legend.
         FrameLayout.LayoutParams legendParams=new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.BOTTOM);
         legendParams.setMargins(dp(12),dp(12),dp(12),dp(12));mapFrame.addView(legendButton,legendParams);
+        if (getIntent().getBooleanExtra(EXTRA_GEOMETRY_EXPORT_MODE, false)
+                && !getIntent().hasExtra("settlement_code")) {
+            TextView exportControl = new TextView(this);
+            exportControl.setText("Save visible geometry");
+            exportControl.setTextColor(NAVY);
+            exportControl.setTextSize(14);
+            exportControl.setTypeface(null, Typeface.BOLD);
+            exportControl.setGravity(Gravity.CENTER);
+            exportControl.setMinHeight(dp(48));
+            exportControl.setPadding(dp(14), dp(10), dp(14), dp(10));
+            exportControl.setBackground(roundRect(GOLD, dp(14)));
+            exportControl.setContentDescription(
+                    "Save private cumulative Map geometry for the visible area");
+            exportControl.setTag("utilities_map_geometry_export");
+            exportControl.setOnClickListener(v -> requestVisibleMapEvidenceExport());
+            FrameLayout.LayoutParams exportParams = new FrameLayout.LayoutParams(
+                    -2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+            exportParams.setMargins(dp(8), dp(12), dp(8), dp(12));
+            mapFrame.addView(exportControl, exportParams);
+        }
         if (!getIntent().hasExtra("settlement_code")){
             addMapFilters();
             locateControl=MapLocationControl.add(mapFrame,this::locateMe);
@@ -221,9 +283,24 @@ public class MapActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        RailwayTrialWorker.resume(this);
+        // Map navigation must not start historical railway scans while the
+        // full archive and national road network are being prepared.
+        // Journey-detail screens can resume the railway worker independently.
+        RailwayTrialWorker.pause();
         navigation.resume(this);if(hasDisplayedMap&&mapView!=null){navigation.frame(mapView,"first_map","cache=retained current="+(displayedMapRevision==mapDataRevision()));if(displayedMapRevision==mapDataRevision())navigation.frame(mapView,"ready","cache=retained");}
         active = true;
+        if (hasDisplayedMap && displayedRoutes!=null && replayMessage==null
+                && !getIntent().hasExtra("settlement_code") && !mapLoadFailed
+                && loadingMapRevision==Long.MIN_VALUE && sameFilters(mapFilters,displayedFilters)
+                && displayedMapRevision==mapDataRevision()
+                && walkingRetry.resume(displayedMapRevision,displayedRoutes.labPending+displayedRoutes.footMajorPending,
+                        android.os.SystemClock.elapsedRealtime())) {
+            // Reuse the completed contribution rows, never a pending view or snapshot.
+            forceMapReload=true;
+            skipDiskMapCache=true;
+            clearProcessMapCache();
+            PerformanceDiagnostics.timing("map_walking_retry",0,"attempt="+walkingRetry.attempts);
+        }
         startLocateAfterPermission();
         if(mapView!=null)mapView.setRenderingActive(true);
         if (replayMessage == null && mapFrame != null && mapSubtitle != null) refreshMap();
@@ -248,6 +325,18 @@ public class MapActivity extends Activity {
     protected void onPause() {
         RailwayTrialWorker.pause();
         active = false;
+        // Screen transitions must not leave a costly cumulative scan running
+        // behind Progress/Journeys, nor occupy the single Map lane on return.
+        // Completed per-journey contributions are transactionally cached.
+        if (mapPending != null) {
+            PerformanceDiagnostics.timing("map_cancelled_on_pause",
+                    android.os.SystemClock.elapsedRealtime() - mapStartedAt,
+                    "phase=" + mapLoadStage);
+            mapLoadGeneration++;
+            cancelMapWork();
+            clearProgressivePreview();
+            hideMapLoading();
+        }
         locationRequest.cancel();
         if(locateControl!=null)locateControl.setEnabled(true);
         if(mapView!=null)mapView.setRenderingActive(false);
@@ -354,6 +443,7 @@ public class MapActivity extends Activity {
     protected void onDestroy() {
         mainHandler.removeCallbacks(observeChanges);
         cancelMapWork();
+        clearProgressivePreview();
         hideMapLoading();
         mapLoadGeneration++;
         recapGeneration++;
@@ -485,8 +575,75 @@ public class MapActivity extends Activity {
     private void cancelMapWork() {
         if(mapDeadline!=null)mainHandler.removeCallbacks(mapDeadline);
         if(mapPending!=null){mapPending.cancel(true);mapPending=null;}
+        progressiveMapActive=false;
         loadingMapRevision=Long.MIN_VALUE;
     }
+    private void clearProgressivePreview() {
+        progressiveMapActive = false;
+        if (mapView != null) {
+            mapView.clearProgressiveLocalRoadLayers();
+            if (progressiveSavedCamera != null)
+                mapView.restoreCameraState(progressiveSavedCamera[0],
+                        progressiveSavedCamera[1], progressiveSavedCamera[2]);
+        }
+        progressiveSavedCamera = null;
+    }
+
+    /** Scan-time immutable canonical-edge replacements; no raw journey lines.
+     * Called only from the single serial archive worker at a batch boundary. */
+    private void publishProgressiveChangedRoads(LocalRoadCoverage local, int scanned,
+            int generation, long revision) throws Exception {
+        if (local == null || !progressiveMapActive || local.deltaOverflowed()
+                || progressivePending.get() != 0 || generation != mapLoadGeneration
+                || loadingMapRevision != revision || mapDataRevision() != revision
+                || local.pendingChangedEdges() == 0) return;
+        Runtime runtime = Runtime.getRuntime();
+        long headroom = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
+        if (headroom < 96L * 1024L * 1024L) {
+            mainHandler.post(() -> {
+                if (generation == mapLoadGeneration && progressiveMapActive && mapView != null) {
+                    mapView.clearProgressiveLocalRoadLayers();
+                    progressiveMapActive = false;
+                    PerformanceDiagnostics.timing("map_progressive_disabled", 0,
+                            "reason=heap_headroom");
+                }
+            });
+            return;
+        }
+        if (!MapCoverageBatchGate.canPublish(headroom, Thread.currentThread().isInterrupted(),
+                true, true) || !progressivePending.compareAndSet(0, 1)) return;
+        try {
+            java.util.List<CanonicalPreviewGeometry> changes =
+                    local.drainChangedPreview(32);
+            if (changes.isEmpty()) { progressivePending.decrementAndGet(); return; }
+            int lines = 0;
+            for (CanonicalPreviewGeometry section : changes)
+                lines += section.lineCount();
+            final int projectedLines = lines;
+            final int sectionCount = changes.size();
+            if (!mainHandler.post(() -> {
+                try {
+                    if (!progressiveMapActive || generation != mapLoadGeneration
+                            || loadingMapRevision != revision || mapView == null) return;
+                    mapView.replaceProgressiveLocalRoadSections(changes);
+                    PerformanceDiagnostics.timing("map_progressive_publish", 0,
+                            "processed=" + scanned + " sections=" + sectionCount
+                                    + " lines=" + projectedLines
+                                    + " retained_sections=" + mapView.progressivePreviewSections()
+                                    + " retained_lines=" + mapView.progressivePreviewLines()
+                                    + " estimated_bytes=" + mapView.progressivePreviewEstimatedBytes()
+                                    + " budget_rejections=" + mapView.progressivePreviewRejectedUpdates());
+                } finally { progressivePending.decrementAndGet(); }
+            })) progressivePending.decrementAndGet();
+        } catch (Exception failure) {
+            progressivePending.decrementAndGet();
+            // A disposable preview must never stop authoritative accumulation.
+            PerformanceDiagnostics.timing("map_progressive_disabled", 0,
+                    "reason=preview_projection_error");
+            progressiveMapActive = false;
+        }
+    }
+
     private void showMapRecovery(boolean failed) {
         if(mapRecovery!=null)mapFrame.removeView(mapRecovery);
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER);row.setPadding(dp(12),dp(6),dp(12),dp(6));
@@ -504,14 +661,49 @@ public class MapActivity extends Activity {
         mapPending=null;loadingMapRevision=Long.MIN_VALUE;
     }
     private void cancelMapRefresh() {
-        mapLoadGeneration++;cancelMapWork();mapLoadFailed=false;forceMapReload=false;hideMapLoading();
+        mapLoadGeneration++;cancelMapWork();clearProgressivePreview();mapLoadFailed=false;forceMapReload=false;hideMapLoading();
         mapFilters=displayedFilters;persistMapFilters();mapFilterSummary.setText(mapFilters.summary());
         mapSubtitle.setOnClickListener(null);mapSubtitle.setText("Map refresh cancelled. Previous results retained.");setMapReady(hasDisplayedMap);
         android.util.Log.i("RoadprintsTiming","map_outcome=cancelled total_ms="+(android.os.SystemClock.elapsedRealtime()-mapStartedAt));
     }
-    private void mapFailure(int request,String message) {
+    /** Lightweight live-heap markers, without forcing GC or retaining heap samples.
+     * Compare these with the existing sampled peak to identify the growth stage. */
+    private static void markMapHeap(String stage) {
+        Runtime runtime = Runtime.getRuntime();
+        long allocated = runtime.totalMemory();
+        long used = allocated - runtime.freeMemory();
+        PerformanceDiagnostics.timing("map_heap_stage", 0,
+                "stage=" + stage
+                        + " used_mib=" + used / (1024 * 1024)
+                        + " committed_mib=" + allocated / (1024 * 1024)
+                        + " limit_mib=" + runtime.maxMemory() / (1024 * 1024));
+    }
+
+    private void markMapStage(String stage, long started) {
+        mapLoadStage = stage;
+        mapStageStartedAt = android.os.SystemClock.elapsedRealtime();
+        PerformanceDiagnostics.timing("map_stage", mapStageStartedAt - started,
+                "phase=" + stage + " request=" + mapLoadGeneration);
+    }
+
+    private void mapFailure(int request,String message,Exception error) {
         if(request!=mapLoadGeneration||isFinishing()||isDestroyed())return;
-        mapLoadGeneration++;cancelMapWork();hideMapLoading();mapLoadFailed=true;
+        String origin="";
+        if(error!=null){
+            origin=" exception="+error.getClass().getSimpleName();
+            for(StackTraceElement frame:error.getStackTrace()){
+                if(frame.getClassName().startsWith("com.roadprints.capture.")){
+                    origin+=" at="+frame.getFileName()+"_"+frame.getLineNumber();
+                    break;
+                }
+            }
+        }
+        PerformanceDiagnostics.timing(error==null?"map_timeout_stage":"map_failure_stage",
+                android.os.SystemClock.elapsedRealtime() - mapStageStartedAt,
+                "phase=" + mapLoadStage + " total_ms="
+                        + (android.os.SystemClock.elapsedRealtime() - mapStartedAt)
+                        + " completed=" + scanDeadline.completed() + " build=" + BuildConfig.VERSION_CODE + origin);
+        mapLoadGeneration++;cancelMapWork();clearProgressivePreview();hideMapLoading();mapLoadFailed=true;
         mapSubtitle.setText(message);mapSubtitle.setOnClickListener(v->retryMap());
         setMapReady(false);showMapRecovery(true);
         android.util.Log.i("RoadprintsTiming","map_outcome=failure total_ms="+(android.os.SystemClock.elapsedRealtime()-mapStartedAt));
@@ -571,13 +763,26 @@ public class MapActivity extends Activity {
         final java.time.ZoneId zone = java.time.ZoneId.systemDefault();
         MapRoutes cached = null;
         synchronized (MAP_CACHE_LOCK) {
-            if (selection.isAll() && processMapCacheRevision == revision) cached = processMapCache;
+            if (selection.isAll() && processMapCacheRevision == revision) {
+                cached = processMapCache != null ? processMapCache : displayedMapCache.get();
+            }
             else if (selection.isAll() && processMapCacheRevision != revision) {
                 processMapCache = null;
                 processMapCacheRevision = Long.MIN_VALUE;
             }
         }
         mapStartedAt=android.os.SystemClock.elapsedRealtime();
+        PerformanceDiagnostics.timing("map_cache_identity", 0,
+                "pid=" + android.os.Process.myPid()
+                        + " activity=" + System.identityHashCode(this)
+                        + " displayed=" + hasDisplayedMap
+                        + " revision=" + revision + " displayed_revision=" + displayedMapRevision
+                        + " process_revision=" + processMapCacheRevision
+                        + " reuse=" + (cached != null));
+        mapLoadStage="request";
+        mapStageStartedAt=mapStartedAt;
+        final MapScanDeadline deadline = new MapScanDeadline();
+        scanDeadline = deadline;
         loadingMapRevision = revision;
         if (cached != null) {
             PerformanceDiagnostics.timing("map_navigation", 0, "source=process_snapshot");
@@ -586,19 +791,53 @@ public class MapActivity extends Activity {
         }
         mapLoadFailed=false;
         showMapLoading(hasDisplayedMap);
-        mapDeadline=()->mapFailure(generation,"Loading took too long. Retry or Reset your filters.");
+        progressiveMapActive = !hasDisplayedMap && selection.isAll();
+        progressivePending.set(0);
+        if (progressiveMapActive) {
+            RoutePreviewView preview = mapView;
+            if (preview == null) {
+                preview = RoutePreviewView.overview(this);
+                mapFrame.addView(preview, 0, new FrameLayout.LayoutParams(-1, -1));
+                mapView = preview;
+            }
+            progressiveSavedCamera = preview.cameraState();
+            preview.setFlatRoadMapStyle(true);
+            preview.setOverviewLoading(true);
+            preview.clearProgressiveLocalRoadLayers();
+            preview.restoreCameraState(-3.5d, 54.5d, 5.0d);
+        }
+        mapDeadline = new Runnable() {
+            @Override public void run() {
+                if (generation != mapLoadGeneration || mapDeadline != this || isDestroyed() || isFinishing()) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                long delay = deadline.nextDelay(mapStartedAt, now);
+                PerformanceDiagnostics.timing("map_deadline_check", now - mapStartedAt,
+                        "phase=" + mapLoadStage + " completed=" + deadline.completed()
+                                + " build=" + BuildConfig.VERSION_CODE + " scan_finished=" + deadline.finished() + " extra_ms=" + delay);
+                if (delay > 0) mainHandler.postDelayed(this, delay);
+                else mapFailure(generation, "Loading took too long. Retry or Reset your filters.",null);
+            }
+        };
         mainHandler.postDelayed(mapDeadline,MAP_TIMEOUT_MS);
         final long queuedAt = android.os.SystemClock.elapsedRealtime();mapStartedAt=queuedAt;
+        PerformanceDiagnostics.timing("map_request_queued", 0, "generation=" + generation);
         mapPending=ScreenDataLoader.map(() -> {
+            markMapStage("worker_started", queuedAt);
             long workerStarted = android.os.SystemClock.elapsedRealtime();
             MapRoutes mapRoutes;
             boolean archivePrepared;
             PerformanceDiagnostics.HeapSample heap = new PerformanceDiagnostics.HeapSample();
             try (BetaMeasurement.Operation measurement = BetaMeasurement.operation(this, "map_data_load")) {
                 boolean[] fromArchive = {false};
+                markMapStage("archive_lock_wait", queuedAt);
                 mapRoutes = ScreenDataLoader.prepareArchive(() -> {
+                    markMapStage("archive_lock_acquired", queuedAt);
                     long cacheStarted = android.os.SystemClock.elapsedRealtime();
                     boolean diskCacheEligible = selection.isAll() && !skipDiskMapCache;
+                    if(diskCacheEligible){
+                        MapRoutes ready=PreparedMapCache.read(getCacheDir(),revision);
+                        if(ready!=null && revision==mapDataRevision() && generation==mapLoadGeneration)return ready;
+                    }
                     JSONObject saved = diskCacheEligible
                             ? PersistentScreenCache.read(getApplicationContext(), "map-routes", revision) : null;
                     MapRoutes restored = null;
@@ -611,43 +850,68 @@ public class MapActivity extends Activity {
                                     + " archive_wait_ms=" + (cacheStarted - workerStarted));
                     if (restored != null) return restored;
                     fromArchive[0] = true;
+                    markMapStage("archive_geometry_processing", queuedAt);
                     return mapRouteLoader.load(this, selection, today, zone);
                 });
                 archivePrepared = fromArchive[0];
+                markMapStage("archive_prepared", queuedAt);
                 if (Thread.currentThread().isInterrupted() || generation != mapLoadGeneration) return;
                 android.util.Log.i("RoadprintsTiming", "map_prepare_ms="+measurement.duration());
             } catch (Exception error) {
-                mainHandler.post(() -> mapFailure(generation,"Your roads could not be loaded. Retry or Reset your filters."));
+                mainHandler.post(() -> mapFailure(generation,"Your roads could not be loaded. Retry or Reset your filters.",error));
                 return;
             }
+            if (mapRoutes.localRoadLayer == null) mapRoutes.localRoadLayer = new LocalRoadLayer(mapRoutes.localRoadSegments);
             long currentRevision = mapDataRevision();
             Runtime runtime = Runtime.getRuntime();
             long freeHeadroom = runtime.maxMemory()
                     - (runtime.totalMemory() - runtime.freeMemory());
-            if (selection.isAll() && generation == mapLoadGeneration && currentRevision == revision) {
+            // Reopening the Map must reuse the SAME assembled geometry, even
+            // when memory safeguards deferred some accepted A-road sections.
+            // This is an in-process, explicitly incomplete interactive view,
+            // NOT an authoritative disk snapshot. Do not materialise another
+            // copy of its 44k local-road lines.
+            boolean retainInteractive = mapRoutes.labPending==0 && mapRoutes.footMajorPending==0 && mapRoutes.canRetainInteractiveMap(freeHeadroom);
+            if (retainInteractive && selection.isAll()
+                    && generation == mapLoadGeneration && currentRevision == revision) {
                 synchronized (MAP_CACHE_LOCK) {
                     processMapCache = mapRoutes;
+                    displayedMapCache = new java.lang.ref.WeakReference<>(mapRoutes);
                     processMapCacheRevision = revision;
                 }
             }
+            PerformanceDiagnostics.timing("map_interactive_retention", 0,
+                    "retained=" + retainInteractive
+                            + " degraded=" + mapRoutes.localCoverageResourceDegraded
+                            + " snapshot_points=" + mapRoutes.snapshotPoints()
+                            + " free_headroom_mib=" + (freeHeadroom / (1024 * 1024)));
+            markMapStage("render_path_preparation", queuedAt);
             long pathStarted=android.os.SystemClock.elapsedRealtime();
             PerformanceDiagnostics.ArchiveHeapSample pathHeap = new PerformanceDiagnostics.ArchiveHeapSample();
-            for (java.util.List<JSONArray> lines : java.util.Arrays.asList(mapRoutes.sections,
-                    mapRoutes.motorwaySections, mapRoutes.incompleteMotorwaySections, mapRoutes.coveredMotorwaySections,
-                    mapRoutes.incompleteARoadSections, mapRoutes.coveredARoadSections, mapRoutes.ferrySections)) {
+            for (java.util.List<JSONArray> lines : java.util.Arrays.asList(
+                    mapRoutes.incompleteMotorwaySections, mapRoutes.coveredMotorwaySections,
+                    mapRoutes.incompleteARoadSections, mapRoutes.coveredARoadSections)) {
                 if (freeHeadroom >= 64L * 1024 * 1024) MapRenderGeometry.prepare(lines);
                 else MapRenderGeometry.prepareBounds(lines);
                 pathHeap.sample();
             }
             PerformanceDiagnostics.timing("map_paths_worker",android.os.SystemClock.elapsedRealtime()-pathStarted,
                     "snapshot_points=" + mapRoutes.snapshotPoints() + " " + pathHeap.description());
+            markMapStage("render_queued", queuedAt);
             displayMapRoutes(mapRoutes, generation);
             // Publish usable geometry before optional JSON serialization/fsync. Cache work
             // must not hold the interactive map lane or delay the readiness transition.
             final MapRoutes prepared=mapRoutes;
             PerformanceDiagnostics.timing("map_navigation", android.os.SystemClock.elapsedRealtime()-queuedAt,
                     "source="+(archivePrepared?"archive":"disk_snapshot")+" "+heap.description());
-            if(archivePrepared&&generation==mapLoadGeneration&&selection.isAll()
+            if(archivePrepared && selection.isAll() && PreparedMapCache.eligible(prepared)
+                    && generation==mapLoadGeneration && currentRevision==revision){
+                ScreenDataLoader.cache(()->{
+                    if(generation==mapLoadGeneration && revision==mapDataRevision())
+                        PreparedMapCache.write(getCacheDir(),revision,prepared);
+                });
+            }
+            if(archivePrepared&&prepared.canCacheSnapshot()&&generation==mapLoadGeneration&&selection.isAll()
                     &&prepared.snapshotPoints()<=240000&&freeHeadroom>=96L*1024L*1024L)
                 ScreenDataLoader.cache(()->{
                     Runtime cacheRuntime = Runtime.getRuntime();
@@ -663,26 +927,147 @@ public class MapActivity extends Activity {
         MapRenderGeometry.clearPrepared();
         synchronized (MAP_CACHE_LOCK) {
             processMapCache = null;
+            displayedMapCache.clear();
             processMapCacheRevision = Long.MIN_VALUE;
         }
+    }
+
+    /** Drop extra strong ownership without invalidating geometry a live Map still owns. */
+    static void trimProcessMapCache(int level) {
+        MapRenderGeometry.clearPrepared();
+        synchronized (MAP_CACHE_LOCK) {
+            processMapCache = null;
+            PerformanceDiagnostics.timing("map_cache_trim", 0,
+                    "level=" + level + " live_snapshot=" + (displayedMapCache.get() != null));
+        }
+    }
+
+    /** User-initiated save, no automatic telemetry or archive reread. */
+    private void requestVisibleMapEvidenceExport() {
+        if (mapEvidenceExportBusy || !mapReady || recapVisible
+                || displayedRoutes == null || mapView == null
+                || displayedMapRevision != mapDataRevision()) {
+            android.widget.Toast.makeText(this,
+                    "Open a ready, up-to-date Map before exporting.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        final MapCorridorGeometry.Bounds bounds;
+        final double[] camera;
+        try {
+            bounds = mapView.visibleGeometryWindow();
+            camera = mapView.cameraState();
+        } catch (IllegalArgumentException invalidView) {
+            android.widget.Toast.makeText(this,
+                    "Zoom in to a smaller Map area first.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Save visible Map geometry")
+                .setMessage("Save a private JSON file of the travelled Map lines visible "
+                        + "at this camera position. This includes precise coordinates "
+                        + "from your journeys. It does not change your Map or upload "
+                        + "anything. Dense views may require zooming in.")
+                .setNegativeButton("CANCEL",null)
+                .setPositiveButton("SAVE", (dialog, which) -> {
+                    pendingEvidenceRoutes=displayedRoutes;
+                    pendingEvidenceBounds=bounds;
+                    pendingEvidenceCamera=camera;
+                    pendingEvidenceRevision=displayedMapRevision;
+                    pendingEvidenceFilter=filterKey(displayedFilters);
+                    mapEvidenceExportBusy=true;
+                    try {
+                        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        save.addCategory(Intent.CATEGORY_OPENABLE);
+                        save.setType("application/json");
+                        save.putExtra(Intent.EXTRA_TITLE,
+                                "roadprints-visible-map-evidence.json");
+                        startActivityForResult(save, EXPORT_VISIBLE_MAP_DOCUMENT);
+                    } catch (Exception unavailable) {
+                        clearPendingMapEvidence();
+                        android.widget.Toast.makeText(this,
+                                "No document-saving app available.",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                }).show();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode,int resultCode,Intent data) {
+        super.onActivityResult(requestCode,resultCode,data);
+        if (requestCode != EXPORT_VISIBLE_MAP_DOCUMENT) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null
+                || pendingEvidenceRoutes == null || pendingEvidenceBounds == null) {
+            clearPendingMapEvidence();
+            return;
+        }
+        final android.net.Uri destination = data.getData();
+        final MapRoutes source = pendingEvidenceRoutes;
+        final MapCorridorGeometry.Bounds bounds = pendingEvidenceBounds;
+        final double[] camera = pendingEvidenceCamera;
+        final long revision = pendingEvidenceRevision;
+        final String filter = pendingEvidenceFilter;
+        // Keep the original prepared snapshot, not a later/partially
+        // refreshed Map; reject if the source changed during the file picker.
+        if (source != displayedRoutes || revision != displayedMapRevision) {
+            clearPendingMapEvidence();
+            android.widget.Toast.makeText(this,
+                    "Map changed; reopen Save from the ready Map.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        new Thread(() -> {
+            String error = null;
+            try {
+                JSONObject evidence = MapGeometryEvidenceExport.capture(
+                        source,bounds,camera,revision,filter);
+                try (java.io.OutputStream output =
+                        getContentResolver().openOutputStream(destination, "wt")) {
+                    if (output == null) throw new java.io.IOException("No writable destination");
+                    output.write(evidence.toString()
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    output.flush();
+                }
+            } catch (Exception failure) {
+                error = failure instanceof IllegalArgumentException
+                        ? failure.getMessage() : "Could not save Map evidence.";
+            }
+            final String message = error == null
+                    ? "Visible Map geometry saved. Share only if you choose."
+                    : error;
+            mainHandler.post(() -> {
+                clearPendingMapEvidence();
+                if (!isFinishing() && !isDestroyed())
+                    android.widget.Toast.makeText(this,message,
+                            android.widget.Toast.LENGTH_LONG).show();
+            });
+        },"RoadprintsMapEvidenceExport").start();
+    }
+
+    private void clearPendingMapEvidence() {
+        pendingEvidenceRoutes=null;
+        pendingEvidenceBounds=null;
+        pendingEvidenceCamera=null;
+        pendingEvidenceFilter=null;
+        pendingEvidenceRevision=Long.MIN_VALUE;
+        mapEvidenceExportBusy=false;
     }
 
     private void displayMapRoutes(MapRoutes mapRoutes, int generation) {
         mainHandler.post(() -> {
             if (isFinishing() || isDestroyed() || generation != mapLoadGeneration) return;
             try {
+            markMapStage("render_started", mapStartedAt);
             long renderStarted = android.os.SystemClock.elapsedRealtime();
-            hideMapLoading();
+            // Leave the existing road-fact overlay in place until final layers
+            // and camera have been installed on the Map.
             mapSubtitle.setOnClickListener(null);
-            mapSubtitle.setText(mapRoutes.sections.isEmpty()
-                    && mapRoutes.ferrySections.isEmpty()
-                    && mapRoutes.motorwaySections.isEmpty()
-                    && mapRoutes.incompleteMotorwaySections.isEmpty()
-                    ? (mapFilters.isAll() ? "Recorded journeys will appear here." : "No mapped journeys match these filters. Try another selection or Reset.")
-                    : String.format(java.util.Locale.UK, "%,d recorded journeys shown%s",
-                            mapRoutes.matchedJourneys,
-                            mapRoutes.simplified ? " · map simplified for performance." : "."));
-            double[] camera = mapView == null ? null : mapView.cameraState();
+            mapSubtitle.setText(overviewCoverageMessage(mapRoutes, mapFilters.isAll()));
+            // The temporary UK framing must never override a saved camera or
+            // the existing initial fit-to-coverage behaviour on readiness.
+            double[] camera = progressiveSavedCamera != null ? null
+                    : mapView == null ? null : mapView.cameraState();
             RoutePreviewView map = mapView;
             if (map == null) {
                 map = RoutePreviewView.overview(this);
@@ -690,20 +1075,50 @@ public class MapActivity extends Activity {
             }
             map.beginOverviewUpdate();
             map.setOverviewLoading(false);
+            // Canonical road coverage remains network-only here; the separate
+            // ferry overlay restores historic recorded travel display without
+            // letting legacy matched roads mask failed cumulative aggregation.
             map.setRouteData(null, mapRoutes.sections);
+            map.setContinuations(mapRoutes.continuations, (lat, lon, ids) ->
+                    loadInternationalRoadSummary(lat, lon, ids, false));
             map.setFerrySegments(mapRoutes.ferrySections);
+            map.setLocalRoadLayer(mapRoutes.localRoadLayer);
             map.setFlatRoadMapStyle(true);
-            map.setMotorwaySegments(mapRoutes.motorwaySections);
+            // Covered/uncovered motorway and A-road reference layers remain unchanged.
+            map.setMotorwaySegments(java.util.Collections.emptyList());
             map.setMotorwayCoverageSegments(mapRoutes.incompleteMotorwaySections,
                     mapRoutes.coveredMotorwaySections);
             map.setARoadCoverageSegments(mapRoutes.incompleteARoadSections,
                     mapRoutes.coveredARoadSections);
+            map.setARoadBuffers(mapRoutes.extraRemaining, mapRoutes.extraCovered);
+            PerformanceDiagnostics.timing("map_network_layers", 0,
+                    "covered_motorways=" + mapRoutes.coveredMotorwaySections.size()
+                            + " uncovered_motorways=" + mapRoutes.incompleteMotorwaySections.size()
+                            + " covered_a_roads=" + mapRoutes.coveredARoadSections.size()
+                            + " uncovered_a_roads=" + mapRoutes.incompleteARoadSections.size()
+                            + " extra_a_covered=" + mapRoutes.extraCovered.sections
+                        + " extra_a_remaining=" + mapRoutes.extraRemaining.sections
+                        + " extra_a_edges=" + (mapRoutes.extraCovered.edges() + mapRoutes.extraRemaining.edges())
+                        + " extra_a_covered_held=" + mapRoutes.extraCovered.held
+                        + " extra_a_remaining_held=" + mapRoutes.extraRemaining.held
+                        + " extra_a_covered_edges=" + mapRoutes.extraCovered.edges()
+                        + " extra_a_remaining_edges=" + mapRoutes.extraRemaining.edges()
+                        + " extra_a_bytes=" + (mapRoutes.extraCovered.coordinateBytes() + mapRoutes.extraRemaining.coordinateBytes())
+                        + " extra_a_held=" + (mapRoutes.extraCovered.held + mapRoutes.extraRemaining.held)
+                        + " cumulative_minor=" + mapRoutes.localRoadLines.size()
+                            + " international_lines=" + mapRoutes.sections.size()
+                            + " ferry_lines=" + mapRoutes.ferrySections.size()
+                            + " ferry_points=" + mapRoutes.ferryPoints);
             mapView=map;
             applyCollectionLayer();
             roadPercentages = new HashMap<>(mapRoutes.roadPercentages);
             incompleteRoadSegments = new ArrayList<>(mapRoutes.incompleteRoadSegments);
-            map.setMapRoadTapListener((latitude, longitude) ->
-                    loadRoadSummaryAt(latitude, longitude));
+            displayedCorridorSections = mapRoutes.sections;
+            displayedCorridorContributors = mapRoutes.corridorContributorIds;
+            displayedFootResidualIndices = mapRoutes.footResidualIndices;
+            map.setMapRoadTapListener(this::loadOverviewRoadSummary);
+            map.setLocalRoadTapListener((line, fraction) ->
+                    loadLocalRoadSummary(line, fraction));
             map.setContentDescription("Interactive OpenStreetMap. Pinch to zoom and drag to move.");
             map.endOverviewUpdate(camera==null&&!hasSavedCamera);
             if (camera != null) map.restoreCameraState(camera[0], camera[1], camera[2]);
@@ -712,10 +1127,16 @@ public class MapActivity extends Activity {
                 hasSavedCamera = false;
             }
             mapView = map;
+            displayedRoutes = mapRoutes;
+            progressiveMapActive = false;
+            progressiveSavedCamera = null;
             displayedMapRevision = loadingMapRevision == Long.MIN_VALUE ? mapDataRevision() : loadingMapRevision;
             displayedFilters=mapFilters;hasDisplayedMap=true;mapLoadFailed=false;skipDiskMapCache=false;forceMapReload=false;
             completeMapWork();
-            setMapReady(true);navigation.frame(mapView,"first_map","sections="+mapRoutes.sections.size());navigation.frame(mapView,"ready","sections="+mapRoutes.sections.size());
+            markMapStage("ready", mapStartedAt);
+            setMapReady(true);
+            hideMapLoading();
+            navigation.frame(mapView,"first_map","sections="+mapRoutes.sections.size());navigation.frame(mapView,"ready","sections="+mapRoutes.sections.size());
             android.util.Log.i("RoadprintsTiming","map_outcome=ready total_ms="+(android.os.SystemClock.elapsedRealtime()-mapStartedAt)+" selection="+filterKey(mapFilters));
             PerformanceDiagnostics.timing("map_render",android.os.SystemClock.elapsedRealtime()-renderStarted,"");
             PerformanceDiagnostics.timing("map_total",android.os.SystemClock.elapsedRealtime()-mapStartedAt,"");
@@ -725,7 +1146,7 @@ public class MapActivity extends Activity {
                 getIntent().removeExtra("replay_journey_id");
                 startReplay(new HashSet<>(java.util.Collections.singleton(replay)));
             }
-            }catch(Exception error){if(mapView!=null)mapView.endOverviewUpdate(false);mapFailure(generation,"Map display failed. Retry or Reset your filters.");}
+            }catch(Exception error){if(mapView!=null)mapView.endOverviewUpdate(false);mapFailure(generation,"Map display failed. Retry or Reset your filters.",error);}
         });
     }
     private void refreshSettlementMap(int generation, String code, String name,
@@ -898,8 +1319,107 @@ public class MapActivity extends Activity {
         return inside;
     }
 
+    private static final long MAP_SNAPSHOT_REVISION = 3_100L + BuildConfig.VERSION_CODE
+            + Integer.toUnsignedLong(RoadReference.ALGORITHM.hashCode());
+
+    private record DeferredOverseasContribution(java.io.File source, String token, String journeyId) {}
+
+    private record DeferredFootContribution(java.io.File source, String token, String journeyId,
+            Map<LocalRoadNetwork.Edge, List<LocalRoadNetwork.Interval>> spans) {}
+
+    // Build 313 persisted truncated worldwide projections without the accepted
+    // prefix retained by the corrected extractor. Only migrate those affected
+    // rows, preserving valid cached UK exclusions and complete worldwide rows.
+    private static final int OVERSEAS_PROJECTION_VERSION = 3;
+
+    private JSONObject overseasRows(JSONObject raw, OverseasMatchedGeometry.ReferenceProximity reference)
+            throws Exception {
+        List<JSONArray> corrected = matchedSegments(raw);
+        boolean[] truncated = {false};
+        List<JSONArray> prefix = OverseasMatchedGeometry.unsupportedFragments(
+                corrected, 48, 350, reference, truncated);
+        JSONArray rows = new JSONArray();
+        for (JSONArray line : prefix) {
+            JSONArray simplified = projectMapRoute(line, 120);
+            if (simplified != null) rows.put(new JSONObject().put("points", simplified)
+                    .put("original", line.length()));
+        }
+        JSONObject result = new JSONObject().put("rows", rows).put("truncated", truncated[0]);
+        JSONObject edits = raw.optJSONObject("journey_corrections");
+        if (truncated[0] && (edits == null || edits.length() == 0)) {
+            // Never extend a manually edited journey beyond its existing presentation.
+            try {
+                OverseasContinuation.encode(result, corrected, prefix, reference);
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
+            } catch (Exception unavailable) {
+                // Keep the original prefix and explicit hold if a later lookup fails.
+            }
+        }
+        return result;
+    }
+
+    static JSONObject acceptedOverseasProjection(CompactJourneyCache cache, java.io.File source,
+            CompactJourneyCache.Reader projector, boolean includeEmpty) throws Exception {
+        java.util.function.Predicate<JSONArray> wanted = index -> includeEmpty || index.optInt(0, 1) != 0;
+        java.util.function.Function<JSONObject, JSONArray> indexer = value ->
+                new JSONArray().put(value.optBoolean("truncated", false)
+                        || value.optJSONArray("rows") == null
+                        || value.optJSONArray("rows").length() > 0 ? 1 : 0);
+        CompactJourneyCache.Reader versioned = file -> {
+            JSONObject projected = projector.read(file);
+            if (projected != null) projected.put("projectionVersion", OVERSEAS_PROJECTION_VERSION);
+            return projected;
+        };
+        JSONObject row = cache.get(source, versioned, wanted, indexer);
+        if (row != null && row.optBoolean("truncated", false)
+                && row.optInt("projectionVersion", 0) < OVERSEAS_PROJECTION_VERSION) {
+            // A legacy row may still have usable fragments before its cutoff.
+            // Keep those visible if the replacement cannot be computed yet.
+            String token = JourneyStore.fileToken(source);
+            JSONObject refreshed;
+            try {
+                refreshed = versioned.read(source);
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
+            } catch (Exception unavailable) {
+                return row;
+            }
+            if (!token.equals(JourneyStore.fileToken(source))) return null;
+            if (refreshed == null) return row;
+            cache.invalidate(source);
+            row = cache.get(source, file -> token.equals(JourneyStore.fileToken(file))
+                    ? refreshed : null, wanted, indexer);
+        }
+        return row;
+    }
+
+    private static JSONObject acceptedFootProjection(CompactJourneyCache cache,
+            ARoadProgressCalculator calculator, java.io.File source, String expectedToken,
+            Map<LocalRoadNetwork.Edge, List<LocalRoadNetwork.Interval>> spans) throws Exception {
+        if (!expectedToken.equals(JourneyStore.fileToken(source))) return null;
+        CompactJourneyCache.Reader project = file -> {
+            Runtime runtime = Runtime.getRuntime();
+            long available = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
+            if(!expectedToken.equals(JourneyStore.fileToken(file)))return null;
+            if(available>=40L*1024*1024)return calculator.acceptedFootContribution(spans);
+            calculator.releaseWorkingSet();
+            if(available<12L*1024*1024)return null;
+            calculator.compactFoot=true;
+            calculator.compactFootBatches++;
+            try{return calculator.acceptedFootContribution(spans);}
+            finally{calculator.compactFoot=false;calculator.releaseWorkingSet();}
+        };
+        JSONObject row = cache.get(source, project);
+        if (row != null && !calculator.accepts(row.getJSONArray("rows"))) {
+            cache.invalidate(source);
+            row = cache.get(source, project);
+        }
+        return row;
+    }
+
     private long mapDataRevision() {
-        long revision = 31L * JourneyStore.geometryRevision(getApplicationContext()) + 201L;
+        long revision = 31L * JourneyStore.mapRevision(getApplicationContext()) + MAP_SNAPSHOT_REVISION;
         // Relative date selections must refresh at local midnight even without a new journey.
         String preset = mapFilters.date.preset;
         if (!getIntent().hasExtra("settlement_code") && ("today".equals(preset)
@@ -910,34 +1430,143 @@ public class MapActivity extends Activity {
     }
 
     private MapRoutes readMapRoutes(JourneyFilters selection, java.time.LocalDate today, java.time.ZoneId zone) throws Exception {
+        final MapScanDeadline progress = scanDeadline;
         MapRoutes output = new MapRoutes();
         long initialiseStarted=System.nanoTime();
+        long motorwayStarted = android.os.SystemClock.elapsedRealtime();
+        markMapStage("motorway_reference_initialising", mapStartedAt);
         MotorwayProgressCalculator motorwayCalculator =
                 new MotorwayProgressCalculator(getApplicationContext());
-        ARoadProgressCalculator aRoadCalculator = new ARoadProgressCalculator(getApplicationContext(), false);
+        PerformanceDiagnostics.timing("map_motorway_reference_init",
+                android.os.SystemClock.elapsedRealtime() - motorwayStarted, "");
+        long aRoadStarted = android.os.SystemClock.elapsedRealtime();
+        markMapStage("a_road_reference_initialising", mapStartedAt);
+        ARoadProgressCalculator aRoadCalculator =
+                new ARoadProgressCalculator(getApplicationContext(), false);
+        PerformanceDiagnostics.timing("map_a_road_reference_init",
+                android.os.SystemClock.elapsedRealtime() - aRoadStarted, "");
+        markMapStage("journey_records_initialising", mapStartedAt);
         PerformanceDiagnostics.timing("map_reference_init",(System.nanoTime()-initialiseStarted)/1_000_000,"");
         long evidenceStarted=System.nanoTime();
         long[] work=new long[3];int[] counts=new int[6];int[] unprocessedModes=new int[4];
+        // Aggregated, non-location diagnostics reveal which travel modes have accepted A-road features.
+        int[] modeAccepted = new int[3], modeWithARoad = new int[3], modeWithLocal = new int[3];
+        int[] acceptedFootCanonicalA = {0}, deferredFootCanonicalA = {0};
+        final List<DeferredFootContribution> deferredFoot = new ArrayList<>();
+        final int[] pendingFootIntervals = {0};
+        final int[] retriedFootSections = {0};
+        final int[] overseasHolds = new int[4]; // projection, continuation, display, exception
+        final int[] overseasCounts = new int[5]; // scanned, cached, matched, lines, held
+        final int[] overseasPoints = {0};
+        final int[] overseasExcludedCount = {0};
+        final List<DeferredOverseasContribution> deferredOverseas = new ArrayList<>();
+        final int[] overseasRetry = new int[3]; // attempted, recovered, still held
+        final int[] footFallbackCounts = new int[3]; // lines, points, held
+        final Map<String, Integer> corridorDisplayIndices = new HashMap<>();
         PerformanceDiagnostics.ArchiveHeapSample heap = new PerformanceDiagnostics.ArchiveHeapSample();
-        try(MapJourneyStore records=new MapJourneyStore(getApplicationContext())) {
+        final MapGcDiagnostics mapGc = new MapGcDiagnostics();
+        long localRoadNanos[] = {0};
+        try (R511Map lab = new R511Map(getApplicationContext());
+             MapJourneyStore records = new MapJourneyStore(getApplicationContext());
+             LocalRoadCoverage local = LocalRoadCoverage.open(getApplicationContext());
+             CompactJourneyCache overseasCache = new CompactJourneyCache(getApplicationContext(), "map-overseas-v1");
+             FootReferenceResidual footLinks = new FootReferenceResidual(getApplicationContext(), local==null ? "none" : local.referenceVersion());
+             CompactJourneyCache footMajorCache = new CompactJourneyCache(getApplicationContext(), "map-foot-major-v1")) {
+        final Map<String, String> overseasExcluded = overseasCache.excludedSources(
+                index -> index.optInt(0, 1) != 0);
+        output.localReferenceAvailable = local != null;
+        if(local!=null && selection.isAll())local.audit=new RecoveryAudit(getApplicationContext());
+        // Track only on actual first-use cold reconstruction; no extra index
+        // or immutable snapshots on already-retained Map navigation.
+        if (local != null && progressiveMapActive) local.enableIncrementalTracking();
+        final int scanPreviewGeneration = mapLoadGeneration;
+        final long scanPreviewRevision = loadingMapRevision;
+        markMapStage("journey_records_scanning", mapStartedAt);
+        final long archiveScanStarted = android.os.SystemClock.elapsedRealtime();
+        final long[] lastProgressAt = {archiveScanStarted};
+        // Stage A2.1: record-count/time boundaries without holding any additional
+        // journey objects. Publishing geometry is deliberately deferred until
+        // the canonical network layer can accept immutable deltas safely.
+        final MapCoverageBatchGate batchGate = new MapCoverageBatchGate(archiveScanStarted);
+        mapGc.checkpoint("scan_start", 0, 0, local == null ? 0 : local.pendingChangedEdges());
         records.forEach(() -> isDestroyed() || Thread.currentThread().isInterrupted(), record -> {
             JSONObject journey=record.header;
-            if (++counts[0] % 25 == 0) heap.sample();
+            ++counts[0];
+            long boundaryAt = android.os.SystemClock.elapsedRealtime();
+            if (batchGate.record(boundaryAt)) {
+                int batchRecords = batchGate.finishBoundary(boundaryAt);
+                Runtime batchRuntime = Runtime.getRuntime();
+                long freeHeadroom = batchRuntime.maxMemory()
+                        - (batchRuntime.totalMemory() - batchRuntime.freeMemory());
+                PerformanceDiagnostics.timing("map_batch_boundary", 0,
+                        "batch_records=" + batchRecords
+                                + " processed=" + batchGate.scanned()
+                                + " batch_number=" + batchGate.boundaries()
+                                + " free_headroom_mib=" + freeHeadroom / (1024 * 1024)
+                                + " phase=scan");
+                publishProgressiveChangedRoads(local, counts[0] - 1,
+                        scanPreviewGeneration, scanPreviewRevision);
+            }
+            // Entering record N proves N-1 returned, including filtered records.
+            progress.record(counts[0] - 1, android.os.SystemClock.elapsedRealtime(), false);
+            // Report bounded progress without persisting IDs, route coordinates or
+            // titles. Detect a single expensive journey without treating it as
+            // evidence of faulty matching.
+            long progressAt = android.os.SystemClock.elapsedRealtime();
+            if (counts[0] == 1 || counts[0] % 100 == 0
+                    || progressAt - lastProgressAt[0] >= 10_000) {
+                PerformanceDiagnostics.timing("map_archive_progress",
+                        progressAt - archiveScanStarted,
+                        "processed=" + counts[0] + " local_calculated=" + (local == null ? 0 : local.calculated)
+                                + " local_reused=" + (local == null ? 0 : local.reused)
+                                + " local_held=" + (local == null ? 0 : local.held)
+                                + (local == null ? "" : local.cacheDiagnostics()));
+                if (progressAt - archiveScanStarted >= 10_000 && progress.completed() > 0) {
+                    mainHandler.post(() -> {
+                        if (scanDeadline == progress && scanPreviewGeneration == mapLoadGeneration
+                                && loadingCard != null && !progress.finished())
+                            mapSubtitle.setText("Preparing map · " + progress.completed() + " journeys checked");
+                    });
+                }
+                lastProgressAt[0] = progressAt;
+            }
+            if (counts[0] % 25 == 0) heap.sample();
+            if (counts[0] % 250 == 0)
+                mapGc.checkpoint("scan", counts[0], 0,
+                        local == null ? 0 : local.pendingChangedEdges());
             long filterStarted=System.nanoTime();
             boolean selected=selection.matches(journey,today,zone);
             work[0]+=System.nanoTime()-filterStarted;
             if(!selected){counts[1]++;return;}
-            if("ferry".equals(journey.optString("mode"))) {
-                JSONObject prepared=record.prepared(this::prepareFerryRecord);
-                if(!prepared.has("ferries"))prepared=record.rebuild(this::prepareFerryRecord);
-                JSONArray ferries=prepared.getJSONArray("ferries");
-                for(int i=0;i<ferries.length()&&output.ferryPoints<20000&&output.ferrySections.size()<MAX_MAP_ROUTES;i++) {
-                    JSONArray line=ferries.getJSONObject(i).getJSONArray("points");
-                    if(output.ferryPoints+line.length()>20000){output.simplified=true;break;}
-                    output.ferrySections.add(line);output.ferryPoints+=line.length();
+            // Restore the original, separate ferry overlay. Ferries remain
+            // excluded from road/foot/cycle attribution and NCN completion.
+            // Read only this ferry's recorded geometry, not full archive payloads
+            // for road journeys or a new geometry/matching system.
+            if ("ferry".equalsIgnoreCase(journey.optString("mode"))) {
+                int remaining = 20_000 - output.ferryPoints;
+                if (remaining < 2 || output.ferrySections.size() >= MAX_MAP_ROUTES) {
+                    output.simplified = true;
+                    counts[4]++;
+                    return;
                 }
-                if(ferries.length()>0){output.matchedJourneys++;counts[5]++;}else counts[4]++;
-                return; // Display only: never enter road coverage preparation or attribution.
+                JSONArray ferries = prepareFerryRecord(journey).optJSONArray("ferries");
+                int added = 0;
+                if (ferries != null) for (int i = 0; i < ferries.length()
+                        && output.ferrySections.size() < MAX_MAP_ROUTES; i++) {
+                    JSONObject preparedFerry = ferries.optJSONObject(i);
+                    JSONArray line = preparedFerry == null ? null : preparedFerry.optJSONArray("points");
+                    if (line == null || line.length() < 2) continue;
+                    if (line.length() > 20_000 - output.ferryPoints) {
+                        output.simplified = true;
+                        break;
+                    }
+                    output.ferrySections.add(line);
+                    output.ferryPoints += line.length();
+                    added++;
+                }
+                if (added > 0) { output.matchedJourneys++; counts[5]++; }
+                else counts[4]++;
+                return;
             }
             if (!"complete".equals(journey.optString("processing_status", ""))) {
                 counts[2]++;
@@ -949,16 +1578,15 @@ public class MapActivity extends Activity {
                 return;
             }
             String mode=journey.optString("mode","").trim().toLowerCase(java.util.Locale.ROOT);
-            if(!JourneyFilters.isRoadMode(mode)&&!JourneyFilters.isFootMode(mode)&&!MatchingCoordinator.isCycle(mode)){counts[3]++;return;}
+            if (!OverviewJourneyScope.contributesCorridorCoverage(mode)) { counts[3]++; return; }
             MapJourneyStore.Factory factory=raw->{
                 long start=System.nanoTime();
                 JSONObject prepared=new JSONObject().put("motorway",motorwayCalculator.contribution(raw))
                         .put("a_road",aRoadCalculator.contribution(raw));
                 work[1]+=System.nanoTime()-start;
-                start=System.nanoTime();
-                prepared.put("roads",preparedLines(matchedSegments(raw)))
-                        .put("motorways",preparedLines(motorwaySegments(raw)));
-                work[2]+=System.nanoTime()-start;
+                // Legacy per-journey polyline geometry is never needed for
+                // network-only overview rendering; the contribution reader
+                // independently uses the accepted saved route.
                 return prepared;
             };
             JSONObject prepared=record.prepared(factory);
@@ -970,15 +1598,391 @@ public class MapActivity extends Activity {
             }
             motorwayCalculator.addContribution(journey.optString("journey_id"),prepared.getJSONArray("motorway"));
             aRoadCalculator.addContribution(journey.optString("journey_id"),prepared.getJSONArray("a_road"));
+            int roadModeIndex = JourneyFilters.isFootMode(mode) ? 1 :
+                    MatchingCoordinator.isCycle(mode) ? 2 : 0;
+            modeAccepted[roadModeIndex]++;
+            if (prepared.getJSONArray("a_road").length() > 0) modeWithARoad[roadModeIndex]++;
             work[1]+=System.nanoTime()-coverageStarted;
-            long geometryStarted=System.nanoTime();
-            JSONArray matched=prepared.getJSONArray("roads"),motorways=prepared.getJSONArray("motorways");
-            if(matched.length()==0&&motorways.length()==0){counts[4]++;return;}
-            appendPreparedLines(output,matched,false);
-            appendPreparedLines(output,motorways,true);
+            // A successful saved match is accepted for cumulative attribution.
+            // Do not restore individual black journey traces when attribution
+            // is unavailable: absence of a canonical line must remain visible.
+            boolean eligibleRoadTravel = AcceptedRoadRoute.eligibleMode(mode);
+            if (local == null && eligibleRoadTravel) output.localCoverageDegraded = true;
+            if (local != null && eligibleRoadTravel) {
+                RoadReference.Statistics referenceBefore = local.referenceStatistics();
+                int heldBefore = local.held;
+                long started = System.nanoTime();
+                LocalRoadCoverage.Prepared coverage = local.contribution(record,null,journey.optString("journey_id"));
+                long contributionElapsed = (System.nanoTime() - started) / 1_000_000L;
+                if (contributionElapsed >= 1500 || local.held > heldBefore) {
+                    RoadReference.Statistics referenceAfter = local.referenceStatistics();
+                    PerformanceDiagnostics.timing("map_slow_contribution", contributionElapsed,
+                            "processed=" + counts[0] + " mode=" + (roadModeIndex == 1 ? "foot" : roadModeIndex == 2 ? "cycle" : "road")
+                                    + " held=" + local.held
+                                    + " newly_held=" + (local.held - heldBefore)
+                                    + (local.held > heldBefore ? " held_reasons=" + local.failureBreakdown() : "")
+                                    + " tile_decodes=" + (referenceAfter.decodes() - referenceBefore.decodes())
+                                    + " tile_hits=" + (referenceAfter.hits() - referenceBefore.hits())
+                                    + " nearby_queries=" + (referenceAfter.queries() - referenceBefore.queries())
+                                    + " candidate_edges=" + (referenceAfter.candidates() - referenceBefore.candidates()));
+                }
+                String journeyId = journey.optString("journey_id");
+                if (coverage != null && !journeyId.isEmpty()) {
+                    boolean represented = roadModeIndex==1 && lab.accept(journeyId,record.source,record.token,coverage);
+                    if(!represented && roadModeIndex==1 && !coverage.majorSpans().isEmpty())
+                        footLinks.prepare(record.source,record.token,journeyId,coverage,true);
+                    local.add(journeyId, coverage.spans());
+                    if (!coverage.spans().isEmpty()) modeWithLocal[roadModeIndex]++;
+                    // Residual matched walking/running segments too far from
+                    // any UK reference edge may be displayed, not credited.
+                    // Both this and canonical coverage originate in the same
+                    // owner-corrected accepted projection and source-token cache.
+                    if (!represented && roadModeIndex == 1 && coverage.residual() != null) {
+                        JSONArray candidates = coverage.residual();
+                        for (int i = 0; i < candidates.length(); i++) {
+                            JSONArray points = candidates.optJSONArray(i);
+                            if (points == null || points.length() < 2) continue;
+                            JSONArray footPreparedLine = projectMapRoute(points, 120);
+                            if (footPreparedLine == null || footPreparedLine.length() < 2) continue;
+                            MatchedCorridorAccumulator.Result add = MatchedCorridorAccumulator.add(
+                                    footPreparedLine, journeyId, true,
+                                    output.sections, output.corridorContributorIds,
+                                    output.footResidualIndices, corridorDisplayIndices,
+                                    500, 4_000, footFallbackCounts[0], footFallbackCounts[1]);
+                            if (add == MatchedCorridorAccumulator.Result.HELD) {
+                                footFallbackCounts[2]++;
+                                output.footFallbackIncomplete = true;
+                                break;
+                            }
+                            if (add == MatchedCorridorAccumulator.Result.ADDED) {
+                                output.retainedPoints += footPreparedLine.length();
+                                footFallbackCounts[0]++;
+                                footFallbackCounts[1] += footPreparedLine.length();
+                            }
+                        }
+                    }
+                    // Merge only exact accepted OSM-identified walking intervals
+                    // through the existing A-road coverage ledger. Never draw
+                    // an overlapping second polyline for these sections.
+                    if (roadModeIndex == 1 && !coverage.majorSpans().isEmpty()) {
+                        JSONObject footRow = acceptedFootProjection(footMajorCache, aRoadCalculator,
+                                record.source, record.token, coverage.majorSpans());
+                        if (footRow == null) {
+                            deferredFootCanonicalA[0] += coverage.majorSpans().size();
+                            int intervals = 0;
+                            for (var values : coverage.majorSpans().values()) intervals += values.size();
+                            if (pendingFootIntervals[0] + intervals <= 4096) {
+                                deferredFoot.add(new DeferredFootContribution(record.source, record.token,
+                                        journeyId, coverage.majorSpans()));
+                                pendingFootIntervals[0] += intervals;
+                            } else {
+                                deferredFoot.add(new DeferredFootContribution(record.source,record.token,journeyId,null));
+                            }
+                        } else {
+                            aRoadCalculator.addContribution(journeyId, footRow.getJSONArray("rows"));
+                            acceptedFootCanonicalA[0] += footRow.getInt("sections");
+                        }
+                    }
+                }
+                localRoadNanos[0] += System.nanoTime() - started;
+            }
+            // Historical matched journey geometry lives in the same archive.
+            // Reuse the existing, source-token invalidated compact cache.
+            // UK-indexed tiles remain exclusive to canonical coverage; a tile-
+            // absent accepted leg is eligible for bounded overseas presentation.
+            boolean knownUkOnly = record.token.equals(overseasExcluded.get(record.source.getName()));
+            if (knownUkOnly) overseasExcludedCount[0]++;
+            if (local != null && journey.optBoolean("_has_stored_match", false) && !knownUkOnly) {
+                overseasCounts[0]++;
+                    try {
+                        int hitsBefore = overseasCache.hits;
+                        boolean[] projectionHeld = {false};
+                        JSONObject projection = acceptedOverseasProjection(overseasCache, record.source, file -> {
+                            long available = Runtime.getRuntime().maxMemory()
+                                    - (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
+                            // Cached empty UK rows and bounded worldwide rows are reusable
+                            // even when a new full-journey decode would be unsafe.
+                            if (available < 48L * 1024L * 1024L) {
+                                projectionHeld[0] = true;
+                                return null;
+                            }
+                            JSONObject raw = record.raw();
+                            // Some legacy map-v1 projections stored major-road
+                            // summaries without the accepted route GeoJSON.
+                            // Use the original archive only for those rows;
+                            // never treat an empty disposable cache as missing
+                            // authoritative journey geometry.
+                            if (matchedSegments(raw).isEmpty()
+                                    && record.header.optBoolean("_has_stored_match", false))
+                                raw = JourneyStore.mapEvidence(getApplicationContext(), file, true);
+                            return overseasRows(raw, local::hasUkReferenceTile);
+                        }, false);
+                        if (projectionHeld[0]) {
+                            deferredOverseas.add(new DeferredOverseasContribution(
+                                    record.source, record.token, journey.optString("journey_id")));
+                            if (projection == null) { overseasCounts[4]++; overseasHolds[0]++; }
+                            output.internationalCoverageIncomplete = true;
+                        }
+                        if (overseasCache.hits > hitsBefore) overseasCounts[1]++;
+                        JSONArray rows = projection == null ? null : projection.optJSONArray("rows");
+                        if (projection != null && !output.acceptContinuation(projection, journey.optString("journey_id"))) {
+                            { overseasCounts[4]++; overseasHolds[1]++; }
+                            output.internationalCoverageIncomplete = true;
+                        }
+                        if (rows != null && rows.length() > 0) {
+                            overseasCounts[2]++;
+                            for (int i = 0; i < rows.length(); i++) {
+                                JSONObject item = rows.optJSONObject(i);
+                                JSONArray points = item == null ? null : item.optJSONArray("points");
+                                if (points == null || points.length() < 2) continue;
+                                // The same accepted corridor ledger also receives
+                                // unmatched UK walking lines. Mode or geography
+                                // must not create a second physical display stroke.
+                                MatchedCorridorAccumulator.Result add = MatchedCorridorAccumulator.add(
+                                        points, journey.optString("journey_id"), false,
+                                        output.sections, output.corridorContributorIds,
+                                        output.footResidualIndices, corridorDisplayIndices,
+                                        500, 6_000, overseasCounts[3], overseasPoints[0]);
+                                if (add == MatchedCorridorAccumulator.Result.HELD) {
+                                    { overseasCounts[4]++; overseasHolds[2]++; }
+                                    output.internationalCoverageIncomplete = true;
+                                    break;
+                                }
+                                if (add == MatchedCorridorAccumulator.Result.ADDED) {
+                                    output.retainedPoints += points.length();
+                                    overseasPoints[0] += points.length();
+                                    overseasCounts[3]++;
+                                }
+                            }
+                        }
+                    } catch (java.util.concurrent.CancellationException cancelled) {
+                        throw cancelled;
+                    } catch (Exception unsafe) {
+                        { overseasCounts[4]++; overseasHolds[3]++; }
+                        output.internationalCoverageIncomplete = true;
+                    }
+            }
             output.matchedJourneys++;counts[5]++;
-            work[2]+=System.nanoTime()-geometryStarted;
         });
+        progress.record(counts[0], android.os.SystemClock.elapsedRealtime(), true);
+        markMapStage("archive_finalising", mapStartedAt);
+        mainHandler.post(() -> {
+            if (progress == scanDeadline && scanPreviewGeneration == mapLoadGeneration && loadingCard != null)
+                mapSubtitle.setText("Preparing map layers…");
+        });
+        if (batchGate.hasPending()) {
+            int tailRecords = batchGate.finishBoundary(android.os.SystemClock.elapsedRealtime());
+            PerformanceDiagnostics.timing("map_batch_boundary", 0,
+                    "batch_records=" + tailRecords + " processed=" + batchGate.scanned()
+                            + " batch_number=" + batchGate.boundaries() + " phase=scan_tail");
+        }
+        publishProgressiveChangedRoads(local, counts[0],
+                scanPreviewGeneration, scanPreviewRevision);
+        // Bounded second chance for uncached accepted overseas fragments that
+        // could not be decoded during a high-pressure archive scan. The scan
+        // has released its per-row transient objects; retry before final
+        // canonical layer assembly pushes the heap back towards its limit.
+        for (DeferredOverseasContribution candidate : deferredOverseas) {
+            long available = Runtime.getRuntime().maxMemory()
+                    - (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
+            if (available < 64L * 1024L * 1024L) break;
+            if (!candidate.token().equals(JourneyStore.fileToken(candidate.source()))) continue;
+            overseasRetry[0]++;
+            try {
+                JSONObject projection = acceptedOverseasProjection(overseasCache, candidate.source(), file -> {
+                    if (!candidate.token().equals(JourneyStore.fileToken(file))) return null;
+                    JSONObject raw = JourneyStore.mapEvidence(getApplicationContext(), file, true);
+                    return overseasRows(raw, local::hasUkReferenceTile);
+                }, true);
+                if (projection == null) continue;
+                JSONArray rows = projection.optJSONArray("rows");
+                if (rows == null) continue;
+                boolean addedOrReused = true;
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject item = rows.optJSONObject(i);
+                    JSONArray points = item == null ? null : item.optJSONArray("points");
+                    if (points == null || points.length() < 2) continue;
+                    MatchedCorridorAccumulator.Result add = MatchedCorridorAccumulator.add(
+                            points, candidate.journeyId(), false,
+                            output.sections, output.corridorContributorIds,
+                            output.footResidualIndices, corridorDisplayIndices,
+                            500, 6_000, overseasCounts[3], overseasPoints[0]);
+                    if (add == MatchedCorridorAccumulator.Result.HELD) {
+                        addedOrReused = false;
+                        break;
+                    }
+                    if (add == MatchedCorridorAccumulator.Result.ADDED) {
+                        output.retainedPoints += points.length();
+                        overseasPoints[0] += points.length();
+                        overseasCounts[3]++;
+                    }
+                }
+                if (addedOrReused && output.acceptContinuation(projection, candidate.journeyId())) {
+                    overseasRetry[1]++;
+                    overseasCounts[4]--;
+                    if (rows.length() > 0) overseasCounts[2]++;
+                }
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
+            } catch (Exception unsafe) {
+                // Keep the original hold; never turn a failed retry into credit.
+            }
+        }
+        overseasRetry[2] = overseasCounts[4];
+        output.internationalCoverageIncomplete = overseasCounts[4] > 0;
+        deferredOverseas.clear();
+        PerformanceDiagnostics.timing("map_international_retry", 0,
+                "attempted=" + overseasRetry[0] + " recovered=" + overseasRetry[1]
+                        + " held=" + overseasRetry[2]);
+        mapGc.checkpoint("scan_end", counts[0], 0,
+                local == null ? 0 : local.pendingChangedEdges());
+        if (local != null) {
+            long started = System.nanoTime();
+            lab.releaseEngine();
+            aRoadCalculator.releaseWorkingSet();
+            // Retry a bounded exact-foot batch before finalising A-road layers.
+            for (DeferredFootContribution pending : deferredFoot) {
+                var spans=pending.spans();
+                if(spans==null){
+                    try{
+                        var cached=local.cachedFoot(pending.source(),pending.token());
+                        if(cached==null)continue;
+                        spans=cached.majorSpans();
+                    }catch(java.util.concurrent.CancellationException cancelled){throw cancelled;}
+                    catch(Exception unavailable){continue;}
+                }
+                JSONObject footRow = acceptedFootProjection(footMajorCache, aRoadCalculator,
+                        pending.source(), pending.token(), spans);
+                if (footRow == null) continue;
+                aRoadCalculator.addContribution(pending.journeyId(), footRow.getJSONArray("rows"));
+                acceptedFootCanonicalA[0] += footRow.getInt("sections");
+                deferredFootCanonicalA[0] -= spans.size();
+                retriedFootSections[0] += spans.size();
+            }
+            deferredFoot.clear();
+            output.footMajorPending=deferredFootCanonicalA[0];
+            if (deferredFootCanonicalA[0] > 0) {
+                output.localCoverageDegraded = true;
+                output.localCoverageResourceDegraded = true;
+            }
+            PerformanceDiagnostics.timing("map_foot_major_retry", 0,
+                    "retried_sections=" + retriedFootSections[0]
+                            + " remaining=" + deferredFootCanonicalA[0]
+                            + " compact_batches="+aRoadCalculator.compactFootBatches+" pending_interval_limit=4096");
+            markMapHeap("before_local_sections");
+            // Each section is already retained by MapRoutes; avoid a second
+            // temporary all-sections list at the highest archive heap watermark.
+            lab.finish(output,local,aRoadCalculator);
+            // Display only. Share local section union and tap history, never
+            // feed the progress ledger, canonical totals or disk snapshots.
+            footLinks.finishDeferred(local);
+            footLinks.drain(section -> output.localRoadSegments.addAll(section.lines));
+            output.hasFootLinks |= footLinks.count>0;
+            output.footFallbackIncomplete |= footLinks.held>0;
+            PerformanceDiagnostics.timing("map_foot_links",0,
+                    "intervals="+footLinks.count+" display_unique_mm="+footLinks.uniqueMm
+                    +" held="+footLinks.held+" source_reads="+footLinks.reads+" credit_mm=0"
+                    +" deferred="+footLinks.deferred+" resumed="+footLinks.resumed
+                    +" unproven="+footLinks.unproven+" work_holds="+footLinks.workHolds
+                    +" no_anchor="+footLinks.skipped+" heap_holds="+footLinks.heapHolds
+                    +" large_files="+footLinks.largeFiles+" changed="+footLinks.changed
+                    +" capacity="+footLinks.capacity+" errors="+footLinks.errors);
+            markMapHeap("after_local_sections");
+            mapGc.checkpoint("after_sections", counts[0], 0, local.pendingChangedEdges());
+            output.localCoverageDegraded |= local.held > 0 || local.overBudget > 0 || local.unresolvedMm > 0;
+            output.footFallbackIncomplete |= local.footResidualTruncated > 0;
+            if(local.held>0)output.localCoverageResourceDegraded=true;
+            if (local.overBudget > 0) {
+                output.simplified = true;
+                output.localCoverageResourceDegraded = true;
+            }
+            localRoadNanos[0] += System.nanoTime() - started;
+            PerformanceDiagnostics.timing("map_local_roads", localRoadNanos[0] / 1_000_000,
+                    "calculated=" + local.calculated + " reused=" + local.reused + " held=" + local.held
+                            + " budget_holds=" + local.overBudget + " unresolved_mm=" + local.unresolvedMm
+                            + " excluded_mm=" + local.excludedMm
+                            + " sections=" + output.localRoadSections.size()
+                            + " lines=" + output.localRoadLines.size() + " unique_mm=" + output.localRoadMillimetres
+                            + " major_or_other_mm=" + local.majorOrOtherMm
+                            + " unresolved_reasons=" + local.unresolvedLegReasons
+                            + " foot_unresolved_mm=" + local.footUnresolvedMm
+                            + " foot_major_or_other_mm=" + local.footMajorOrOtherMm
+                            + " foot_major_intervals=" + local.footMajorIntervals
+                            + " foot_major_heap_deferred=" + deferredFootCanonicalA[0]
+                            + " foot_unresolved_reasons=" + local.footUnresolvedLegReasons
+                            + (local.held == 0 ? "" : " hold_reasons=" + local.failureBreakdown()));
+        }
+        // Post-scan interval reconciliation runs once, off the UI thread, on
+        // the SAME worldwide corridor display ledger. Atomic segments carry
+        // contributor IDs only where the corresponding accepted journey
+        // actually travelled. Canonical UK OSM/NCN credit stays untouched.
+        int partialEligible = MatchedCorridorIntervalUnion.eligibleInputs(output.sections);
+        int partialMerged = 0, partialAtoms = 0, partialAmbiguous = 0;
+        String partialStatus = "not_needed";
+        if (output.sections.size() >= 2) {
+            Runtime runtime = Runtime.getRuntime();
+            long headroom = runtime.maxMemory()
+                    - (runtime.totalMemory() - runtime.freeMemory());
+            if (headroom >= 48L * 1024L * 1024L) {
+                long started = System.nanoTime();
+                MatchedCorridorIntervalUnion.Result partial = MatchedCorridorIntervalUnion.reconcile(
+                        output.sections, output.corridorContributorIds,
+                        output.footResidualIndices, 500, 10_000);
+                partialAmbiguous = partial.ambiguous();
+                if (partial.budgetHeld()) {
+                    partialStatus = "bounded_hold";
+                } else {
+                    partialMerged = partial.mergedInputs();
+                    partialAtoms = partial.splitLines();
+                    if (partialMerged > 0) {
+                        int before = 0, after = 0;
+                        for (JSONArray line : output.sections) before += line.length();
+                        for (JSONArray line : partial.lines()) after += line.length();
+                        output.sections.clear();
+                        output.sections.addAll(partial.lines());
+                        output.corridorContributorIds.clear();
+                        output.corridorContributorIds.addAll(partial.contributors());
+                        output.footResidualIndices.clear();
+                        output.footResidualIndices.addAll(partial.footIndices());
+                        output.retainedPoints += after - before;
+                    }
+                    partialStatus = partialMerged > 0 ? "applied" : "no_safe_partial_overlap";
+                }
+                PerformanceDiagnostics.timing("map_partial_corridor_work",
+                        (System.nanoTime() - started) / 1_000_000,
+                        "status=" + partialStatus + " merged_inputs=" + partialMerged
+                                + " atomic_lines=" + partialAtoms
+                                + " ambiguity_holds=" + partialAmbiguous);
+            } else partialStatus = "heap_deferred";
+        }
+        PerformanceDiagnostics.timing("map_partial_corridors", 0,
+                "status=" + partialStatus
+                        + " merged_inputs=" + partialMerged
+                        + " atomic_lines=" + partialAtoms
+                        + " ambiguity_holds=" + partialAmbiguous
+                        + " displayed_lines=" + output.sections.size()
+                        + " section_contributors=" + output.corridorContributorIds.size()
+                        + " canonical_credit_unchanged=true"
+                        + " eligible_inputs=" + partialEligible);
+        PerformanceDiagnostics.timing("map_shared_corridors", 0,
+                "display_lines=" + output.sections.size()
+                        + " foot_lines=" + footFallbackCounts[0]
+                        + " other_lines=" + overseasCounts[3]
+                        + " contributor_rows=" + output.corridorContributorIds.size()
+                        + " unified=" + MatchedCorridorAccumulator.coherent(
+                                output.sections, output.corridorContributorIds,
+                                output.footResidualIndices)
+                        + " canonical_ledger_separate=true");
+        PerformanceDiagnostics.timing("map_foot_residual", 0,
+                "lines=" + footFallbackCounts[0]
+                        + " points=" + footFallbackCounts[1]
+                        + " display_holds=" + footFallbackCounts[2]
+                        + " cache_lines=" + (local == null ? 0 : local.footResidualLines)
+                        + " near_reference_held=" + (local == null ? 0 : local.footResidualHeldNear)
+                        + " long_held=" + (local == null ? 0 : local.footResidualHeldLong)
+                        + " truncated=" + (local == null ? 0 : local.footResidualTruncated)
+                        + " incomplete=" + output.footFallbackIncomplete
+                        + " credited_canonical_mm=0");
         PerformanceDiagnostics.timing("map_records",(System.nanoTime()-evidenceStarted)/1_000_000,"reused="+records.reused+" rebuilt="+records.rebuilt
                 +" source_reads="+records.sourceReads+" legacy_reads="+records.legacyReads+" oversized="+records.oversized
                 + " payload_lookup_ms=" + records.payloadLookupNanos / 1_000_000
@@ -988,6 +1992,29 @@ public class MapActivity extends Activity {
         }
         long evidenceDuration=System.nanoTime()-evidenceStarted;
         PerformanceDiagnostics.timing("map_evidence",Math.max(0,evidenceDuration-work[0]-work[1]-work[2])/1_000_000,"compact_records_or_archive");
+        PerformanceDiagnostics.timing("map_ferry_overlay", 0,
+                "lines=" + output.ferrySections.size()
+                        + " points=" + output.ferryPoints
+                        + " within_budget=" + (output.ferryPoints <= 20_000));
+        PerformanceDiagnostics.timing("map_international", 0,
+                "known_uk_excluded=" + overseasExcludedCount[0]
+                        + " candidates=" + overseasCounts[0] + " cached=" + overseasCounts[1]
+                        + " with_lines=" + overseasCounts[2]
+                        + " rendered_lines=" + overseasCounts[3]
+                        + " continuation_edges=" + output.continuationEdges
+                    + " rendered_points=" + overseasPoints[0]
+                        + " held=" + overseasCounts[4]
+                        + " projection_holds="+overseasHolds[0]+" continuation_holds="+overseasHolds[1]
+                        + " display_holds="+overseasHolds[2]+" processing_errors="+overseasHolds[3]
+                        + " incomplete=" + output.internationalCoverageIncomplete);
+        PerformanceDiagnostics.timing("map_mode_coverage", 0,
+                "accepted_road=" + modeAccepted[0] + " accepted_foot=" + modeAccepted[1]
+                + " foot_canonical_a_sections=" + acceptedFootCanonicalA[0]
+                + " foot_canonical_a_heap_deferred=" + deferredFootCanonicalA[0]
+                + " accepted_cycle=" + modeAccepted[2] + " aroad_road=" + modeWithARoad[0]
+                + " aroad_foot=" + modeWithARoad[1] + " aroad_cycle=" + modeWithARoad[2]
+                + " minor_road=" + modeWithLocal[0] + " minor_foot=" + modeWithLocal[1]
+                + " minor_cycle=" + modeWithLocal[2]);
         PerformanceDiagnostics.timing("map_filter",work[0]/1_000_000,"total="+counts[0]+" filtered="+counts[1]+" unprocessed="+counts[2]+" hidden_mode="+counts[3]+" no_geometry="+counts[4]+" shown="+counts[5]+" unprocessed_train="+unprocessedModes[0]+" unprocessed_plane="+unprocessedModes[1]+" unprocessed_unknown="+unprocessedModes[2]+" unprocessed_other="+unprocessedModes[3]);
         PerformanceDiagnostics.timing("map_coverage_add",work[1]/1_000_000,"");
         PerformanceDiagnostics.timing("map_geometry",work[2]/1_000_000,"");
@@ -1004,6 +2031,7 @@ public class MapActivity extends Activity {
             road.coveredMapSections.clear();
         });
         coverageHeap.sample();
+        markMapHeap("after_motorway_finish");
         ARoadProgressCalculator.Summary aSummary = aRoadCalculator.finish();
         for (ARoadProgressCalculator.Road road : aSummary.roads) {
             if (!road.referenceAvailable) continue;
@@ -1017,6 +2045,8 @@ public class MapActivity extends Activity {
             road.coveredMapSections.clear();
             coverageHeap.sample();
         }
+        markMapHeap("after_a_road_finish");
+        mapGc.checkpoint("after_major_roads", counts[0], 0, 0);
         PerformanceDiagnostics.timing("map_coverage_finish",(System.nanoTime()-finishStarted)/1_000_000,
                 "peak_a_road_anchors="+aRoadCalculator.peakRetainedAnchors()
                         + " a_road_reference_reads=" + (aRoadCalculator.referenceReads() - referenceReadsBeforeFinish)
@@ -1033,7 +2063,7 @@ public class MapActivity extends Activity {
                 .put("ferries",preparedLines(recordedSegments(recorded)));
     }
 
-    private JSONArray preparedLines(List<JSONArray> routes) throws Exception {
+    static JSONArray preparedLines(List<JSONArray> routes) throws Exception {
         JSONArray result=new JSONArray();
         for(JSONArray route:routes) {
             JSONArray projected=projectMapRoute(route,MAX_POINTS_PER_ROUTE);
@@ -1085,95 +2115,24 @@ public class MapActivity extends Activity {
         else output.incompleteMotorwayPoints = used;
     }
 
-    private void appendARoadSections(MapRoutes output, List<JSONArray> routes, boolean covered) {
+    static void appendARoadSections(MapRoutes output, List<JSONArray> routes, boolean covered) {
         List<JSONArray> target=covered?output.coveredARoadSections:output.incompleteARoadSections;
         int used=covered?output.coveredARoadPoints:output.incompleteARoadPoints;
         for(JSONArray route:routes){
-            if(used>=MAX_MOTORWAY_POINTS||target.size()>=MAX_MAP_ROUTES){output.simplified=true;break;}
-            int allowed=Math.min(MAX_POINTS_PER_ROUTE,MAX_MOTORWAY_POINTS-used);
-            JSONArray projected=projectMapRoute(route,allowed);if(projected==null)continue;
-            target.add(projected);used+=projected.length();if(projected.length()<route.length())output.simplified=true;
+            // Preserve complete curves at the layer boundary. Never resample a
+            // whole junction down to the last two available points.
+            if (route.length() > Math.min(MAX_POINTS_PER_ROUTE, MAX_MOTORWAY_POINTS - used)
+                    || target.size() >= MAX_MAP_ROUTES) {
+                (covered ? output.extraCovered : output.extraRemaining).add(route);
+                continue;
+            }
+            if(route.length()>=2){target.add(route);used+=route.length();}
         }
         if(covered)output.coveredARoadPoints=used;else output.incompleteARoadPoints=used;
     }
 
-    private JSONArray projectMapRoute(JSONArray route, int maxPoints) {
-        if (route == null || route.length() < 2 || maxPoints < 2) return null;
-        int pointCount = route.length();
-        boolean[] keep = new boolean[pointCount];
-        keep[0] = true;
-        keep[pointCount - 1] = true;
-        int[] starts = new int[pointCount];
-        int[] ends = new int[pointCount];
-        int stackSize = 1;
-        starts[0] = 0;
-        ends[0] = pointCount - 1;
-        double midLatitude = 0;
-        JSONArray firstPoint = route.optJSONArray(0);
-        JSONArray lastPoint = route.optJSONArray(pointCount - 1);
-        if (firstPoint != null && lastPoint != null) {
-            midLatitude = (firstPoint.optDouble(1) + lastPoint.optDouble(1)) / 2.0;
-        }
-        double longitudeScale = Math.cos(Math.toRadians(midLatitude));
-        double toleranceSquared = 0.00008 * 0.00008;
-        int retained = 2;
-        while (stackSize > 0) {
-            int start = starts[--stackSize];
-            int end = ends[stackSize];
-            JSONArray a = route.optJSONArray(start);
-            JSONArray b = route.optJSONArray(end);
-            if (a == null || b == null || a.length() < 2 || b.length() < 2) continue;
-            double ax = a.optDouble(0) * longitudeScale;
-            double ay = a.optDouble(1);
-            double bx = b.optDouble(0) * longitudeScale;
-            double by = b.optDouble(1);
-            double dx = bx - ax;
-            double dy = by - ay;
-            double lengthSquared = dx * dx + dy * dy;
-            double greatestDistance = -1;
-            int greatestIndex = -1;
-            for (int index = start + 1; index < end; index++) {
-                JSONArray point = route.optJSONArray(index);
-                if (point == null || point.length() < 2) continue;
-                double px = point.optDouble(0) * longitudeScale;
-                double py = point.optDouble(1);
-                double amount = lengthSquared == 0 ? 0 : Math.max(0, Math.min(1,
-                        ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
-                double offsetX = px - (ax + amount * dx);
-                double offsetY = py - (ay + amount * dy);
-                double distanceSquared = offsetX * offsetX + offsetY * offsetY;
-                if (distanceSquared > greatestDistance) {
-                    greatestDistance = distanceSquared;
-                    greatestIndex = index;
-                }
-            }
-            if (greatestIndex >= 0 && greatestDistance > toleranceSquared) {
-                keep[greatestIndex] = true;
-                retained++;
-                starts[stackSize] = start;
-                ends[stackSize++] = greatestIndex;
-                starts[stackSize] = greatestIndex;
-                ends[stackSize++] = end;
-            }
-        }
-        JSONArray projected = new JSONArray();
-        if (retained <= maxPoints) {
-            for (int index = 0; index < pointCount; index++) {
-                if (keep[index]) projected.put(route.optJSONArray(index));
-            }
-        } else {
-            int emitted = 0;
-            int skipped = 0;
-            for (int index = 0; index < pointCount; index++) {
-                if (!keep[index]) continue;
-                int target = (int) Math.round(emitted * (retained - 1.0) / (maxPoints - 1.0));
-                if (skipped++ == target) {
-                    projected.put(route.optJSONArray(index));
-                    emitted++;
-                }
-            }
-        }
-        return projected.length() >= 2 ? projected : null;
+    private static JSONArray projectMapRoute(JSONArray route, int maxPoints) {
+        return RoadShape.project(route, maxPoints, 0.85);
     }
 
     private List<JSONArray> recordedSegments(JSONObject journey) {
@@ -1256,8 +2215,8 @@ public class MapActivity extends Activity {
         JSONArray features = geojson == null ? null : geojson.optJSONArray("features");
         if (features == null) return routes;
         for (int index = 0; index < features.length(); index++) {
-            JSONObject feature = features.optJSONObject(index);
-            if (JourneyCorrectionUtils.excludesRoadFeature(journey, feature)) continue;
+            JSONObject feature = JourneyCorrectionUtils.retainedRoadFeature(journey, features.optJSONObject(index));
+            if (feature == null) continue;
             JSONObject geometry = feature == null ? null : feature.optJSONObject("geometry");
             if (geometry == null) continue;
             String type = geometry.optString("type", "");
@@ -1632,13 +2591,151 @@ public class MapActivity extends Activity {
         }
     }
 
+    private void loadLocalRoadSummary(LocalRoadCoverage.Line line, double fraction) {
+        if (line == null || !mapReady || recapVisible) return;
+        // The canonical accumulator already knows exactly which accepted
+        // journeys cover the tapped physical interval. Never walk the entire
+        // historical road GeoJSON archive to rediscover this answer.
+        final List<String> ids = line.contributors(fraction);
+        final String sectionLabel = line.section().label;
+        final int requestId = ++roadSummaryRequestId;
+        showRoadSummaryLoadingCard();
+        ScreenDataLoader.execute(() -> {
+            List<JSONObject> related = new ArrayList<>();
+            boolean foot = false;
+            int unavailable = 0;
+            for (String id : ids) {
+                if (Thread.currentThread().isInterrupted() || requestId != roadSummaryRequestId) return;
+                try {
+                    JSONObject summary = JourneyStore.readSummary(
+                            JourneyStore.archiveFile(getApplicationContext(), id));
+                    if (summary == null) { unavailable++; continue; }
+                    related.add(summary);
+                    foot |= JourneyFilters.isFootMode(summary.optString("mode"));
+                } catch (Exception missing) {
+                    unavailable++;
+                }
+            }
+            related.sort(java.util.Comparator.comparing(
+                    (JSONObject row) -> row.optString("started_at", "")).reversed());
+            final String label = sectionLabel.isBlank()
+                    ? (foot ? "Public footpath" : "Unnamed road") : sectionLabel;
+            final int count = related.size();
+            final long travelledMm = line.contributorMillimetresAt(fraction);
+            final double travelled = unavailable == 0 ? travelledMm / 1000.0 : Double.NaN;
+            final String key = MapRoadTapSelection.key(label);
+            final double percent = sectionLabel.isBlank() ? Double.NaN
+                    : roadPercentages.getOrDefault(key, Double.NaN);
+            final boolean missingSummaries = unavailable != 0;
+            PerformanceDiagnostics.timing("map_canonical_foot_tap", 0,
+                    "source_ids=" + ids.size() + " resolved=" + count
+                            + " missing=" + unavailable + " geometry_scans=0");
+            mainHandler.post(() -> {
+                if (isFinishing() || requestId != roadSummaryRequestId) return;
+                showRoadSummaryCard(label, travelled, count, percent, related,
+                        missingSummaries ?
+                                "Some saved journey summaries are unavailable; distance is incomplete." : null);
+            });
+        });
+    }
+
+    private void loadOverviewRoadSummary(double latitude, double longitude) {
+        // The renderer hands us the nearest point on the actual displayed line,
+        // not the raw finger location. Resolve that identical visual geometry to
+        // its compact source-ID ledger, avoiding a 1,700-journey tap rescan.
+        int nearestIndex = -1;
+        double nearest = 15.0;
+        for (int i = 0; i < displayedCorridorSections.size()
+                && i < displayedCorridorContributors.size(); i++) {
+            double metres = lineDistanceMetres(displayedCorridorSections.get(i),
+                    latitude, longitude);
+            if (metres < nearest) { nearest = metres; nearestIndex = i; }
+        }
+        if (nearestIndex >= 0) {
+            loadInternationalRoadSummary(latitude, longitude,
+                    new ArrayList<>(displayedCorridorContributors.get(nearestIndex)),
+                    displayedFootResidualIndices.contains(nearestIndex));
+        } else loadRoadSummaryAt(latitude, longitude);
+    }
+
+    private void loadInternationalRoadSummary(double latitude, double longitude,
+                                               List<String> sourceIds, boolean unmatchedFootpath) {
+        if (!mapReady || recapVisible || sourceIds.isEmpty()) return;
+        final int requestId = ++roadSummaryRequestId;
+        showRoadSummaryLoadingCard();
+        ScreenDataLoader.execute(() -> {
+            List<JSONObject> related = new ArrayList<>();
+            String roadName = null;
+            String fallback = "Unnamed road";
+            int nameEvidenceReads = 0;
+            for (String id : sourceIds) {
+                if (Thread.currentThread().isInterrupted() || requestId != roadSummaryRequestId) return;
+                try {
+                    java.io.File source = JourneyStore.archiveFile(getApplicationContext(), id);
+                    JSONObject summary = JourneyStore.readSummary(source);
+                    if (summary == null) continue;
+                    related.add(summary);
+                    if (JourneyFilters.isFootMode(summary.optString("mode"))) fallback = "Public footpath";
+                    if (roadName != null || nameEvidenceReads >= 3) continue;
+                    nameEvidenceReads++;
+                    // Selective matched geometry only, never original GPS
+                    // samples. Corrected features cannot restore removed legs.
+                    JSONObject evidence = JourneyStore.mapEvidence(getApplicationContext(), source, true);
+                    JSONObject result = evidence.optJSONObject("processing_result");
+                    JSONArray features = roadFeaturesForTap(result);
+                    if (features == null && result != null) {
+                        JSONObject matched = result.optJSONObject("geojson");
+                        features = matched == null ? null : matched.optJSONArray("features");
+                    }
+                    if (features == null) continue;
+                    double nearest = 20.0;
+                    for (int i = 0; i < features.length(); i++) {
+                        JSONObject retained = JourneyCorrectionUtils.retainedRoadFeature(
+                                evidence, features.optJSONObject(i));
+                        if (retained == null) continue;
+                        double metres = featureDistanceMetres(retained, latitude, longitude);
+                        if (metres >= nearest) continue;
+                        nearest = metres;
+                        roadName = MapRoadTapSelection.label(
+                                retained.optJSONObject("properties"), summary.optString("mode"));
+                    }
+                } catch (Exception unavailable) {
+                    // A missing or unreadable journey is not a reason to
+                    // withdraw any other accepted contributor from the card.
+                }
+            }
+            related.sort(java.util.Comparator.comparing(
+                    (JSONObject j) -> j.optString("started_at", "")).reversed());
+            final String label = roadName == null ? fallback : roadName;
+            final int count = related.size();
+            final String note = (unmatchedFootpath
+                    ? "Accepted walking or running trace outside the canonical road network"
+                    : "International road or pathway") + " · " + count
+                    + " saved journey" + (count == 1 ? "" : "s")
+                    + ". This line does not grant UK road or NCN completion.";
+            PerformanceDiagnostics.timing("map_international_tap", 0,
+                    "contributors=" + sourceIds.size() + " resolved=" + count
+                            + " name_evidence_reads=" + nameEvidenceReads);
+            mainHandler.post(() -> {
+                if (isFinishing() || requestId != roadSummaryRequestId) return;
+                showRoadSummaryCard(label, Double.NaN, count, Double.NaN, related, note);
+            });
+        });
+    }
+
     private void loadRoadSummaryAt(double latitude, double longitude) {
+        loadRoadSummaryAt(latitude, longitude, null, java.util.Collections.emptyList());
+    }
+
+    private void loadRoadSummaryAt(double latitude, double longitude, String selectedRoad,
+                                   List<String> sectionContributors) {
         if(!mapReady||recapVisible)return; // Panning can continue; summaries require the committed selection.
         final JourneyFilters selection = mapFilters;
         final int requestId = ++roadSummaryRequestId;
         showRoadSummaryLoadingCard();
         ScreenDataLoader.execute(() -> {
-            RoadCoverageSegment incomplete = nearestIncompleteRoad(latitude, longitude);
+            RoadCoverageSegment incomplete = selectedRoad == null
+                    ? nearestIncompleteRoad(latitude, longitude) : null;
             if (incomplete != null && incomplete.distanceMetres <= 85.0) {
                 mainHandler.post(() -> {
                     if (isFinishing() || requestId != roadSummaryRequestId) return;
@@ -1659,23 +2756,16 @@ public class MapActivity extends Activity {
                     JSONArray features = roadFeaturesForTap(result);
                     if (features == null) return;
                     for (int i = 0; i < features.length(); i++) {
-                        JSONObject feature = features.optJSONObject(i);
-                        if (feature == null || JourneyCorrectionUtils.excludesRoadFeature(journey, feature))
-                            continue;
+                        JSONObject feature = JourneyCorrectionUtils.retainedRoadFeature(journey, features.optJSONObject(i));
+                        if (feature == null) continue;
                         JSONObject properties = feature.optJSONObject("properties");
-                        if (properties == null) continue;
-                        String rawRef = properties.optString("road_ref",
-                                properties.optString("ref", "")).trim();
-                        String name = properties.optString("name",
-                                properties.optString("road_name", "")).trim();
-                        String label = !rawRef.isEmpty() ? rawRef : name;
-                        if (label.isEmpty()) continue;
+                        String label = MapRoadTapSelection.label(properties, mode);
                         double distance = featureDistanceMetres(feature, latitude, longitude);
                         // The map callback supplies the nearest rendered line point,
                         // which lets us allow for small offsets between matched traces
                         // and the road catalogue without relying on the finger position.
                         if (distance > 120.0) continue;
-                        String key = label.toUpperCase(java.util.Locale.ROOT);
+                        String key = MapRoadTapSelection.key(label);
                         double travelled = properties.optDouble("distance_m", 0);
                         if (travelled <= 0) travelled = featureLengthMetres(feature);
                         candidates.add(new RoadFeatureMatch(
@@ -1686,30 +2776,49 @@ public class MapActivity extends Activity {
                 android.util.Log.w("Roadprints", "Could not calculate the tapped road summary", error);
             }
 
+            String selectedKey = selectedRoad == null ? null : selectedRoad.toUpperCase(java.util.Locale.ROOT);
             RoadFeatureMatch nearest = null;
             for (RoadFeatureMatch candidate : candidates) {
+                if (selectedKey != null && !selectedKey.equals(candidate.key)) continue;
                 if (nearest == null || candidate.distanceFromTap < nearest.distanceFromTap)
                     nearest = candidate;
             }
-            final String roadName = nearest == null ? null : nearest.label;
-            final String roadKey = nearest == null ? null : nearest.key;
+            final String roadName = selectedRoad != null ? selectedRoad : nearest == null ? null : nearest.label;
+            final String roadKey = selectedKey != null ? selectedKey : nearest == null ? null : nearest.key;
             final List<JSONObject> related = new ArrayList<>();
             double totalMetres = 0;
+            Map<String, JSONObject> journeysById = new java.util.LinkedHashMap<>();
             if (nearest != null) {
-                Map<String, JSONObject> journeysById = new java.util.LinkedHashMap<>();
                 Map<String, Double> distancesById = new HashMap<>();
                 for (RoadFeatureMatch candidate : candidates) {
-                    if (!roadKey.equals(candidate.key) || candidate.distanceFromTap > 120.0
+                    if (!MapRoadTapSelection.sameLocalFeature(roadName, candidate.label,
+                            nearest.distanceFromTap, candidate.distanceFromTap)
                             || candidate.journeyId.isEmpty()) continue;
                     journeysById.putIfAbsent(candidate.journeyId, candidate.journey);
                     distancesById.put(candidate.journeyId,
                             distancesById.getOrDefault(candidate.journeyId, 0d)
                                     + candidate.travelledMetres);
                 }
-                related.addAll(journeysById.values());
                 for (double distance : distancesById.values()) totalMetres += distance;
             }
-            final double travelled = totalMetres;
+            boolean distancesComplete = true;
+            for (String id : sectionContributors) {
+                if (requestId != roadSummaryRequestId) return;
+                if (journeysById.containsKey(id)) continue;
+                try {
+                    JSONObject summary = JourneyStore.readSummary(JourneyStore.archiveFile(getApplicationContext(), id));
+                    if (summary != null) {
+                        journeysById.put(id, summary);
+                        distancesComplete = false;
+                    }
+                } catch (java.io.IOException | org.json.JSONException unavailable) {
+                    // The journey may have been removed while the summary was loading.
+                }
+            }
+            related.addAll(journeysById.values());
+            if (selectedRoad != null)
+                related.sort(java.util.Comparator.comparing((JSONObject row) -> row.optString("started_at")).reversed());
+            final double travelled = distancesComplete ? totalMetres : Double.NaN;
             final int times = related.size();
             final double percent = roadKey == null ? Double.NaN
                     : roadPercentages.getOrDefault(roadKey, Double.NaN);
@@ -1849,7 +2958,8 @@ public class MapActivity extends Activity {
         if (note != null) {
             addCardBody(content, note);
         } else {
-            addRoadMetric(content, "Distance travelled", DistanceUnits.format(this, metres));
+            addRoadMetric(content, "Distance travelled",
+                    Double.isFinite(metres) ? DistanceUnits.format(this, metres) : "Distance unavailable");
             addRoadMetric(content, "Times travelled", Integer.toString(times));
             addRoadMetric(content, "Road completed",
                     Double.isFinite(percent) ? String.format(java.util.Locale.UK, "%.1f%%", percent)
@@ -1908,7 +3018,10 @@ public class MapActivity extends Activity {
     }
 
     private AlertDialog roadDialog;
-    private int roadSummaryRequestId;
+    private volatile int roadSummaryRequestId;
+    private List<JSONArray> displayedCorridorSections = java.util.Collections.emptyList();
+    private List<Set<String>> displayedCorridorContributors = java.util.Collections.emptyList();
+    private Set<Integer> displayedFootResidualIndices = java.util.Collections.emptySet();
     private LinearLayout roadDialogContent;
 
     private void showRoadSummaryLoadingCard() {
@@ -2239,11 +3352,12 @@ public class MapActivity extends Activity {
 
     /** Reuse already displayed overview geometry; no disk read or archive scan on Play. */
     static ReplayContext cachedReplayContext(Context context) {
-        long revision=31L*JourneyStore.geometryRevision(context)+201L;
+        long revision=31L*JourneyStore.geometryRevision(context)+MAP_SNAPSHOT_REVISION;
         synchronized(MAP_CACHE_LOCK) {
             if(processMapCache==null||processMapCacheRevision!=revision)return null;
             ReplayContext result=new ReplayContext();
             result.roads.addAll(processMapCache.sections);
+            result.roads.addAll(processMapCache.localRoadLines);
             result.motorways.addAll(processMapCache.coveredMotorwaySections);
             if(result.motorways.isEmpty())result.motorways.addAll(processMapCache.motorwaySections);
             result.aRoads.addAll(processMapCache.coveredARoadSections);
@@ -2270,8 +3384,8 @@ public class MapActivity extends Activity {
                 JSONObject collection=result.optJSONObject(keys[k]);
                 JSONArray features=collection==null?null:collection.optJSONArray("features");if(features==null)continue;
                 for(int f=0;f<features.length();f++) {
-                    JSONObject feature=features.optJSONObject(f);
-                    if(feature==null||JourneyCorrectionUtils.excludesRoadFeature(journey,feature))continue;
+                    JSONObject feature = JourneyCorrectionUtils.retainedRoadFeature(journey, features.optJSONObject(f));
+                    if (feature == null) continue;
                     for(JSONArray line:DiscoveryReplay.lines(feature.optJSONObject("geometry"))) {
                         JSONArray retained=new JSONArray();
                         for(int i=0;i<line.length();i++) {
@@ -2313,7 +3427,14 @@ public class MapActivity extends Activity {
     private JSONObject mapRoutesToCache(MapRoutes routes) throws Exception {
         JSONObject root = new JSONObject();
         putRouteArrays(root, "sections", routes.sections);
+        JSONArray overseasContributors = new JSONArray();
+        for (Set<String> ids : routes.corridorContributorIds)
+            overseasContributors.put(new JSONArray(ids));
+        root.put("corridorContributorIds", overseasContributors);
         putRouteArrays(root,"ferries",routes.ferrySections);
+        JSONArray localRoads = new JSONArray();
+        for (LocalRoadCoverage.Section section : routes.localRoadSections) localRoads.put(section.encode());
+        root.put("localRoads", localRoads);
         putRouteArrays(root, "motorways", routes.motorwaySections);
         putRouteArrays(root, "incompleteMotorways", routes.incompleteMotorwaySections);
         putRouteArrays(root, "coveredMotorways", routes.coveredMotorwaySections);
@@ -2331,6 +3452,12 @@ public class MapActivity extends Activity {
         root.put("incompleteARoadPoints", routes.incompleteARoadPoints);
         root.put("coveredARoadPoints", routes.coveredARoadPoints);
         root.put("simplified", routes.simplified);
+        root.put("localCoverageDegraded", routes.localCoverageDegraded);
+        root.put("localCoverageResourceDegraded", routes.localCoverageResourceDegraded);
+        root.put("internationalCoverageIncomplete", routes.internationalCoverageIncomplete);
+        root.put("footFallbackIncomplete", routes.footFallbackIncomplete);
+        root.put("footResidualIndices", new JSONArray(routes.footResidualIndices));
+        root.put("localReferenceAvailable", routes.localReferenceAvailable);
         JSONObject percentages = new JSONObject();
         for (Map.Entry<String, Double> entry : routes.roadPercentages.entrySet())
             percentages.put(entry.getKey(), entry.getValue());
@@ -2348,11 +3475,29 @@ public class MapActivity extends Activity {
         return root;
     }
 
-    private MapRoutes mapRoutesFromCache(JSONObject root) {
+    private MapRoutes mapRoutesFromCache(JSONObject root) throws Exception {
         MapRoutes routes = new MapRoutes();
-        if (!root.has("sections") || !root.has("stations")) return null;
+        if (!root.has("sections") || !root.has("stations")
+                || !root.has("localCoverageDegraded")
+                || !root.has("localCoverageResourceDegraded")) return null;
         getRouteArrays(root, "sections", routes.sections);
+        JSONArray overseasContributors = root.optJSONArray("corridorContributorIds");
+        if (overseasContributors != null) for (int i = 0; i < overseasContributors.length(); i++) {
+            JSONArray ids = overseasContributors.optJSONArray(i);
+            Set<String> sourceIds = new HashSet<>();
+            if (ids != null) for (int j = 0; j < ids.length(); j++) {
+                String id = ids.optString(j, "");
+                if (!id.isEmpty()) sourceIds.add(id);
+            }
+            routes.corridorContributorIds.add(sourceIds);
+        }
+        if (!MatchedCorridorAccumulator.coherent(
+                routes.sections, routes.corridorContributorIds, routes.footResidualIndices)) return null;
         getRouteArrays(root,"ferries",routes.ferrySections);
+        for (JSONArray ferry : routes.ferrySections) routes.ferryPoints += ferry.length();
+        JSONArray localRoads = root.getJSONArray("localRoads");
+        for (int i = 0; i < localRoads.length(); i++)
+            routes.addLocalRoad(LocalRoadCoverage.Section.decode(localRoads.getJSONObject(i)));
         getRouteArrays(root, "motorways", routes.motorwaySections);
         getRouteArrays(root, "incompleteMotorways", routes.incompleteMotorwaySections);
         getRouteArrays(root, "coveredMotorways", routes.coveredMotorwaySections);
@@ -2372,6 +3517,19 @@ public class MapActivity extends Activity {
         routes.incompleteARoadPoints = root.optInt("incompleteARoadPoints");
         routes.coveredARoadPoints = root.optInt("coveredARoadPoints");
         routes.simplified = root.optBoolean("simplified");
+        routes.localCoverageDegraded = root.optBoolean("localCoverageDegraded");
+        routes.localCoverageResourceDegraded = root.optBoolean("localCoverageResourceDegraded");
+        routes.internationalCoverageIncomplete = root.optBoolean("internationalCoverageIncomplete", false);
+        routes.footFallbackIncomplete = root.optBoolean("footFallbackIncomplete", false);
+        JSONArray footIndices = root.optJSONArray("footResidualIndices");
+        if (footIndices != null) for (int i = 0; i < footIndices.length(); i++) {
+            int idx = footIndices.optInt(i, -1);
+            if (idx < 0 || idx >= routes.sections.size()) return null;
+            routes.footResidualIndices.add(idx);
+        }
+        if (!MatchedCorridorAccumulator.coherent(
+                routes.sections, routes.corridorContributorIds, routes.footResidualIndices)) return null;
+        routes.localReferenceAvailable = root.optBoolean("localReferenceAvailable", false);
         JSONObject percentages = root.optJSONObject("percentages");
         if (percentages != null) {
             java.util.Iterator<String> keys = percentages.keys();
@@ -2412,13 +3570,107 @@ public class MapActivity extends Activity {
         }
     }
 
+    /**
+     * No fallback to legacy journey traces: report degraded canonical coverage
+     * explicitly, even when motorway/A-road reference geometry is visible.
+     */
+    static String overviewCoverageMessage(MapRoutes routes, boolean allJourneys) {
+        if (routes.extraCovered.held > 0)
+            return "Some explored A-road sections could not be shown. See diagnostics.";
+        if (routes.extraRemaining.held > 0)
+            return "Some unexplored A-road sections could not be shown. See diagnostics.";
+        if(routes.footMajorPending>0)return "Walking coverage pending on "+routes.footMajorPending+" road edges · red may change. Limited retries on return.";
+        if (routes.labPending>0) return "Walking routes using saved coverage · "+routes.labPending+". Limited retries on return · see diagnostics.";
+        if (routes.footFallbackIncomplete)
+            return "Walking and running pathway display is partial · saved journeys and verified canonical coverage are preserved.";
+        if (routes.internationalCoverageIncomplete)
+            return "Some international route sections could not be displayed · see diagnostics.";
+        if (routes.localCoverageDegraded)
+            return "Cumulative minor-road coverage incomplete · see diagnostics. "
+                    + "Saved journeys remain available in the archive.";
+        if (routes.localRoadLines.isEmpty() && routes.matchedJourneys > 0)
+            return "No cumulative minor-road coverage available yet · saved journeys remain in the archive.";
+        if (routes.matchedJourneys == 0 && routes.localRoadLines.isEmpty())
+            return allJourneys ? "No mapped coverage yet." : "No coverage matches these filters. Try Reset.";
+        return String.format(java.util.Locale.UK, "%,d journeys assessed · cumulative road network%s",
+                routes.matchedJourneys, routes.simplified ? " · simplified for performance." : ".");
+    }
+
     static final class MapRoutes {
         final List<JSONArray> sections = new ArrayList<>();
+        final Set<Integer> footResidualIndices = new HashSet<>();
+        final List<Set<String>> corridorContributorIds = new ArrayList<>();
         final List<JSONArray> ferrySections = new ArrayList<>();
+        final List<LocalRoadCoverage.Section> localRoadSections = new ArrayList<>();
+        // Keep only compact interval objects in the interactive map. JSON
+        // coordinates are generated lazily for replay/compatibility callers.
+        final List<LocalRoadCoverage.Line> localRoadSegments = new ArrayList<>();
+        final Map<JSONArray, LocalRoadCoverage.Line> localRoadByLine = new java.util.WeakHashMap<>();
+        final List<JSONArray> localRoadLines = new java.util.AbstractList<>() {
+            @Override public int size() { return localRoadSegments.size(); }
+            @Override public JSONArray get(int index) {
+                LocalRoadCoverage.Line line = localRoadSegments.get(index);
+                JSONArray points = line.points();
+                localRoadByLine.put(points, line);
+                return points;
+            }
+        };
+        LocalRoadLayer localRoadLayer;
+        boolean localReferenceAvailable = true;
+        boolean localCoverageDegraded;
+        boolean localCoverageResourceDegraded;
+        final List<OverseasContinuation> continuations = new ArrayList<>();
+        int continuationEdges;
+        boolean acceptContinuation(JSONObject projection, String id) {
+            if (!projection.optBoolean("truncated", false)) return true;
+            if (!projection.has("continuation")) return false;
+            for (OverseasContinuation previous : continuations)
+                if (previous.journeyId.equals(id)) return true;
+            OverseasContinuation part = OverseasContinuation.decode(id,
+                    projection.optString("continuation", null), OverseasContinuation.TOTAL - continuationEdges);
+            if (part == null) return false;
+            if (part.size() > 0) {
+                continuations.add(part);
+                continuationEdges += part.size();
+            }
+            return true;
+        }
+        boolean internationalCoverageIncomplete;
+        boolean footFallbackIncomplete;
+        long localRoadMillimetres;
+        int labSources,labPending,footMajorPending;
+        boolean hasFootLinks;
+
+        /** A complete assessment with explicitly held source rows is reusable.
+         * Never cache results where resource exhaustion skipped valid coverage. */
+        boolean canCacheSnapshot() {
+            if (hasFootLinks || extraCovered.used() || extraRemaining.used()) return false;
+            return localReferenceAvailable && !localCoverageResourceDegraded
+                    && !internationalCoverageIncomplete && continuations.isEmpty();
+        }
+
+        /** Reuse exactly the displayed immutable geometry on same-revision tab
+         * navigation, even when the visualisation explicitly reports partial
+         * coverage. Unlike canCacheSnapshot(), never serialise this result to
+         * durable Map snapshot storage. Bound retention and leave 32 MiB heap
+         * headroom for the rest of the app. */
+        boolean canRetainInteractiveMap(long freeHeadroomBytes) {
+            return localReferenceAvailable
+                    && snapshotPoints() <= 360_000
+                    && freeHeadroomBytes >= 32L * 1024L * 1024L;
+        }
+
+        void addLocalRoad(LocalRoadCoverage.Section section) {
+            localRoadSections.add(section);
+            localRoadMillimetres += section.uniqueMillimetres;
+            localRoadSegments.addAll(section.lines);
+        }
         int ferryPoints;
         final List<JSONArray> motorwaySections = new ArrayList<>();
         final List<JSONArray> incompleteMotorwaySections = new ArrayList<>();
         final List<JSONArray> coveredMotorwaySections = new ArrayList<>();
+        final ARoadDisplayBuffer extraCovered = new ARoadDisplayBuffer(ARoadDisplayBuffer.COVERED_LIMIT);
+        final ARoadDisplayBuffer extraRemaining = new ARoadDisplayBuffer(ARoadDisplayBuffer.REMAINING_LIMIT);
         final List<JSONArray> incompleteARoadSections = new ArrayList<>();
         final List<JSONArray> coveredARoadSections = new ArrayList<>();
         JSONArray serviceStations = new JSONArray();
@@ -2426,7 +3678,9 @@ public class MapActivity extends Activity {
         int matchedJourneys;
         long snapshotPoints() {
             long points = (long) retainedPoints + motorwayRetainedPoints + incompleteMotorwayPoints
-                    + coveredMotorwayPoints + incompleteARoadPoints + coveredARoadPoints + ferryPoints;
+                    + coveredMotorwayPoints + incompleteARoadPoints + coveredARoadPoints + ferryPoints
+                    + 2L * localRoadLines.size() + 2L * continuationEdges
+                    + 2L * (extraCovered.edges() + extraRemaining.edges());
             // The disk snapshot encodes tappable coverage lines separately.
             for (RoadCoverageSegment segment : incompleteRoadSegments) points += segment.points.length / 2;
             return points;
@@ -2442,7 +3696,7 @@ public class MapActivity extends Activity {
         final List<RoadCoverageSegment> incompleteRoadSegments = new ArrayList<>();
     }
 
-    private static final class RoadCoverageSegment {
+    static final class RoadCoverageSegment {
         final String label;
         final double[] points;
         final double completedPercent;
@@ -2487,6 +3741,7 @@ public class MapActivity extends Activity {
 
     }
 }
+
 
 
 

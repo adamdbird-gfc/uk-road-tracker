@@ -77,7 +77,7 @@ final class VenueVisitStore {
         synchronized(VenueVisitStore.class){
             if(replacingHistory)return;epoch=generation;
             if(context.getSharedPreferences(PREFS,0).getLong(collection+":native_scan_revision",-1)==revision
-                    &&context.getSharedPreferences(PREFS,0).getInt(collection+":native_evidence_version",0)==2
+                    &&context.getSharedPreferences(PREFS,0).getInt(collection+":native_evidence_version",0)==3
                     &&context.getSharedPreferences(PREFS,0).getLong(collection+":native_catalogue_revision",-1)==catalogueRevision)return;
         }
         JourneyStore.forEachServiceStationEvidence(context,journey->{
@@ -86,7 +86,7 @@ final class VenueVisitStore {
         long currentRevision=JourneyStore.dataRevision(context);
         synchronized(VenueVisitStore.class){if(epoch==generation&&currentRevision==revision
                 &&VenueCatalogueUpdates.forCollection(VenueCollection.definition(collection)).revision()==catalogueRevision)
-            context.getSharedPreferences(PREFS,0).edit().putLong(collection+":native_scan_revision",revision).putInt(collection+":native_evidence_version",2)
+            context.getSharedPreferences(PREFS,0).edit().putLong(collection+":native_scan_revision",revision).putInt(collection+":native_evidence_version",3)
                     .putLong(collection+":native_catalogue_revision",catalogueRevision).apply();}
     }
     static int reconcile(Context context,String collection,JSONArray pubs) throws Exception {
@@ -282,7 +282,8 @@ final class VenueVisitStore {
         java.util.Iterator<String> keys=old.keys();
         while(keys.hasNext()){
             String key=keys.next();JSONObject proof=records.optJSONObject(key);
-            if(proof!=null&&id.equals(proof.optString("journey_id"))&&!proof.optBoolean("dismissed"))records.remove(key);
+            if(proof!=null&&id.equals(proof.optString("journey_id"))&&!proof.optBoolean("dismissed")
+                    &&!"confirmed_native_stop".equals(proof.optString("source")))records.remove(key);
         }
         JSONArray candidates=VenueCollection.catalogue(context,collection);boolean copied=false;
         java.util.Iterator<String> previousKeys=old.keys();
@@ -295,9 +296,9 @@ final class VenueVisitStore {
         for(int i=0;i<outcomes.length();i++){
             JSONObject outcome=outcomes.getJSONObject(i);String key="native:"+id+":"+outcome.getString("stop_key");
             if(records.has(key))continue;
-            JSONObject previous=old.optJSONObject(key);
-            if(previous!=null&&"confirmed_native_stop".equals(previous.optString("source"))){records.put(key,previous);continue;}
             JSONObject venue=outcome.getJSONObject("venue");
+            JSONObject legacy=old.optJSONObject("legacy-native:"+id+":"+venue.optString("id"));
+            if(legacy!=null && legacy.optBoolean("dismissed"))continue;
             if(venue.has("permanently_closed_at")&&!VenueCompletion.before(venue,outcome.getString("visited_at")))continue;
             JSONObject record=proof(collection,venue,outcome.getBoolean("automatic")?"native_stop":"pending_native_stop",outcome.getString("visited_at"))
                     .put("journey_id",id).put("stop_key",outcome.getString("stop_key"))
@@ -403,7 +404,7 @@ final class VenueVisitStore {
                 if(row==null||!journeyId.equals(row.optString("journey_id")))continue;
                 String venue=row.optString("venue_id");
                 if(!venue.isEmpty()&&ids.contains(venue))kept.add(venue);
-                else if(!row.optBoolean("dismissed"))records.remove(key);
+                else if(!row.optBoolean("dismissed") && !"confirmed_native_stop".equals(row.optString("source")))records.remove(key);
             }
             for(String id:ids)if(!kept.contains(id)){
                 String key="legacy-native:"+journeyId+":"+id;

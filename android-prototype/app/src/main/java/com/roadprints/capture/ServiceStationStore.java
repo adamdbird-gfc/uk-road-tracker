@@ -15,7 +15,7 @@ import java.util.Set;
 /** Entitlement gates the collection, never the retention of automatic visit evidence. */
 final class ServiceStationStore {
     private static final String PREFS="roadprints_collections_v1", AUTOMATIC="service_station_automatic", REVISION="revision";
-    private static final String BACKFILL="automatic_visits_v2_backfill", MIGRATION="automatic_visits_v2_migration";
+    private static final String BACKFILL="automatic_visits_v3_backfill", MIGRATION="automatic_visits_v2_migration";
     private static final Object STATE_LOCK=new Object(), TIMELINE_LOCK=new Object();
     private static final java.util.concurrent.ExecutorService BACKFILL_EXECUTOR=java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final java.util.List<Runnable> CALLBACKS=new java.util.ArrayList<>();

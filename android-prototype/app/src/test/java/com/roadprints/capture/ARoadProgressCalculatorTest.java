@@ -16,6 +16,126 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28)
 public class ARoadProgressCalculatorTest {
+    @Test public void classifiedUnionRespectsBothPartialEndpoints()throws Exception{
+        ARoadProgressCalculator c=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+        assertTrue(c.hasClassified(226));
+        for(double[] r:new double[][]{{.5,.75},{.25,.6},{.25,.6}})
+            c.addClassified(226,247,2,r[0],r[1],java.util.Collections.singleton("walk"));
+        ARoadProgressCalculator.Road road=c.finish().roads.get(0);
+        assertEquals(0,road.uniqueKm(),0);
+        assertEquals(1,road.coveredMapSections.size());
+        JSONArray line=road.coveredMapSections.get(0);
+        assertEquals(.3683192-.0001969*.25,line.getJSONArray(0).getDouble(0),1e-9);
+        assertEquals(.3683192-.0001969*.75,line.getJSONArray(line.length()-1).getDouble(0),1e-9);
+        assertEquals(1,road.journeyIds.size());
+    }
+    @Test public void retainedRetryIsBoundedAndRevisionScoped(){
+        MapActivity.WalkingRetry retry=new MapActivity.WalkingRetry();
+        assertFalse(retry.resume(1,0,0));
+        assertTrue(retry.resume(1,1,1));
+        assertFalse(retry.resume(1,1,2));
+        assertTrue(retry.resume(1,1,60001));
+        assertFalse(retry.resume(1,1,200000));
+        assertTrue(retry.resume(2,1,200001));
+        assertFalse(retry.resume(2,0,200002));
+    }
+    @Test public void sharedNodeUnionPreservesPartialContributors()throws Exception{
+        JSONArray a=new JSONArray("[0,51]"),b=new JSONArray("[0.001,51]");
+        LocalRoadCoverage.Section axis=new LocalRoadCoverage.Section("11:12","",1000,a,b,
+                java.util.Collections.singletonMap("walk",new int[]{0,600}));
+        LocalRoadCoverage.Section reverse=new LocalRoadCoverage.Section("osm:8:11:12","",1000,b,a,
+                java.util.Collections.singletonMap("drive",new int[]{200,600}));
+        LocalRoadCoverage.Section union=R511Map.combine(axis,reverse);
+        assertEquals(800,union.uniqueMillimetres);
+        assertArrayEquals(new int[]{400,800},union.history.get("drive"));
+        assertEquals(600,axis.uniqueMillimetres);
+        assertEquals(400,reverse.uniqueMillimetres);
+        assertNull(R511Map.combine(axis,new LocalRoadCoverage.Section("osm:8:11:12","",1000,
+                new JSONArray("[0.001,51.0001]"),a,reverse.history)));
+        assertNull(R511Map.combine(axis,new LocalRoadCoverage.Section("osm:8:11:13","",1000,b,a,reverse.history)));
+    }
+    @Test public void tiedEndpointsRequireTraversalInOneFeature()throws Exception{
+        ARoadProgressCalculator calculator=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+        String a="[0.2884902,51.4503616]",b="[0.2877386,51.4502172]",mid="[0.2881144,51.4502894]";
+        int i=0;
+        for(String line:new String[]{a+","+b,b+","+mid+","+a,a+","+mid,mid+","+b,a+",[0.2881144,51.4505],"+b}){
+            JSONObject feature=new JSONObject().put("type","Feature")
+                    .put("properties",new JSONObject().put("road_ref","A226").put("road_region","GB").put("distance_m",55))
+                    .put("geometry",new JSONObject().put("type","LineString").put("coordinates",new JSONArray("["+line+"]")));
+            JSONObject journey=new JSONObject().put("journey_id","cross"+i).put("mode","driving").put("processing_status","complete")
+                    .put("processing_result",new JSONObject().put("a_road_geojson",new JSONObject()
+                    .put("type","FeatureCollection").put("features",new JSONArray().put(feature))));
+            JSONArray rows=calculator.contribution(journey);
+            assertTrue(calculator.accepts(rows));
+            JSONObject row=rows.getJSONObject(0);
+            assertEquals(i<2,row.getJSONArray("spans").toString().contains("519"));
+            if(i==0){
+                calculator.addContribution("first",rows);
+                calculator.addContribution("again",rows);
+                ARoadProgressCalculator.Road merged=calculator.finish().roads.get(0);
+                assertEquals(4,merged.covered.size());
+                double delta=merged.uniqueKm()-2*merged.totalKm/merged.referenceSections;
+                assertTrue(delta>0.054 && delta<0.055);
+                ARoadProgressCalculator foot=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+                foot.addContribution("walk",new JSONArray().put(new JSONObject(row.toString())
+                        .put("indices",new JSONArray("[519]")).put("spans",new JSONArray())));
+                foot.addContribution("drive",rows);
+                assertEquals(3,foot.finish().roads.get(0).covered.size());
+                calculator=new ARoadProgressCalculator(RuntimeEnvironment.getApplication());
+                row.put("reference",row.getString("reference").replace("/spans2",""));
+                assertFalse(calculator.accepts(rows));
+            }
+            i++;
+        }
+    }
+
+    @Test public void compactAnchorSetMatchesCanonicalSetUnionIterationAndRemoval() {
+        java.util.Set<Integer> compact = new ARoadProgressCalculator.CompactAnchorSet();
+        java.util.Set<Integer> original = new java.util.HashSet<>();
+        java.util.Random rng = new java.util.Random(310);
+        for (int i = 0; i < 30_000; i++) {
+            int index = rng.nextInt(120_000);
+            assertEquals(original.add(index), compact.add(index));
+        }
+        assertEquals(original.size(), compact.size());
+        assertEquals(original, compact);
+        assertEquals(compact, original);
+        assertTrue(compact.contains(0) == original.contains(0));
+        assertFalse(compact.contains(-1));
+        assertFalse(compact.contains("not an anchor"));
+        assertEquals(original.remove(103), compact.remove(103));
+
+        java.util.Set<Integer> second = new java.util.HashSet<>();
+        for (int i = 0; i < 5000; i++) second.add(rng.nextInt(120_000));
+        compact.addAll(second);
+        original.addAll(second);
+        assertEquals(original, compact);
+        java.util.Iterator<Integer> it = compact.iterator();
+        int removed = it.next();
+        it.remove();
+        assertTrue(original.remove(removed));
+        assertEquals(original, compact);
+        assertEquals(original.size(), compact.size());
+        compact.clear();
+        assertTrue(compact.isEmpty());
+        assertEquals(0, compact.size());
+    }
+
+    @Test public void compactAnchorSetDoesNotDuplicateRepeatedCoveredReferenceIntervals()
+            throws Exception {
+        ARoadProgressCalculator.Road road = new ARoadProgressCalculator.Road(
+                "GB:A226", "A226", "GB");
+        road.referenceAvailable = true;
+        road.referenceSections = 100;
+        road.totalKm = 10;
+        road.covered.add(3);
+        road.covered.add(3);
+        road.covered.addAll(java.util.List.of(4, 5, 4, 6));
+        assertEquals(4, road.covered.size());
+        assertEquals(4.0, road.percent(), 0.00001);
+        assertEquals(0.4, road.uniqueKm(), 0.00001);
+    }
+
     @Test public void bundledCanonicalARoadProducesAggregateCoverageAndMapSections() throws Exception {
         Context app=RuntimeEnvironment.getApplication();
         JSONObject reference;
@@ -50,6 +170,106 @@ public class ARoadProgressCalculatorTest {
         assertFalse(road.coveredMapSections.isEmpty());
         assertFalse(road.incompleteMapSections.isEmpty());
         assertEquals(1000,road.matchedMetres,0.001);
+    }
+
+    @Test public void mixedModeAcceptedARoadEvidenceAddsToOneCanonicalRoad() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        JSONObject reference;
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                app.getAssets().open("GB-A1.json"), StandardCharsets.UTF_8))) {
+            StringBuilder buffer = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) buffer.append(line);
+            reference = new JSONObject(buffer.toString());
+        }
+        JSONArray coordinates = reference.getJSONArray("paths").getJSONArray(0);
+        JSONObject feature = new JSONObject().put("type", "Feature")
+                .put("properties", new JSONObject().put("road_ref", "A1")
+                        .put("road_region", "GB").put("distance_m", 1000))
+                .put("geometry", new JSONObject().put("type", "LineString")
+                        .put("coordinates", coordinates));
+        ARoadProgressCalculator calculator = new ARoadProgressCalculator(app, false);
+        java.util.Map<String, JSONArray> byMode = new java.util.LinkedHashMap<>();
+        for (String mode : java.util.List.of("driving", "walking", "running", "cycling")) {
+            JSONObject journey = new JSONObject().put("journey_id", mode + "-a1")
+                    .put("mode", mode).put("processing_status", "complete")
+                    .put("processing_result", new JSONObject().put("a_road_geojson",
+                            new JSONObject().put("type", "FeatureCollection")
+                                    .put("features", new JSONArray().put(feature))));
+            JSONArray contribution = calculator.contribution(journey);
+            assertEquals("Expected accepted " + mode + " A-road evidence", 1, contribution.length());
+            assertTrue(calculator.accepts(contribution));
+            byMode.put(mode, contribution);
+            calculator.addContribution(mode + "-a1", contribution);
+        }
+        ARoadProgressCalculator.Summary result = calculator.finish();
+        assertEquals(1, result.roads.size());
+        ARoadProgressCalculator.Road road = result.roads.get(0);
+        assertEquals(4, road.journeyIds.size());
+        assertTrue(road.percent() > 0);
+        ARoadProgressCalculator drivingOnly = new ARoadProgressCalculator(app, false);
+        drivingOnly.addContribution("driving-a1", byMode.get("driving"));
+        assertEquals(drivingOnly.finish().roads.get(0).percent(), road.percent(), 0.000001);
+    }
+
+    @Test public void acceptedFootCanonicalSectionUnionsIntoExistingARoadNotParallelCarriageway()
+            throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        JSONObject reference;
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                app.getAssets().open("GB-A1.json"), StandardCharsets.UTF_8))) {
+            StringBuilder content = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) content.append(line);
+            reference = new JSONObject(content.toString());
+        }
+        JSONArray path = reference.getJSONArray("paths").getJSONArray(0);
+        LocalRoadNetwork.Edge correct = null;
+        ARoadProgressCalculator calc = new ARoadProgressCalculator(app, false);
+        for (int i = 1; i < path.length(); i++) {
+            JSONArray a = path.getJSONArray(i - 1), b = path.getJSONArray(i);
+            double ax = a.getDouble(0), ay = a.getDouble(1);
+            double bx = b.getDouble(0), by = b.getDouble(1);
+            int mm = RoadReference.groundMillimetres(ax, ay, bx, by);
+            if (mm < 5_000 || mm > 1_000_000) continue;
+            LocalRoadNetwork.Edge candidate = new LocalRoadNetwork.Edge(4_321, 10, 11, "A1",
+                    RoadReference.point(ax, ay), RoadReference.point(bx, by),
+                    0, false, mm, -1);
+            if (calc.addAcceptedFootSections("walking-first", java.util.Map.of(candidate,
+                    java.util.List.of(new LocalRoadNetwork.Interval(0, mm)))) > 0) {
+                correct = candidate;
+                break;
+            }
+        }
+        assertNotNull("Expected exact road geometry to hit an A1 reference anchor", correct);
+        var full = java.util.Map.of(correct, java.util.List.of(
+                new LocalRoadNetwork.Interval(0, correct.mm)));
+        JSONObject compact = calc.acceptedFootContribution(full);
+        assertTrue(compact.getInt("sections") > 0);
+        ARoadProgressCalculator cached = new ARoadProgressCalculator(app, false);
+        assertTrue(cached.accepts(compact.getJSONArray("rows")));
+        cached.addContribution("walking-first", compact.getJSONArray("rows"));
+        cached.addContribution("walking-repeat", compact.getJSONArray("rows"));
+        assertTrue(calc.addAcceptedFootSections("walking-repeat", full) > 0);
+        ARoadProgressCalculator.Summary summary = calc.finish();
+        ARoadProgressCalculator.Road road = summary.roads.stream()
+                .filter(r -> r.ref.equals("A1")).findFirst().orElseThrow();
+        assertEquals(2, road.journeyIds.size());
+        ARoadProgressCalculator.Road cachedRoad = cached.finish().roads.get(0);
+        assertEquals(road.covered, cachedRoad.covered);
+        assertEquals(road.journeyIds, cachedRoad.journeyIds);
+        assertTrue(road.percent() > 0);
+
+        // Ten metres alongside the reference is a distinct physical road.
+        LocalRoadNetwork.Edge parallel = new LocalRoadNetwork.Edge(4_322, 20, 21, "A1",
+                new LocalRoadNetwork.Point(correct.a.x(), correct.a.y() + 11),
+                new LocalRoadNetwork.Point(correct.b.x(), correct.b.y() + 11),
+                0, false, correct.mm, -1);
+        ARoadProgressCalculator parallelOnly = new ARoadProgressCalculator(app, false);
+        assertEquals(0, parallelOnly.addAcceptedFootSections("wrong-carriageway",
+                java.util.Map.of(parallel, java.util.List.of(
+                        new LocalRoadNetwork.Interval(0, parallel.mm)))));
+        assertTrue(parallelOnly.finish().roads.isEmpty());
     }
 
     @Test public void statisticsCoverageMatchesMapWithoutRetainingGeometryOrLookupData() throws Exception {
@@ -114,4 +334,5 @@ public class ARoadProgressCalculatorTest {
         assertSame(counted,stats.finish());assertSame(mapped,map.finish());
     }
 }
+
 
