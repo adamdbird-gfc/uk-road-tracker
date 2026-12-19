@@ -1,0 +1,54 @@
+name: Check centreline budget with public A-road references
+on:
+  push:
+    branches: [fix/native-337-centrelines]
+    paths: [.github/workflows/geometry-budget.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            canonical-a-roads-v5
+      - name: Estimate buffer demand at observed overflow edge and section counts
+        run: |
+          python3 - <<'PY'
+          import math,glob,json,random
+          names=sorted(glob.glob('canonical-a-roads-v5/GB-A[0-9]*.json'))
+          random.Random(337).shuffle(names)
+          def size(p,tol):
+              if len(p)<3:return 1
+              stack=[(0,len(p)-1)]
+              edges=0
+              while stack:
+                  a,b=stack.pop();d=tol;at=None;ab=p[b]-p[a]
+                  for i in range(a+1,b):
+                      ap=p[i]-p[a]
+                      e=abs(ap-ab*min(1,max(0,(ap/ab).real))) if ab else abs(ap)
+                      if e>d:d=e;at=i
+                  if at is None:edges+=1
+                  else:stack.extend([(a,at),(at,b)])
+              return edges
+          from collections import Counter
+          c=Counter()
+          for n in names:
+              c['roads']+=1
+              for pts in json.load(open(n))['paths']:
+                  if len(pts)<2:continue
+                  sx=111195*math.cos(math.radians(pts[0][1]))
+                  p=[complex(sx*x,111195*y) for x,y,*_ in pts]
+                  l=sum(abs(b-a) for a,b in zip(p,p[1:]))
+                  if l<=2:continue
+                  c['anchors']+=int(l//100)+(l%100>2)
+                  c['paths']+=1
+                  for t in [.85,1.5,2.5]:
+                      c[t]+=size(p,t)
+              if c['anchors']>=145677:break
+          print(c)
+          for t in [.85,1.5,2.5]:print('Estimated buffer words',t,c[t]+2*c['paths'],'limit',393216)
+          PY
