@@ -30,10 +30,36 @@ final class DrivingJourneyPreparation {
                 throw new IllegalStateException("Driving capture timing does not align with its route. The original recording is preserved.");
             previous=time;
         }
+        java.util.List<IntermediateVisit> visits = IntermediateVisit.excursions(journey);
+        JSONArray excluded = new JSONArray();
+        int start = 0;
+        for (IntermediateVisit visit : visits) {
+            int end = start;
+            while (end < samples.length() && samples.getJSONArray(end).optLong(3) <= visit.parked) end++;
+            int next = end;
+            while (next < samples.length() && samples.getJSONArray(next).optLong(3) < visit.resumed) next++;
+            if (next == end) continue;
+            // Separate matcher requests, never join across the excluded pedestrian interval.
+            appendSection(out, samples, points, start, end);
+            excluded.put(new JSONArray().put(end).put(next));
+            start = next;
+        }
+        appendSection(out, samples, points, start, points.length());
+        if (out.sections.isEmpty()) throw new IllegalStateException("No supported driving section remains.");
+        if (excluded.length() > 0) {
+            out.changed = true;
+            out.details.put("excluded_walk_ranges_end_exclusive", excluded);
+        }
+        return out;
+    }
+
+    private static void appendSection(TimelineRoadPreparation.Prepared out, JSONArray samples,
+                                      JSONArray points, int start, int end) throws Exception {
+        if (end-start < 2) return;
         JSONArray filtered=new JSONArray(),uncorroborated=new JSONArray();
         java.util.List<Integer> originalIndices=new java.util.ArrayList<>();
-        for(int i=0;i<points.length();i++){
-            if(unsupportedInteriorFix(samples,i))uncorroborated.put(i);
+        for(int i=start;i<end;i++){
+            if(i>start && i<end-1 && unsupportedInteriorFix(samples,i))uncorroborated.put(i);
             else {filtered.put(points.get(i));originalIndices.add(i);}
         }
         JSONArray retained=new JSONArray(), omitted=new JSONArray();
@@ -44,11 +70,15 @@ final class DrivingJourneyPreparation {
             else retained.put(point);
         }
         retained.put(filtered.get(filtered.length()-1));
-        out.sections.add(retained); out.changed=omitted.length()>0||uncorroborated.length()>0;
+        out.sections.add(retained); out.changed|=omitted.length()>0||uncorroborated.length()>0;
+        if (out.details.has("uncorroborated_fix_indices")) {
+            for(int i=0;i<uncorroborated.length();i++)out.details.getJSONArray("uncorroborated_fix_indices").put(uncorroborated.get(i));
+            for(int i=0;i<omitted.length();i++)out.details.getJSONArray("redundant_point_indices").put(omitted.get(i));
+            return;
+        }
         out.details.put("version",2).put("evidence_status","android_capture_available")
                 .put("uncorroborated_fix_indices",uncorroborated)
                 .put("redundant_point_indices",omitted).put("original_geometry_preserved",true);
-        return out;
     }
 
     private static boolean unsupportedInteriorFix(JSONArray samples,int index){

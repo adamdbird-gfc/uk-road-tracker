@@ -547,7 +547,7 @@ public final class MatchingCoordinator {
         }
         if (capturedDrive) {
             stored.put("road_preparation",road.details);
-            if(result.optBoolean("capture_partial_match")) {
+            if(result.optBoolean("capture_partial_match") || road.details.has("excluded_walk_ranges_end_exclusive")) {
                 if(!stored.has("original_distance_meters"))stored.put("original_distance_meters",stored.optDouble("distance_meters",0));
                 stored.put("distance_meters",result.getDouble("matched_distance_m"))
                         .put("distance_source","validated_road_sections");

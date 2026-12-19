@@ -17,7 +17,10 @@ final class ServiceStationEvidence {
             return new HashSet<>();
         // Raw samples include stationary tails removed from the displayed journey route.
         JSONArray samples = ArrivalDwellEvidence.samples(journey);
-        return stops(samples, stations);
+        Set<String> ids = new HashSet<>();
+        for (VenueStopDetector.Stop stop : VenueStopDetector.visits(journey, samples, stations, STOP_RADIUS_METRES))
+            ids.add(stop.id);
+        return ids;
     }
 
     static Set<String> stops(JSONArray samples, JSONArray stations) {

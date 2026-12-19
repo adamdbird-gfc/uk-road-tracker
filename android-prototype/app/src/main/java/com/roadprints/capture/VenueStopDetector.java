@@ -6,9 +6,27 @@ import java.util.List;
 /** Timed, accurate stationary evidence shared by every venue catalogue. */
 final class VenueStopDetector {
     static final class Stop {
+        final boolean intermediate;
         final String id;final long first,last;final double lat,lng,accuracy;
-        Stop(String id,long first,long last,double lat,double lng,double accuracy){this.id=id;this.first=first;this.last=last;this.lat=lat;this.lng=lng;this.accuracy=accuracy;}
+        Stop(String id,long first,long last,double lat,double lng,double accuracy){
+            this(id,first,last,lat,lng,accuracy,false);
+        }
+        Stop(String id,long first,long last,double lat,double lng,double accuracy,boolean intermediate){
+            this.intermediate=intermediate;this.id=id;this.first=first;this.last=last;this.lat=lat;this.lng=lng;this.accuracy=accuracy;}
     }
+    static List<Stop> visits(JSONObject journey,JSONArray samples,JSONArray venues,double radius){
+        List<Stop> result=stops(samples,venues);
+        if(venues==null)return result;
+        for(IntermediateVisit visit:IntermediateVisit.excursions(journey)){
+            Stop candidate=visit.identify(venues,radius);
+            // Retain existing stop keys, including any owner reviews.
+            boolean existing=false;
+            for(Stop stop:result)if(stop.first<=visit.resumed && stop.last>=visit.parked)existing=true;
+            if(!existing && candidate!=null)result.add(candidate);
+        }
+        return result;
+    }
+
     static List<Stop> stops(JSONArray samples,JSONArray venues){
         List<Stop> out=new ArrayList<>();if(samples==null||venues==null)return out;
         String active="";long first=0,previous=0;int count=0;double lat0=0,lng0=0,worst=0;boolean added=false;
