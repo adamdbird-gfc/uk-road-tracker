@@ -6,9 +6,11 @@ import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner.class)
+@org.robolectric.annotation.Config(sdk=28)
 public class IntermediateVisitTest {
     private static final long T = 1700000000000L;
-    private static JSONObject drive() throws Exception {
+    static JSONObject drive() throws Exception {
         JSONArray history = new JSONArray(), fixes = new JSONArray();
         String[] activity = {"in a vehicle","walking","still","walking","in a vehicle"};
         int[] times = {0,20,50,60,90};
