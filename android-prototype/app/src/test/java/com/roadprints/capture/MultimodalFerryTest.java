@@ -106,19 +106,27 @@ public class MultimodalFerryTest {
         assertFalse(MatchFailure.retryNow(new MatchFailure(504,"timeout"),0));assertFalse(MatchFailure.retryable(new MatchFailure(422,"bad points")));
         assertFalse(MatchFailure.retryable(new IllegalStateException("Matched drive exceeds its GPS distance evidence")));
     }
-    @Test public void networkOverviewOmitsFerryButPreservesRecordedJourneyGeometry() throws Exception {
+    @Test public void networkOverviewKeepsRecordedFerrySeparateFromRoadCredit() throws Exception {
         app.getSharedPreferences("roadprints_ncn_national_v2",0).edit().putBoolean("enabled",false).commit();
         JourneyStore.save(app,journey("crossing",crossing()).put("mode","ferry").put("processing_status","pending"));
         org.robolectric.android.controller.ActivityController<MapActivity> controller=Robolectric.buildActivity(MapActivity.class);
         MapActivity screen=controller.get();
         java.lang.reflect.Method method=MapActivity.class.getDeclaredMethod("readMapRoutes",JourneyFilters.class,java.time.LocalDate.class,java.time.ZoneId.class);method.setAccessible(true);
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)method.invoke(screen,JourneyFilters.all(),java.time.LocalDate.now(),java.time.ZoneOffset.UTC);
-        assertTrue(routes.ferrySections.isEmpty());assertTrue(routes.sections.isEmpty());assertTrue(routes.motorwaySections.isEmpty());
+        assertEquals(1,routes.ferrySections.size());
+        String layer=routes.ferrySections.get(0).toString();
+        assertTrue(routes.sections.isEmpty());
+        assertTrue(routes.motorwaySections.isEmpty());
+        assertTrue(routes.coveredARoadSections.isEmpty());
+        assertEquals(0L,routes.localRoadMillimetres);
         routes=(MapActivity.MapRoutes)method.invoke(screen,JourneyFilters.all(),java.time.LocalDate.now(),java.time.ZoneOffset.UTC);
-        assertTrue(routes.ferrySections.isEmpty());
+        assertEquals(1,routes.ferrySections.size());
+        assertEquals(layer,routes.ferrySections.get(0).toString());
         assertTrue(JourneyFilters.matchesFilter(JourneyStore.get(app,"crossing"),7));
         java.lang.reflect.Method encode=MapActivity.class.getDeclaredMethod("mapRoutesToCache",MapActivity.MapRoutes.class);encode.setAccessible(true);
-        assertEquals(0,((JSONObject)encode.invoke(screen,routes)).getJSONArray("ferries").length());
+        JSONArray cached=((JSONObject)encode.invoke(screen,routes)).getJSONArray("ferries");
+        assertEquals(1,cached.length());
+        assertEquals(layer,cached.getJSONArray(0).toString());
         assertEquals(journey("crossing", crossing()).getJSONObject("route_geometry").toString(),
                 JourneyStore.recordedGeometry(app, "crossing").toString());
     }
