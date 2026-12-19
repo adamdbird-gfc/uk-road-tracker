@@ -44,6 +44,7 @@ final class PerformanceDiagnostics {
             }catch(Exception ignored){/* Diagnostics cannot interrupt the app. */}
         },1,1,TimeUnit.SECONDS);
     }
+    @androidx.annotation.RequiresApi(30)
     private static void recordPreviousExit(Application application) {
         try {
             var manager = application.getSystemService(android.app.ActivityManager.class);
