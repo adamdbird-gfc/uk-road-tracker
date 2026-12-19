@@ -1,0 +1,91 @@
+name: Build 337 native r511 offline surface acceptance with interval credit checks and recovery evidence
+on:
+  push:
+    branches: [fix/native-337-centrelines]
+    paths:
+      - .github/workflows/r511-surface-337.yml
+      - android-prototype/app/src/acceptance/**
+      - android-prototype/app/src/androidTest/**/R511Test.java
+permissions:
+  contents: read
+jobs:
+  surface:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source isolation against protected main
+        run: |
+          set -euo pipefail
+          echo "AndroidTree=$(git rev-parse HEAD:android-prototype)"
+          echo "MainTree=$(git rev-parse origin/main)"
+          git diff --stat "$(git merge-base origin/main HEAD)" origin/main -- android-prototype
+          git diff --stat origin/main HEAD -- canonical-a-roads-v5 reference-data/all-road-coverage | tail -5
+          git ls-tree --name-only origin/main:.github/workflows
+          git diff --exit-code 5e3403d0554ea788c00db07f2c1fcc3e8198a319 HEAD -- android-prototype
+      - name: Verify exact endpoints, interval ownership and connectivity
+        run: python3 android-prototype/tools/test_physical.py
+      - uses: actions/checkout@v4
+        with:
+          ref: 57930373ebf7bbb6268f1161262d386c4d3f870b
+          path: pinned
+          sparse-checkout: |
+            map-laboratory/reference-network/v1
+            map-laboratory/reference-network/confidence-v1
+          persist-credentials: false
+      - name: Assemble pinned offline LAB assets
+        run: |
+          set -euo pipefail
+          dest="$PWD/android-prototype/app/src/main/assets/lab511"
+          cd pinned/map-laboratory
+          cp route-first.js logical-corridors.js exploration-first.js reference-confidence.js independent-road-network.js road-mileage.js rail-transition.js roadside-centreline.js canonical-coverage.js route-led-coverage.js unified-coverage.js rail-transport.js "$dest/"
+          cp --parents reference-network/logical-corridors-v1.json.gz reference-network/{v1/r9-index.json,confidence-v1/index.json} reference-network/v1/station-*.json "$dest/"
+          for index in reference-network/{v1/r9-index.json,confidence-v1/index.json}; do
+            jq -er '.tiles[]' "$index" | while read -r tile; do
+              [[ "$tile" =~ ^-?[0-9]+_-?[0-9]+$ ]]
+              cp --parents "$(dirname "$index")/$tile.json.gz" "$dest/"
+            done
+          done
+          find "$dest/reference-network" -name '*.gz' -print0 | while IFS= read -r -d '' part; do
+            gzip -dc "$part" > "$part.bin"
+            rm "$part"
+          done
+          du -sh "$dest"
+          python3 "$GITHUB_WORKSPACE/android-prototype/tools/pack_classified.py"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Assemble offline test from pinned LAB and public reference fixtures
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          gradle --no-daemon -p android-prototype :app:assembleAcceptance :app:assembleAcceptanceAndroidTest
+      - name: Test archive edit and repeat contributions on Android
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image="system-images;android-35;default;x86_64"
+          sdkmanager --install emulator "$image" >/dev/null
+          echo no | avdmanager create avd -n rehearsal -k "$image" --force
+          sudo chmod 666 /dev/kvm
+          emulator -avd rehearsal -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -partition-size 4096 >"$RUNNER_TEMP/boot.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$pid" || { tail -20 "$RUNNER_TEMP/boot.log"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 2
+          done
+          adb install "$(find android-prototype/app/build/outputs/apk/acceptance -name '*.apk' | head -1)"
+          adb install "$(find android-prototype/app/build/outputs/apk/androidTest/acceptance -name '*.apk' | head -1)"
+          adb shell am instrument -w -e class com.roadprints.capture.R511Test com.roadprints.capture.milepostacceptance.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/result"
+          adb logcat -d -s SurfaceGate:I | grep 'lines=46967'
+          grep -F 'OK (3 tests)' "$RUNNER_TEMP/result"
