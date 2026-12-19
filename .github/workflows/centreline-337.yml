@@ -1,0 +1,64 @@
+name: Verify 337 geometry, visits and archive safeguards
+on:
+  push:
+    branches: [fix/native-337-centrelines]
+    paths: ['android-prototype/**', '.github/workflows/centreline-337.yml']
+permissions:
+  contents: read
+jobs:
+  preserve:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact endpoints, interval ownership and connectivity
+        run: python3 android-prototype/tools/test_physical.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Load the verified Build 314 reference assets
+        env:
+          CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sdkmanager_path="${ANDROID_HOME:?Android SDK is required}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager_path" ]]; then sdkmanager_path="$(command -v sdkmanager)"; fi
+          "$sdkmanager_path" --install "platforms;android-35" "build-tools;35.0.0"
+          gh release download roadprints-0.25.268-314 --pattern Roadprints-0.25.268-314.apk --output "$RUNNER_TEMP/installed-314.apk"
+          echo "e91f83346adfe0f37e78c4cdc4af7f9e8b0d9886467446dbbe965e153612e4a0  $RUNNER_TEMP/installed-314.apk" | sha256sum -c -
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$RUNNER_TEMP/installed-314.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          export REFERENCE_ASSETS='historic-counties/boundaries.bin railway/national.json railway/national.sqlite.gzip uk-road-reference-v1.bin'
+          echo "REFERENCE_ASSETS=$REFERENCE_ASSETS" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os, pathlib, shutil, zipfile
+          with zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP']) / 'installed-314.apk') as source:
+              for asset in os.environ['REFERENCE_ASSETS'].split():
+                  path = pathlib.Path('android-prototype/app/src/main/assets') / asset
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with source.open('assets/' + asset) as inp, path.open('wb') as out:
+                      shutil.copyfileobj(inp, out)
+          PY
+      - name: Run the release baseline checks
+        working-directory: android-prototype
+        run: |
+          set -euo pipefail
+          echo "allprojects { tasks.withType(Test).configureEach { maxHeapSize = '3g' } }" > "$RUNNER_TEMP/map-test-heap.gradle"
+          gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" :app:testAcceptanceUnitTest \
+            --tests '*RoadShapeTest' --tests '*IntermediateVisitTest' --tests '*DrivingJourneyPreparationTest' --tests '*Venue*Test' --tests '*ServiceStation*Test' --tests '*FootReferenceResidualTest' --tests '*FootpathResidualGeometryTest' --tests '*LocalRoadCoverage*Test' --tests '*ARoadDisplayBufferTest' --tests '*MapScanDeadlineTest' --tests '*OverseasMatchedGeometryTest' --tests '*MatchedCorridor*Test' \
+            --tests '*BulkJourneyDiagnosticsTest' --tests '*AcceptedRoadRouteTest' --tests '*OverviewJourneyScopeTest' --tests '*ARoadProgressCalculatorTest'
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET,glob
+          suites=[ET.parse(f).getroot() for f in glob.glob('app/build/test-results/testAcceptanceUnitTest/TEST-*.xml')]
+          for suite in suites: print(suite.attrib['name'],suite.attrib['tests'])
+          for suite in suites:
+              for log in suite.findall("system-out"):
+                  for line in (log.text or "").splitlines():
+                      if line.startswith(("Public network supported edges=","Bedford green=")): print(line)
+          assert len(suites)>=19
+          PY

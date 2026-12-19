@@ -224,7 +224,7 @@ public class OwnerUpgradeTest {
         android.util.Log.i("ParityFrame","grid and compact A1 projection identical");
     }
     @Test public void candidate()throws Exception{
-        assertEquals(335,version());
+        assertEquals(337,version());
         checkCompact();
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
@@ -287,7 +287,7 @@ public class OwnerUpgradeTest {
         assertEquals("new",ctx.getSharedPreferences("roadprints_map_journey_filters",0).getString("sentinel323",""));
     }
     @Test public void recovery()throws Exception{
-        assertEquals(336,version());
+        assertEquals(338,version());
         archive();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(open(),"displayedRoutes");
         assertFalse(routes.localRoadSegments.isEmpty());
@@ -338,7 +338,7 @@ public class OwnerUpgradeTest {
         assertTrue(PreparedMapCache.write(dir,335,m));
     }
     @Test public void volume()throws Exception{
-        assertEquals(335,version());
+        assertEquals(337,version());
         java.io.File dir=new java.io.File(ctx.getCacheDir(),"volume335");
         dir.mkdirs();
         var heap=new PerformanceDiagnostics.ArchiveHeapSample();
@@ -347,11 +347,11 @@ public class OwnerUpgradeTest {
         assertNull(PreparedMapCache.read(dir,336));
     }
     @Test public void restoreVolume()throws Exception{
-        assertEquals(335,version());
+        assertEquals(337,version());
         restoreLargeMap(new java.io.File(ctx.getCacheDir(),"volume335"));
     }
     @Test public void corruptVolume()throws Exception{
-        assertEquals(335,version());
+        assertEquals(337,version());
         var dir=new java.io.File(ctx.getCacheDir(),"volume335");
         try(var f=new java.io.RandomAccessFile(new java.io.File(dir,"prepared-map-335.bin"),"rw")){
             f.seek(301);
@@ -385,7 +385,7 @@ public class OwnerUpgradeTest {
                 (android.os.SystemClock.elapsedRealtime()-start)+" "+heap.description());
     }
     @Test public void archiveVolume()throws Exception{
-        assertEquals(335,version());
+        assertEquals(337,version());
         assertEquals(1,JourneyStore.archiveFiles(ctx).size());
         JSONObject j=JourneyStore.get(ctx,"fixture");
         String kind;
