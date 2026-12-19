@@ -296,9 +296,9 @@ final class VenueVisitStore {
         for(int i=0;i<outcomes.length();i++){
             JSONObject outcome=outcomes.getJSONObject(i);String key="native:"+id+":"+outcome.getString("stop_key");
             if(records.has(key))continue;
-            JSONObject previous=old.optJSONObject(key);
-            if(previous!=null&&"confirmed_native_stop".equals(previous.optString("source"))){records.put(key,previous);continue;}
             JSONObject venue=outcome.getJSONObject("venue");
+            JSONObject legacy=old.optJSONObject("legacy-native:"+id+":"+venue.optString("id"));
+            if(legacy!=null && legacy.optBoolean("dismissed"))continue;
             if(venue.has("permanently_closed_at")&&!VenueCompletion.before(venue,outcome.getString("visited_at")))continue;
             JSONObject record=proof(collection,venue,outcome.getBoolean("automatic")?"native_stop":"pending_native_stop",outcome.getString("visited_at"))
                     .put("journey_id",id).put("stop_key",outcome.getString("stop_key"))

@@ -17,6 +17,8 @@ final class VenueStopDetector {
     static List<Stop> visits(JSONObject journey,JSONArray samples,JSONArray venues,double radius){
         List<Stop> result=stops(samples,venues);
         if(venues==null)return result;
+        // A rolling queue can also satisfy the old 180 s / 80 m stop window.
+        result.removeIf(stop -> rollingTraffic(samples,stop));
         for(IntermediateVisit visit:IntermediateVisit.excursions(journey)){
             Stop candidate=visit.identify(venues,radius);
             // Retain existing stop keys, including any owner reviews.
@@ -25,6 +27,26 @@ final class VenueStopDetector {
             if(!existing && candidate!=null)result.add(candidate);
         }
         return result;
+    }
+
+    private static boolean rollingTraffic(JSONArray samples,Stop stop){
+        boolean approach=false,exit=false,travel=false;
+        int moving=0;
+        for(int i=0;i<samples.length();i++){
+            JSONArray p=samples.optJSONArray(i);
+            if(p==null||!(p.optDouble(2)>0 && p.optDouble(2)<=25))continue;
+            long time=p.optLong(3);
+            double speed=p.optDouble(4);
+            if(time<stop.first-120000 || time>stop.last+120000 || !Double.isFinite(speed))continue;
+            if(time<stop.first){if(speed>=3)approach=true;continue;}
+            if(time>stop.last){if(speed>=3)exit=true;continue;}
+            if(speed<0)continue;
+            if(speed<0.15)return false;
+            moving++;
+            double distance=ServiceStationEvidence.metres(stop.lat,stop.lng,p.optDouble(1),p.optDouble(0));
+            if(distance<100 && distance>stop.accuracy+p.optDouble(2)+10)travel=true;
+        }
+        return approach && exit && moving>=4 && travel;
     }
 
     static List<Stop> stops(JSONArray samples,JSONArray venues){

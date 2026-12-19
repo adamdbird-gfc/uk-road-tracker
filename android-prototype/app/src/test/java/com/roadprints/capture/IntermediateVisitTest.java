@@ -53,6 +53,23 @@ public class IntermediateVisitTest {
         assertEquals(original,j.toString());
     }
 
+    @Test public void premisesRequireReviewAndIndependentStopsKeepTheirKey() throws Exception {
+        VenueCollection.Definition premises=new VenueCollection.Definition("premises","Example","venue","venues",125,false,"",c->sites());
+        JSONObject journey=drive();
+        JSONArray outcomes=VenueEvidence.nativeVisits(premises,journey,sites());
+        assertEquals(1,outcomes.length());
+        assertFalse(outcomes.getJSONObject(0).getBoolean("automatic"));
+        JSONArray fixes=journey.getJSONArray("raw_capture_samples");
+        for(int i=0;i<fixes.length();i++)fixes.getJSONArray(i).put(3,T+i*27000L);
+        JSONArray history=journey.getJSONArray("activity_recognition_history");
+        int[] times={0,60,150,180,270};
+        for(int i=0;i<times.length;i++)history.getJSONObject(i).put("at_utc",Instant.ofEpochMilli(T+times[i]*1000L).toString());
+        assertEquals(1,IntermediateVisit.excursions(journey).size());
+        assertEquals(1,VenueStopDetector.stops(fixes,sites()).size());
+        assertEquals(1,VenueStopDetector.visits(journey,fixes,sites(),125).size());
+        assertFalse(VenueStopDetector.visits(journey,fixes,sites(),125).get(0).intermediate);
+    }
+
     @Test public void passingAndMotorwayQueueDoNotQualify() throws Exception {
         for(double speed:new double[]{20,0.2}){
             JSONObject j=drive();
@@ -62,6 +79,17 @@ public class IntermediateVisitTest {
         JSONObject j=drive();
         j.remove("activity_recognition_history");
         assertTrue(ServiceStationEvidence.visits(j,sites()).isEmpty());
+    }
+
+    @Test public void threeMinutesOfRollingTrafficIsNotParking() throws Exception {
+        JSONObject journey=drive();
+        JSONArray samples=new JSONArray();
+        for(int i=0;i<13;i++)samples.put(new JSONArray().put(0).put(51+i*5.0/111195)
+                .put(4).put(T+20000L*i).put(i==0||i==12 ? 7 : 0.25));
+        journey.put("raw_capture_samples",samples);
+        journey.remove("activity_recognition_history");
+        assertEquals(1,ServiceStationEvidence.stops(samples,sites()).size());
+        assertTrue(ServiceStationEvidence.visits(journey,sites()).isEmpty());
     }
 
     @Test public void requireUnambiguousPositionAndReturn() throws Exception {

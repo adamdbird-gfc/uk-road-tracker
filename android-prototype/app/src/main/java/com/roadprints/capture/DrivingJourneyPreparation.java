@@ -32,6 +32,9 @@ final class DrivingJourneyPreparation {
         }
         java.util.List<IntermediateVisit> visits = IntermediateVisit.excursions(journey);
         JSONArray excluded = new JSONArray();
+        out.details.put("version",2).put("evidence_status","android_capture_available")
+                .put("uncorroborated_fix_indices",new JSONArray())
+                .put("redundant_point_indices",new JSONArray()).put("original_geometry_preserved",true);
         int start = 0;
         for (IntermediateVisit visit : visits) {
             int end = start;
@@ -56,13 +59,13 @@ final class DrivingJourneyPreparation {
     private static void appendSection(TimelineRoadPreparation.Prepared out, JSONArray samples,
                                       JSONArray points, int start, int end) throws Exception {
         if (end-start < 2) return;
-        JSONArray filtered=new JSONArray(),uncorroborated=new JSONArray();
+        JSONArray filtered=new JSONArray(),uncorroborated=out.details.getJSONArray("uncorroborated_fix_indices");
         java.util.List<Integer> originalIndices=new java.util.ArrayList<>();
         for(int i=start;i<end;i++){
             if(i>start && i<end-1 && unsupportedInteriorFix(samples,i))uncorroborated.put(i);
             else {filtered.put(points.get(i));originalIndices.add(i);}
         }
-        JSONArray retained=new JSONArray(), omitted=new JSONArray();
+        JSONArray retained=new JSONArray(), omitted=out.details.getJSONArray("redundant_point_indices");
         retained.put(filtered.get(0));
         for(int i=1;i<filtered.length()-1;i++) {
             JSONObject before=retained.getJSONObject(retained.length()-1), point=filtered.getJSONObject(i), after=filtered.getJSONObject(i+1);
@@ -71,14 +74,6 @@ final class DrivingJourneyPreparation {
         }
         retained.put(filtered.get(filtered.length()-1));
         out.sections.add(retained); out.changed|=omitted.length()>0||uncorroborated.length()>0;
-        if (out.details.has("uncorroborated_fix_indices")) {
-            for(int i=0;i<uncorroborated.length();i++)out.details.getJSONArray("uncorroborated_fix_indices").put(uncorroborated.get(i));
-            for(int i=0;i<omitted.length();i++)out.details.getJSONArray("redundant_point_indices").put(omitted.get(i));
-            return;
-        }
-        out.details.put("version",2).put("evidence_status","android_capture_available")
-                .put("uncorroborated_fix_indices",uncorroborated)
-                .put("redundant_point_indices",omitted).put("original_geometry_preserved",true);
     }
 
     private static boolean unsupportedInteriorFix(JSONArray samples,int index){
