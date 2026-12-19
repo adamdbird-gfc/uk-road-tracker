@@ -17,6 +17,7 @@ on:
       - 'scripts/*milepost*.py'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: milepost-evidence-${{ github.head_ref }}
   cancel-in-progress: false
@@ -33,13 +34,25 @@ jobs:
         with:
           persist-credentials: false
       - name: Restore the same exact reference cache as Android builds
+        id: pins
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             .cache/ncn/catalogue.db
             android-prototype/app/src/main/assets/historic-counties/boundaries.bin
           key: reference-pins-v2-${{ runner.os }}-${{ hashFiles('android-prototype/app/src/main/assets/ncn-national/manifest.json', 'android-prototype/app/src/main/assets/historic-counties/catalogue.json') }}
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
+      - name: Recover the exact offline reference bundle from the existing repository artifact
+        if: steps.pins.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/12769111230/zip" > "$RUNNER_TEMP/pins.zip"
+          echo "63acdcce63fe0cd9cdb191ebb98b65d0b7891350756e1008e243427fdaf84a53  $RUNNER_TEMP/pins.zip" | sha256sum -c -
+          mkdir -p .cache/ncn android-prototype/app/src/main/assets/historic-counties
+          unzip -p "$RUNNER_TEMP/pins.zip" catalogue.db > .cache/ncn/catalogue.db
+          unzip -p "$RUNNER_TEMP/pins.zip" boundaries.bin > android-prototype/app/src/main/assets/historic-counties/boundaries.bin
       - name: Verify restored reference bytes against packaged source pins
         shell: bash
         run: |
@@ -57,6 +70,14 @@ jobs:
               assert hashlib.file_digest(path.open('rb'),'sha256').hexdigest()==digest,f'Invalid SHA-256: {file}'
               print('Verified pinned reference:',file)
           PY
+      - name: Save the verified PR-scoped pins for the subsequent clean validation
+        if: steps.pins.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            .cache/ncn/catalogue.db
+            android-prototype/app/src/main/assets/historic-counties/boundaries.bin
+          key: ${{ steps.pins.outputs.cache-primary-key }}
       - name: Require existing runner SDK and Java 17
         run: |
           test -n "$JAVA_HOME_17_X64" || { echo '::error::Runner Java 17 missing; no installation attempted.'; exit 1; }
