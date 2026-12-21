@@ -1,0 +1,47 @@
+name: Roadprints 339 verified owner APK
+on:
+  push:
+    branches: [fix/native-339-transitions]
+    paths: [.github/workflows/owner-339-publish.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: owner-339-publication
+jobs:
+  owner:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      CANDIDATE: 5467c5e41247269647bb3090fe79d8fed40d1f78
+      RUN: 50775714073
+      APK: Roadprints-0.25.293-339.apk
+      TAG: roadprints-0.25.293-339
+      CERT: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish the tested archive without rebuilding
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$CANDIDATE" HEAD -- android-prototype
+          gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$CANDIDATE" '.head_sha==$sha and .conclusion=="success"'
+          gh run download "$RUN" -n owner-339-verified-apk
+          sha256sum -c "$APK.sha256"
+          echo "2cc0437cafb5e7d3949d884d379dac7d1e1e34cecb2bff0f55a869086c86123d  $APK" | sha256sum -c -
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/apksigner" verify --print-certs "$APK" | grep -F "certificate SHA-256 digest: $CERT"
+          "$sdk/aapt" dump badging "$APK" | grep -F "package: name='com.roadprints.capture' versionCode='339' versionName='0.25.293'"
+          if ! git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then git push origin "$CANDIDATE:refs/tags/$TAG"; fi
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$CANDIDATE"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag "$APK" "$APK.sha256" --prerelease --latest=false --title 'Roadprints 0.25.293 (339) · Owner testing' --notes "Install over Build 337. Confirmed walking departures use earlier supported parking observations. Rematch eligible saved walks individually. Open Achievements to replay service history. Original evidence and distance limits remain. Existing saved vehicle legs are not rewritten. Real-device acceptance pending. Build 338 cannot downgrade 339 in place. Recovery requires a newly signed higher version. Android only. Verification https://github.com/$GH_REPO/actions/runs/$RUN"
+          fi
+          sha=$(sha256sum "$APK" | cut -d' ' -f1)
+          url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg apk "$APK" --arg sha "sha256:$sha" 'select(.prerelease and (.draft==false))|.assets[]|select(.name==$apk and .state=="uploaded" and .digest==$sha)|.browser_download_url')
+          echo "$url"
+          curl -fsSL --retry 4 --retry-all-errors --output "$RUNNER_TEMP/$APK" "$url"
+          cmp "$APK" "$RUNNER_TEMP/$APK"
+          echo "Verified $APK $sha"
