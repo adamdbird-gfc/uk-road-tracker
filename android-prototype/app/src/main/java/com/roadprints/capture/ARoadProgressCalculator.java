@@ -283,7 +283,10 @@ final class ARoadProgressCalculator {
                 }
                 if(joined!=null){
                     Reference source=reference(road);
-                    if(source!=null)matchLine(source,road,joined);
+                    if(source!=null){
+                        prepareGrid(source);
+                        matchLine(source,road,joined);
+                    }
                     continue;
                 }
             }

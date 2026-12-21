@@ -43,4 +43,24 @@ public class ServiceStationDirectoryTest {
                 VenueVisitStore.serviceJourneys(app,"station").keySet());
         assertTrue(VenueVisitStore.serviceJourneys(app,"missing").isEmpty());
     }
+
+    @Test public void expandedDirectoryRendersBeyondFiftyAndFiltersRows()throws Exception{
+        var activity=org.robolectric.Robolectric.buildActivity(AchievementsActivity.class).get();
+        java.util.List<VenueAchievements.Station> entries=new java.util.ArrayList<>();
+        for(int i=0;i<112;i++)entries.add(new VenueAchievements.Station("s"+i,"Station "+i,i<19));
+        android.view.ViewGroup panel=(android.view.ViewGroup)activity.stationDirectory(entries);
+        panel.getChildAt(0).performClick();
+        android.view.ViewGroup body=(android.view.ViewGroup)panel.getChildAt(1);
+        android.view.ViewGroup filters=(android.view.ViewGroup)((android.view.ViewGroup)body.getChildAt(0)).getChildAt(0);
+        android.view.ViewGroup rows=(android.view.ViewGroup)body.getChildAt(1);
+        assertEquals(112,rows.getChildCount());
+        assertTrue(rows.getChildAt(0).hasOnClickListeners());
+        assertFalse(rows.getChildAt(111).hasOnClickListeners());
+        filters.getChildAt(1).performClick();
+        assertEquals(19,rows.getChildCount());
+        filters.getChildAt(2).performClick();
+        assertEquals(93,rows.getChildCount());
+        filters.getChildAt(0).performClick();
+        assertEquals(112,rows.getChildCount());
+    }
 }

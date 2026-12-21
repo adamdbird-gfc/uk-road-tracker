@@ -977,7 +977,7 @@ public class AchievementsActivity extends Activity {
         finish();
     }
 
-    private View stationDirectory(List<VenueAchievements.Station> stations){
+    View stationDirectory(List<VenueAchievements.Station> stations){
         LinearLayout box=panel();
         TextView toggle=text("View all "+stations.size()+" service stations  ▾",17,GOLD,true);
         toggle.setGravity(Gravity.CENTER_VERTICAL);
