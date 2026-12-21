@@ -390,6 +390,23 @@ final class VenueVisitStore {
         }
     }
 
+    // Keep every supporting journey, including separate records grouped
+    // into one session. Timeline-only proofs have no native journey.
+    static synchronized java.util.Map<String,String> serviceJourneys(Context context,String station){
+        JSONObject records=read(context,CollectionAccessStore.SERVICES);
+        java.util.Map<String,String> dates=new java.util.LinkedHashMap<>();
+        java.util.Iterator<String> keys=records.keys();
+        while(keys.hasNext()){
+            JSONObject proof=records.optJSONObject(keys.next());
+            if(proof==null || station.isEmpty() || !station.equals(proof.optString("venue_id"))
+                    || proof.optBoolean("dismissed") || proof.optBoolean("pending"))continue;
+            String id=proof.optString("journey_id");
+            if(!id.isEmpty() && !id.contains("/") && !id.contains("\\"))
+                dates.putIfAbsent(id,proof.optString("visited_at"));
+        }
+        return dates;
+    }
+
     static synchronized JSONObject serviceLinks(Context context){
         JSONObject out=new JSONObject();JSONArray rows=records(context,CollectionAccessStore.SERVICES);
         try{for(int i=0;i<rows.length();i++){

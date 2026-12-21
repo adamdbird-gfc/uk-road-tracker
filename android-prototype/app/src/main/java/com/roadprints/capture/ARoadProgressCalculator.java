@@ -251,7 +251,43 @@ final class ARoadProgressCalculator {
             if(road==null){road=new Road(id,ref,region);roads.put(id,road);}
             road.matchedMetres+=Math.max(0,props.optDouble("distance_m",0));
             if(!jid.isEmpty()) road.journeyIds.add(jid);
-            addFeatureCoverage(road, feature.optJSONObject("geometry"));
+            JSONObject geometry=feature.optJSONObject("geometry");
+            // Matched ways are often separate features. Only a shared vertex
+            // in consecutive ways of this exact source chunk proves continuity.
+            int chunk=props.optInt("chunk_index",-1);
+            if(chunk>=0 && !journey.has("journey_corrections") && geometry!=null
+                    && "LineString".equals(geometry.optString("type"))){
+                JSONArray line=geometry.optJSONArray("coordinates");
+                JSONArray joined=null;
+                while(line!=null && line.length()>=2 && line.length()<=256 && i+1<features.length()){
+                    JSONObject next=features.optJSONObject(i+1);
+                    if(next==null || !UkRoadScope.candidateFeature(next))break;
+                    JSONObject attrs=next.optJSONObject("properties"),shape=next.optJSONObject("geometry");
+                    if(attrs==null || attrs.optInt("chunk_index",-1)!=chunk || shape==null
+                            || !ref.equals(normalize(attrs.optString("road_ref")))
+                            || !region.equalsIgnoreCase(attrs.optString("road_region"))
+                            || !"LineString".equals(shape.optString("type")))break;
+                    JSONArray part=shape.optJSONArray("coordinates");
+                    if(part==null || part.length()<2 || line.length()+part.length()>257)break;
+                    JSONArray end=line.optJSONArray(line.length()-1),start=part.optJSONArray(0);
+                    if(end==null || start==null || end.optDouble(0)!=start.optDouble(0)
+                            || end.optDouble(1)!=start.optDouble(1))break;
+                    if(joined==null){
+                        joined=new JSONArray();
+                        for(int p=0;p<line.length();p++)joined.put(line.opt(p));
+                    }
+                    for(int p=1;p<part.length();p++)joined.put(part.opt(p));
+                    line=joined;
+                    road.matchedMetres+=Math.max(0,attrs.optDouble("distance_m",0));
+                    i++;
+                }
+                if(joined!=null){
+                    Reference source=reference(road);
+                    if(source!=null)matchLine(source,road,joined);
+                    continue;
+                }
+            }
+            addFeatureCoverage(road,geometry);
         }
     }
 
@@ -318,7 +354,7 @@ final class ARoadProgressCalculator {
                 ReferenceInfo meta=info(road);
                 String signature=meta.signature;
                 JSONArray indices=new JSONArray();for(int index:road.covered)indices.put(index);
-                if(meta.needsTraversal(indices))signature+="/spans2/shape1";
+                if(meta.needsTraversal(indices))signature+="/spans2/shape2";
                 JSONArray spans=new JSONArray();
                 for(int start:road.traversed)spans.put(start);
                 rows.put(new JSONObject().put("spans",spans).put("id",road.id).put("ref",road.ref).put("region",road.region)
@@ -340,7 +376,7 @@ final class ARoadProgressCalculator {
             for(int j=0;j<indices.length();j++)if(indices.getInt(j)<0||indices.getInt(j)>=count)return false;
             JSONArray spans=row.optJSONArray("spans");
             if(spans!=null)for(int j=0;j<spans.length();j++)if(!info.spanKm.containsKey(spans.getInt(j)))return false;
-            String expected=info.signature+(info.needsTraversal(indices)?"/spans2/shape1":"");
+            String expected=info.signature+(info.needsTraversal(indices)?"/spans2/shape2":"");
             if (!expected.equals(row.getString("reference"))) return false;
         }
         return true;
@@ -830,7 +866,7 @@ final class ARoadProgressCalculator {
 
     // Walk the two polylines at equal distance from the entry projection.
     // Check every vertex of BOTH lines. Between vertices the separation is
-    // bounded by the larger endpoint error. Never span a feature boundary.
+    // bounded by the larger endpoint error. Never infer a missing connector.
     static boolean follows(JSONArray line,int pivot,List<double[]> shape,int dir){
         int k=dir>0?0:shape.size()-1;
         double x=shape.get(k)[0],y=shape.get(k)[1],u=0,v=0;
@@ -844,6 +880,9 @@ final class ARoadProgressCalculator {
             if(len==0){if(i==pivot)return false;continue;}
             if(i==pivot){
                 double f=((x-a[0])*dx+(y-a[1])*dy)/(len*len);
+                // Six-decimal route coordinates can fall just inside the
+                // seven-decimal catalogue endpoint (Mercator metres).
+                if(f<0 && Math.hypot(x-a[0],y-a[1])<=0.16)f=0;
                 if(f<0 || f>=1)return false;
                 u=a[0]+f*dx;v=a[1]+f*dy;
                 if(Math.hypot(x-u,y-v)>ACCEPTED_FOOT_RADIUS_M)return false;
@@ -858,7 +897,14 @@ final class ARoadProgressCalculator {
                 }
                 if(!(Math.hypot(x-u,y-v)<=ACCEPTED_FOOT_RADIUS_M))return false;
                 if(k+dir<0 || k+dir>=shape.size())return true;
-                if(src<=ref)break;
+                if(src<=ref){
+                    if(k+2*dir<0 || k+2*dir>=shape.size()){
+                        double[] end=shape.get(k+dir);
+                        if(Math.hypot(x-end[0],y-end[1])<=0.35
+                                && Math.hypot(u-end[0],v-end[1])<=0.16)return true;
+                    }
+                    break;
+                }
             }
         }
         return false;

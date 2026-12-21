@@ -416,4 +416,35 @@ public class ARoadProgressCalculatorTest {
         p.edit().putString(collection+":records",proofs.toString()).commit();
         assertEquals(stale.contributions,AchievementsActivity.serviceRow(updated,ServiceStationStore.achievementSnapshot(app)).contributions);
     }
+
+    @Test public void roundedBendAcrossMatchedWaysRequiresExactChunkContinuity()throws Exception{
+        JSONArray arc=new JSONArray("[[0.3254219,51.443788],[0.3252955,51.4437318],[0.3252397,51.4436561],[0.3252262,51.443638],[0.3252301,51.4435747],[0.325256,51.4435254],[0.3252842,51.4434997],[0.3253124,51.4434739],[0.32538,51.4434496],[0.3254477,51.4434253],[0.3255306,51.4434254],[0.3256136,51.4434257]]");
+        ARoadProgressCalculator c=new ARoadProgressCalculator(RuntimeEnvironment.getApplication(),false);
+        for(String variant:new String[]{"connected","break","new chunk","corrected","different road"}){
+            JSONArray features=new JSONArray();
+            for(int i=1;i<arc.length();i++){
+                if(i==6 && variant.equals("break"))continue;
+                JSONArray pair=new JSONArray();
+                for(int j=i-1;j<=i;j++){
+                    JSONArray point=arc.getJSONArray(j);
+                    pair.put(new JSONArray().put(Math.round(point.getDouble(0)*1e6)/1e6)
+                            .put(Math.round(point.getDouble(1)*1e6)/1e6));
+                }
+                features.put(new JSONObject().put("type","Feature")
+                        .put("properties",new JSONObject().put("road_region","GB").put("distance_m",5)
+                        .put("chunk_index",i>5 && variant.equals("new chunk")?1:0)
+                        .put("road_ref",i==6 && variant.equals("different road")?"A227":"A226"))
+                        .put("geometry",new JSONObject().put("type","LineString").put("coordinates",pair)));
+            }
+            JSONObject j=new JSONObject().put("journey_id","split").put("mode","driving").put("processing_status","complete")
+                    .put("processing_result",new JSONObject().put("a_road_geojson",new JSONObject()
+                    .put("type","FeatureCollection").put("features",features)));
+            if(variant.equals("corrected"))j.put("journey_corrections",new JSONObject());
+            JSONArray rows=c.contribution(j);
+            assertTrue(c.accepts(rows));
+            JSONObject row=rows.getJSONObject(0);
+            assertEquals(variant,variant.equals("connected"),row.getJSONArray("spans").toString().equals("[733]"));
+            if(variant.equals("connected"))assertEquals(55,row.getDouble("metres"),0);
+        }
+    }
 }

@@ -146,6 +146,11 @@ public class JourneyListActivity extends Activity {
     protected void onResume() {
         super.onResume();
         listActive = true;navigation.resume(this);
+        String stationJourney=getIntent().getStringExtra("service_journey_id");
+        if(stationJourney!=null && !stationJourney.isEmpty()){
+            getIntent().removeExtra("service_journey_id");
+            loadAndShowDetailsId(stationJourney);
+        }
         RailwayTrialWorker.resume(this);
         refreshJourneysAsync();
         mainHandler.removeCallbacks(observeJourneyChanges);
@@ -907,11 +912,14 @@ public class JourneyListActivity extends Activity {
     private AlertDialog detailsDialog;
 
     private void loadAndShowDetails(JSONObject summary) {
+        loadAndShowDetailsId(summary.optString("journey_id",""));
+    }
+
+    private void loadAndShowDetailsId(String journeyId) {
         if (detailsDialog != null && detailsDialog.isShowing()) return;
         final int request = ++detailRequest;
         final NavigationTrace detailsTrace=new NavigationTrace("journey_detail");detailsTrace.resume(this);
-        final String journeyId = summary.optString("journey_id", "");
-        if (journeyId.isEmpty()) return;
+        if (journeyId.isEmpty() || journeyId.contains("/") || journeyId.contains("\\")) return;
         processor.execute(() -> {
             JSONObject loaded;
             try {
