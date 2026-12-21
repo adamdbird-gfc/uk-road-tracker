@@ -129,7 +129,11 @@ final class ServiceStationStore {
                                 VenueVisitStore.recordJourney(app,CollectionAccessStore.SERVICES,journey);
                             else if(ServiceStationVisitStore.replaceJourney(app,id,ids))bumpRevision(app);
                             if(excursion) {
-                                boolean credited=!ids.isEmpty() && completed(app).containsAll(ids);
+                                // A visit on another journey must never satisfy this replay.
+                                JSONArray saved=VenueVisitStore.serviceLinks(app).optJSONArray(id);
+                                Set<String> confirmed=new HashSet<>();
+                                if(saved!=null)for(int i=0;i<saved.length();i++)confirmed.add(saved.optString(i));
+                                boolean credited=!ids.isEmpty() && confirmed.containsAll(ids);
                                 if(credited)totals[3]++;
                                 PerformanceDiagnostics.timing("service_visit_replay",
                                         android.os.SystemClock.elapsedRealtime()-start,

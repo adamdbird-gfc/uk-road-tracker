@@ -25,8 +25,28 @@ public class ARoadProgressCalculatorTest {
         assertEquals(0,road.uniqueKm(),0);
         assertEquals(1,road.coveredMapSections.size());
         JSONArray line=road.coveredMapSections.get(0);
-        assertEquals(.3683192-.0001969*.25,line.getJSONArray(0).getDouble(0),1e-9);
-        assertEquals(.3683192-.0001969*.75,line.getJSONArray(line.length()-1).getDouble(0),1e-9);
+        // Independently interpolate the packed physical survey subedges.
+        // Source-only builds with no pack retain the catalogue geometry.
+        double[][] expected={{.3683192-.0001969*.25,51.4406154+.0000506*.25},
+                             {.3683192-.0001969*.75,51.4406154+.0000506*.75}};
+        try(java.io.DataInputStream in=new java.io.DataInputStream(
+                RuntimeEnvironment.getApplication().getAssets().open("lab511/physical/A226.bin"))){
+            int count=in.readInt();
+            for(int i=0;i<count;i++){
+                int path=in.readInt(),edge=in.readInt();
+                double from=in.readDouble(),x=in.readDouble(),y=in.readDouble(),
+                        u=in.readDouble(),v=in.readDouble(),to=in.readDouble();
+                if(path!=247 || edge!=2)continue;
+                for(int j=0;j<2;j++){
+                    double at=.25+.5*j;
+                    if(at<from || at>to)continue;
+                    double f=(at-from)/(to-from);
+                    expected[j]=new double[]{(1-f)*x+f*u,(1-f)*y+f*v};
+                }
+            }
+        }catch(java.io.FileNotFoundException absent){ /* catalogue-only fixture */ }
+        for(int j=0;j<2;j++)for(int axis=0;axis<2;axis++)
+            assertEquals(expected[j][axis],line.getJSONArray(j==0?0:line.length()-1).getDouble(axis),1e-9);
         assertEquals(1,road.journeyIds.size());
     }
     @Test public void retainedRetryIsBoundedAndRevisionScoped(){

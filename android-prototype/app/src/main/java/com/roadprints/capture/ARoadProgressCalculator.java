@@ -149,7 +149,6 @@ final class ARoadProgressCalculator {
         final Map<Integer,Double> spanKm=new HashMap<>();
         boolean needsTraversal(JSONArray indices)throws Exception{
             if(boundaries==null)return false;
-
             for(int i=0;i<indices.length();i++)if(boundaries.get(indices.getInt(i)))return true;
             return false;
         }
@@ -865,6 +864,11 @@ final class ARoadProgressCalculator {
         return false;
     }
 
+    private static boolean hasShape(Anchor point,int span){
+        if(point.continuations!=null)for(Traversal t:point.continuations)if(t.start==span)return true;
+        return false;
+    }
+
     private void matchLine(Reference reference, Road road,JSONArray line){
         Anchor last=null;
         for(int i=1;i<line.length();i++){JSONArray a=line.optJSONArray(i-1),b=line.optJSONArray(i);if(a==null||b==null||a.length()<2||b.length()<2)continue;
@@ -879,6 +883,7 @@ final class ARoadProgressCalculator {
                     }
                     if(last!=null && last.component!=near.component && last.sharedSpan!=null
                             && near.sharedSpan!=null && last.sharedSpan.component==near.sharedSpan.component
+                            && !hasShape(last,Math.min(last.sharedSpan.id,near.sharedSpan.id))
                             && crosses(line,i,last,near)){
                         road.traversed.add(Math.min(last.sharedSpan.id,near.sharedSpan.id));
                     }
