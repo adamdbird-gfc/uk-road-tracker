@@ -87,8 +87,9 @@ jobs:
           du -sh android-prototype/app/src/main/assets/lab511/{physical,classified.bin}
       - name: Check movement, venue and matching controls
         run: |
-          gradle --no-daemon -p android-prototype :app:testDebugUnitTest --tests '*IntermediateVisit*' --tests '*ServiceStation*' --tests '*Walking*' --tests '*CaptureMovement*' --tests '*VehicleDeparture*'
-          python3 -c 'import glob,xml.etree.ElementTree as E; n=sum(int(E.parse(f).getroot().get("tests")) for f in glob.glob("android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml")); print("Passed",n); assert n>0'
+          echo "allprojects { tasks.withType(Test).configureEach { maxHeapSize = '3g' } }" > "$RUNNER_TEMP/map-test-heap.gradle"
+          gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" -p android-prototype :app:testDebugUnitTest --tests '*Venue*Test' --tests '*DrivingJourneyPreparationTest' --tests '*RoadShapeTest' --tests '*IntermediateVisit*' --tests '*ServiceStation*' --tests '*Walking*' --tests '*CaptureMovement*' --tests '*VehicleDeparture*'
+          python3 -c 'import glob,xml.etree.ElementTree as E; n=sum(int(E.parse(f).getroot().get("tests"))-int(E.parse(f).getroot().get("skipped","0")) for f in glob.glob("android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml")); print("Passed",n); assert n>0'
       - name: Build and verify same-signer integrated APK
         id: package
         env:
