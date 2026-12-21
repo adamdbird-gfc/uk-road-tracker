@@ -83,7 +83,7 @@ jobs:
           python3 android-prototype/tools/pack_classified.py
           test -s android-prototype/app/src/main/assets/lab511/physical/A226.bin
           du -sh android-prototype/app/src/main/assets/lab511/{physical,classified.bin}
-      - name: Check station browser, Timeline links and coverage
+      - name: Check station browser, archived Timeline arrivals and coverage
         run: |
           echo "allprojects { tasks.withType(Test).configureEach { maxHeapSize = '3g' } }" > "$RUNNER_TEMP/map-test-heap.gradle"
           gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" -p android-prototype :app:testAcceptanceUnitTest --tests '*ARoadProgressCalculatorTest' --tests '*ServiceStation*Test' --tests '*IntermediateVisit*' --tests '*Venue*Test'

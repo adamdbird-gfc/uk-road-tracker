@@ -110,4 +110,36 @@ public class ServiceStationDirectoryTest {
         assertEquals(1,links.size());
         assertEquals("out",links.get(0).id());
     }
+
+    @Test public void timelineCheckInOpensArchivedArrivalWithoutNativeId()throws Exception{
+        Context app=RuntimeEnvironment.getApplication();
+        JSONArray sites=ServiceStationStore.stations(app);
+        JSONObject site=null;
+        for(int i=0;i<sites.length();i++){
+            JSONObject candidate=sites.getJSONObject(i);
+            if(candidate==ServiceStationEvidence.nearest(sites,candidate.optDouble("lat"),candidate.optDouble("lng"),350)){
+                site=candidate;break;
+            }
+        }
+        assertNotNull(site);
+        String id=site.getString("id");
+        double lat=site.getDouble("lat"),lng=site.getDouble("lng");
+        String start="2025-03-01T10:00:00Z",end="2025-03-01T10:10:00Z";
+        TimelineVisitStore.merge(app,new JSONArray().put(new JSONObject().put("id","test")
+                .put("lat",lat).put("lng",lng).put("start",start).put("end",end)));
+        VenueVisitStore.replaceServiceTimeline(app,java.util.Collections.singleton(id));
+        assertTrue(VenueVisitStore.serviceJourneys(app,id).isEmpty());
+        assertEquals("",ServiceStationLinks.load(app,id).get(0).id());
+        JSONObject trip=new JSONObject().put("journey_id","timeline-test")
+                .put("source",new JSONObject().put("type","timeline_import"))
+                .put("started_at","2025-03-01T09:00:00Z").put("ended_at",start)
+                .put("mode","driving").put("capture_quality",new JSONObject().put("source_route_points",2))
+                .put("route_geometry",new JSONObject().put("type","LineString").put("coordinates",
+                        new JSONArray().put(new JSONArray().put(lng).put(lat+0.2)).put(new JSONArray().put(lng).put(lat))));
+        try(var writer=new java.io.FileWriter(JourneyStore.archiveFile(app,"timeline-test"))){writer.write(trip.toString());}
+        var links=ServiceStationLinks.load(app,id);
+        assertEquals(1,links.size());
+        assertEquals("timeline-test",links.get(0).id());
+        assertTrue(VenueVisitStore.serviceJourneys(app,id).isEmpty());
+    }
 }

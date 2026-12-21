@@ -132,6 +132,7 @@ public class AchievementsActivity extends Activity {
         if (celebrationDialog != null && celebrationDialog.isShowing()) {
             celebrationDialog.dismiss();
         }
+        if(stationDialog!=null)stationDialog.dismiss();
         super.onDestroy();
     }
 
@@ -634,11 +635,11 @@ public class AchievementsActivity extends Activity {
                     List<VenueAchievements.Station> stations=serviceRows==null ? null
                             : serviceRows.stationRows.get(progress.definition.id);
                     if(stations!=null){
-                        TextView open=text("View stations ("+stations.size()+")  ›",14,TEAL,true);
-                        open.setPadding(dp(60),dp(10),0,dp(6));open.setMinimumHeight(dp(48));
-                        open.setGravity(Gravity.CENTER_VERTICAL);
-                        open.setOnClickListener(button->browseStations(name.getText().toString(),stations));
-                        list.addView(open);
+                        TextView browse=text("View stations ("+stations.size()+")  ›",14,TEAL,true);
+                        browse.setPadding(dp(60),dp(10),0,dp(6));browse.setMinimumHeight(dp(48));
+                        browse.setGravity(Gravity.CENTER_VERTICAL);
+                        browse.setOnClickListener(button->browseStations(name.getText().toString(),stations));
+                        list.addView(browse);
                     }else{
                     int limit=CollectionAccessStore.SERVICES.equals(progress.definition.collectionId)?Integer.MAX_VALUE:"county-collector".equals(progress.definition.id)||"spoons-pub-crawl".equals(progress.definition.id)?92:50;
                     int shown=0;for(String contribution:progress.contributions){if(shown++>=limit)break;TextView t=text((!progress.definition.collectionId.isEmpty()||"town-exploration".equals(progress.definition.type)||"county-collector".equals(progress.definition.id)||"landmark-count".equals(progress.definition.type)||"repeat-journey".equals(progress.definition.type)?"":"✓ ")+contribution,12,contribution.startsWith("○")?MUTED:GREEN,false);t.setPadding(dp(60),dp(5),0,0);list.addView(t);}
