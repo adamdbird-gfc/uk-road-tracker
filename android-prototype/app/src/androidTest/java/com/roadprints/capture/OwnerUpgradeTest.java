@@ -33,7 +33,7 @@ public class OwnerUpgradeTest {
         throw new AssertionError("Map not ready");
     }
     @Test public void baseline()throws Exception{
-        assertEquals(341,version());
+        assertEquals(342,version());
         assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
         JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
         JourneyStore.save(ctx,fixture);
@@ -224,7 +224,7 @@ public class OwnerUpgradeTest {
         android.util.Log.i("ParityFrame","grid and compact A1 projection identical");
     }
     @Test public void candidate()throws Exception{
-        assertEquals(342,version());
+        assertEquals(343,version());
         checkCompact();
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
@@ -338,7 +338,7 @@ public class OwnerUpgradeTest {
         assertTrue(PreparedMapCache.write(dir,335,m));
     }
     @Test public void volume()throws Exception{
-        assertEquals(342,version());
+        assertEquals(343,version());
         java.io.File dir=new java.io.File(ctx.getCacheDir(),"volume335");
         dir.mkdirs();
         var heap=new PerformanceDiagnostics.ArchiveHeapSample();
@@ -347,11 +347,11 @@ public class OwnerUpgradeTest {
         assertNull(PreparedMapCache.read(dir,336));
     }
     @Test public void restoreVolume()throws Exception{
-        assertEquals(342,version());
+        assertEquals(343,version());
         restoreLargeMap(new java.io.File(ctx.getCacheDir(),"volume335"));
     }
     @Test public void corruptVolume()throws Exception{
-        assertEquals(342,version());
+        assertEquals(343,version());
         var dir=new java.io.File(ctx.getCacheDir(),"volume335");
         try(var f=new java.io.RandomAccessFile(new java.io.File(dir,"prepared-map-335.bin"),"rw")){
             f.seek(301);
@@ -385,7 +385,7 @@ public class OwnerUpgradeTest {
                 (android.os.SystemClock.elapsedRealtime()-start)+" "+heap.description());
     }
     @Test public void archiveVolume()throws Exception{
-        assertEquals(342,version());
+        assertEquals(343,version());
         assertEquals(1,JourneyStore.archiveFiles(ctx).size());
         JSONObject j=JourneyStore.get(ctx,"fixture");
         String kind;
@@ -436,7 +436,7 @@ public class OwnerUpgradeTest {
     }
 
     @Test public void returnCredit() throws Exception {
-        assertEquals(342,version());
+        assertEquals(343,version());
         long t=java.time.Instant.parse("2026-11-14T08:00:00Z").toEpochMilli();
         JSONArray events=new JSONArray(), samples=new JSONArray();
         int[] when={0,20,50,70,100};
@@ -528,7 +528,7 @@ public class OwnerUpgradeTest {
     }
 
     @Test public void roadArc() throws Exception {
-        assertEquals(342,version());
+        assertEquals(343,version());
         JSONArray arc=new JSONArray("[[0.3254219,51.443788],[0.3252955,51.4437318],[0.3252397,51.4436561],[0.3252262,51.443638],[0.3252301,51.4435747],[0.325256,51.4435254],[0.3252842,51.4434997],[0.3253124,51.4434739],[0.32538,51.4434496],[0.3254477,51.4434253],[0.3255306,51.4434254],[0.3256136,51.4434257]]");
         for (JSONArray line:new JSONArray[]{arc,new JSONArray().put(arc.get(0)).put(arc.get(11))}){
             JSONObject feature=new JSONObject().put("type","Feature")
@@ -557,7 +557,7 @@ public class OwnerUpgradeTest {
     }
 
     @Test public void walkingLimit() throws Exception {
-        assertEquals(342,version());
+        assertEquals(343,version());
         String id="synthetic-walk-limit";
         JSONArray trace=new JSONArray(), coords=new JSONArray();
         long start=java.time.Instant.parse("2026-11-15T10:00:00Z").toEpochMilli();
