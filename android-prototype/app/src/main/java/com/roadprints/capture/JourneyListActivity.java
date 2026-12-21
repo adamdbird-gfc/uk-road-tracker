@@ -1082,6 +1082,11 @@ public class JourneyListActivity extends Activity {
             return new JourneyPreview(null, visible, visible.isEmpty() ? "All matched sections removed"
                     : partial ? "Partially matched route · unmatched sections omitted" : "Matched route");
         }
+        JSONArray recorded=journey.optJSONArray("recorded_walk_coordinates");
+        if(recorded!=null && recorded.length()>=2 && "walking".equals(mode)
+                && "validated_walk_before_vehicle".equals(journey.optString("distance_source")))
+            return new JourneyPreview(recorded,java.util.Collections.emptyList(),
+                    "Recorded walk · vehicle travel excluded · unmatched");
         List<JSONArray> supported=CaptureQualityValidator.displaySections(journey);
         if(supported!=null)return new JourneyPreview(null,supported,
                 "Recorded sections · GPS gaps or unreliable fixes omitted");

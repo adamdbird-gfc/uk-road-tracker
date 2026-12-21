@@ -33,7 +33,7 @@ public class OwnerUpgradeTest {
         throw new AssertionError("Map not ready");
     }
     @Test public void baseline()throws Exception{
-        assertEquals(337,version());
+        assertEquals(339,version());
         assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
         JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
         JourneyStore.save(ctx,fixture);
@@ -224,7 +224,7 @@ public class OwnerUpgradeTest {
         android.util.Log.i("ParityFrame","grid and compact A1 projection identical");
     }
     @Test public void candidate()throws Exception{
-        assertEquals(339,version());
+        assertEquals(340,version());
         checkCompact();
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
@@ -338,7 +338,7 @@ public class OwnerUpgradeTest {
         assertTrue(PreparedMapCache.write(dir,335,m));
     }
     @Test public void volume()throws Exception{
-        assertEquals(339,version());
+        assertEquals(340,version());
         java.io.File dir=new java.io.File(ctx.getCacheDir(),"volume335");
         dir.mkdirs();
         var heap=new PerformanceDiagnostics.ArchiveHeapSample();
@@ -347,11 +347,11 @@ public class OwnerUpgradeTest {
         assertNull(PreparedMapCache.read(dir,336));
     }
     @Test public void restoreVolume()throws Exception{
-        assertEquals(339,version());
+        assertEquals(340,version());
         restoreLargeMap(new java.io.File(ctx.getCacheDir(),"volume335"));
     }
     @Test public void corruptVolume()throws Exception{
-        assertEquals(339,version());
+        assertEquals(340,version());
         var dir=new java.io.File(ctx.getCacheDir(),"volume335");
         try(var f=new java.io.RandomAccessFile(new java.io.File(dir,"prepared-map-335.bin"),"rw")){
             f.seek(301);
@@ -385,7 +385,7 @@ public class OwnerUpgradeTest {
                 (android.os.SystemClock.elapsedRealtime()-start)+" "+heap.description());
     }
     @Test public void archiveVolume()throws Exception{
-        assertEquals(339,version());
+        assertEquals(340,version());
         assertEquals(1,JourneyStore.archiveFiles(ctx).size());
         JSONObject j=JourneyStore.get(ctx,"fixture");
         String kind;
@@ -436,7 +436,7 @@ public class OwnerUpgradeTest {
     }
 
     @Test public void returnCredit() throws Exception {
-        assertEquals(339,version());
+        assertEquals(340,version());
         long t=java.time.Instant.parse("2026-11-14T08:00:00Z").toEpochMilli();
         JSONArray events=new JSONArray(), samples=new JSONArray();
         int[] when={0,20,50,70,100};
@@ -457,14 +457,24 @@ public class OwnerUpgradeTest {
         assertNotNull(other);
         assertEquals(1,ServiceStationEvidence.visits(j,sites).size());
         ctx.getSharedPreferences("roadprints_collections_v1",0).edit().putBoolean("service_stations_unlocked",true)
-                .putBoolean("automatic_visits_v3_backfill",true).commit();
+                .putBoolean("automatic_visits_v4_backfill",true).commit();
         ServiceStationStore.completed(ctx);
-        JourneyStore.save(ctx,j);
+        // Seed a pre-upgrade file directly. save() would award the visit itself.
+        String id="msa:extramsa baldock:52.0143:-0.2021";
+        java.nio.file.Files.write(new java.io.File(ctx.getFilesDir(),"journey_synthetic-return.json").toPath(),
+                j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertFalse(ServiceStationStore.completed(ctx).contains(id));
+        android.content.SharedPreferences archive=ctx.getSharedPreferences("roadprints_journeys_v1",0);
+        long before=JourneyStore.dataRevision(ctx);
         java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
         ServiceStationStore.ensureHistoricalVisits(ctx,done::countDown);
+        for(int i=0;i<100 && (i==0 || done.getCount()>0);i++){
+            archive.edit().putLong("journey_archive_revision",before+i+1).apply();
+            Thread.sleep(1);
+        }
+        assertTrue(JourneyStore.dataRevision(ctx)>before);
         assertTrue(done.await(60,java.util.concurrent.TimeUnit.SECONDS));
         assertTrue(ServiceStationStore.historicalBackfillComplete(ctx));
-        String id="msa:extramsa baldock:52.0143:-0.2021";
         assertTrue(ServiceStationStore.completed(ctx).contains(id));
         VenueVisitStore.recordJourney(ctx,"services",j);
         VenueVisitStore.recordJourney(ctx,"services",j);
@@ -472,5 +482,46 @@ public class OwnerUpgradeTest {
         java.util.Set<String> proof=new java.util.HashSet<>(ServiceStationStore.completed(ctx));
         proof.add(other);
         assertEquals(200.0/14,ServiceStationAchievements.calculate(sites,proof,true).values.get("service-road-a1m"),0.001);
+    }
+
+    @Test public void walkingLimit() throws Exception {
+        assertEquals(340,version());
+        String id="synthetic-walk-limit";
+        JSONArray trace=new JSONArray(), coords=new JSONArray();
+        long start=java.time.Instant.parse("2026-11-15T10:00:00Z").toEpochMilli();
+        for(int i=0;i<85;i++) {
+            double x=.36+(i%2==0?0:.000063), y=51.43+Math.min(i,80)*.00007+Math.max(0,i-80)*.0008;
+            coords.put(new JSONArray().put(x).put(y));
+            trace.put(new JSONArray().put(x).put(y).put(4).put(start+i*10000L).put(i<81?1.0:9.0).put("gps").put(0).put(1));
+        }
+        JSONObject j=new JSONObject().put("journey_id",id).put("mode","walking").put("distance_meters",1100)
+                .put("source",new JSONObject().put("type","android_activity_capture"))
+                .put("route_geometry",new JSONObject().put("type","LineString").put("coordinates",coords))
+                .put("raw_capture_samples",trace).put("capture_route_samples",trace)
+                .put("processing_status","processing").put("last_match_attempt",new JSONObject().put("attempt_id","trial"));
+        JourneyStore.save(ctx,j);
+        java.util.List<Integer> calls=new java.util.ArrayList<>();
+        MatchingCoordinator coordinator=new MatchingCoordinator(ctx,(endpoint,payload)->{
+            calls.add(payload.getJSONArray("points").length());
+            throw new MatchFailure(503,"Walking search work limit reached.");
+        });
+        try{
+            java.lang.reflect.Method method=MatchingCoordinator.class.getDeclaredMethod("matchJourney",JSONObject.class);
+            method.setAccessible(true);
+            try{method.invoke(coordinator,JourneyStore.get(ctx,id));fail("expected limit");}
+            catch(java.lang.reflect.InvocationTargetException ex){
+                if(!(ex.getCause() instanceof MatchFailure))throw ex;
+            }
+            assertEquals(calls.toString(),2,calls.size());
+            assertTrue(calls.get(1)<calls.get(0));
+            JSONObject saved=JourneyStore.get(ctx,id);
+            assertEquals(85,saved.getJSONArray("raw_capture_samples").length());
+            assertEquals(85,saved.getJSONObject("route_geometry").getJSONArray("coordinates").length());
+            assertEquals(81,saved.getJSONArray("recorded_walk_coordinates").length());
+            assertTrue(saved.getDouble("distance_meters")<850);
+            assertFalse(saved.has("processing_result"));
+            assertFalse(WalkingFallback.exhausted(new MatchFailure(503,"Walking search work limit reached.",60)));
+            assertFalse(WalkingFallback.exhausted(new MatchFailure(503,"Rate limit")));
+        }finally{coordinator.shutdownForTest();}
     }
 }

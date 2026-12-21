@@ -80,8 +80,13 @@ final class VenueVisitStore {
                     &&context.getSharedPreferences(PREFS,0).getInt(collection+":native_evidence_version",0)==3
                     &&context.getSharedPreferences(PREFS,0).getLong(collection+":native_catalogue_revision",-1)==catalogueRevision)return;
         }
-        JourneyStore.forEachServiceStationEvidence(context,journey->{
-            synchronized(VenueVisitStore.class){if(epoch==generation&&!replacingHistory)try{recordJourney(context,collection,journey);}catch(Exception invalid){throw new IllegalStateException("Saved visit evidence could not be evaluated",invalid);}}
+        JourneyStore.forEachServiceRecord(context,(file,token,journey)->{
+            synchronized(JourneyStore.class) {
+                if(!file.isFile()||!token.equals(JourneyStore.fileToken(file)))return;
+                synchronized(VenueVisitStore.class){
+                    if(epoch==generation&&!replacingHistory)recordJourney(context,collection,journey);
+                }
+            }
         });
         long currentRevision=JourneyStore.dataRevision(context);
         synchronized(VenueVisitStore.class){if(epoch==generation&&currentRevision==revision
