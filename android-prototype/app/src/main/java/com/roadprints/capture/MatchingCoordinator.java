@@ -482,6 +482,9 @@ public final class MatchingCoordinator {
             double matched = result.optDouble("matched_distance_m", -1);
             if (!Double.isFinite(matched) || matched <= 0
                     || matched > Math.max(walking.distance * 1.6, walking.distance + 300)) {
+                attempt.put("walking_distance_limit_m",Math.max(walking.distance*1.6,walking.distance+300))
+                        .put("walking_result_distance_m",Double.isFinite(matched)&&matched>0?matched:JSONObject.NULL);
+                persistAttempt(journey,attempt);
                 throw new IllegalStateException("Matched walking route is substantially longer than the validated GPS evidence. The original recording is preserved.");
             }
             if (walking.details.optInt("vehicle_tail_points")>0)

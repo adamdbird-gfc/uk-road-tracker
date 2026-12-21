@@ -550,7 +550,9 @@ public final class JourneyStore {
 
     static void forEachServiceStationEvidence(Context context,JourneyVisitor visitor) throws Exception {
         migrateLegacy(context);
-        for(File file:archiveFiles(context)) {
+        List<File> recent=archiveFiles(context);
+        recent.sort((a,b)->Long.compare(b.lastModified(),a.lastModified()));
+        for(File file:recent) {
             JSONObject journey=new JSONObject();
             try(JsonReader reader=new JsonReader(new InputStreamReader(new FileInputStream(file),StandardCharsets.UTF_8))) {
                 reader.beginObject();

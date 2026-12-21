@@ -15,7 +15,7 @@ import java.util.Set;
 /** Entitlement gates the collection, never the retention of automatic visit evidence. */
 final class ServiceStationStore {
     private static final String PREFS="roadprints_collections_v1", AUTOMATIC="service_station_automatic", REVISION="revision";
-    private static final String BACKFILL="automatic_visits_v3_backfill", MIGRATION="automatic_visits_v2_migration";
+    private static final String BACKFILL="automatic_visits_v4_backfill", MIGRATION="automatic_visits_v2_migration";
     private static final Object STATE_LOCK=new Object(), TIMELINE_LOCK=new Object();
     private static final java.util.concurrent.ExecutorService BACKFILL_EXECUTOR=java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final java.util.List<Runnable> CALLBACKS=new java.util.ArrayList<>();
@@ -105,11 +105,32 @@ final class ServiceStationStore {
                 for(int attempt=0;attempt<3&&!done;attempt++) {
                     long archiveRevision=JourneyStore.dataRevision(app);JSONObject records=new JSONObject();
                     JSONArray services=stations(app);
+                    long start=android.os.SystemClock.elapsedRealtime();
+                    int[] totals=new int[3];
                     JourneyStore.forEachServiceStationEvidence(app,journey->{
+                        totals[0]++;
                         Set<String> ids=ServiceStationEvidence.visits(journey,services);
+                        if(!ids.isEmpty() && !IntermediateVisit.excursions(journey).isEmpty()) {
+                            // Commit confirmed returns before the slower timeline reconciliation.
+                            // A later archive revision must never certify a stale projection.
+                            synchronized(JourneyStore.class) {
+                                if(JourneyStore.dataRevision(app)==archiveRevision) synchronized(STATE_LOCK) {
+                                    if(epoch==generation && unlocked(app)) try {
+                                        VenueVisitStore.recordJourney(app,CollectionAccessStore.SERVICES,journey);
+                                        totals[1]++;
+                                        if(completed(app).containsAll(ids)) totals[2]++;
+                                        PerformanceDiagnostics.timing("service_visit_replay",
+                                                android.os.SystemClock.elapsedRealtime()-start,
+                                                "checked="+totals[0]+" returns="+totals[1]+" credited="+totals[2]);
+                                    } catch(Exception invalid) {throw new IllegalStateException(invalid);}
+                                }
+                            }
+                        }
                         if(!ids.isEmpty())try {records.put(journey.optString("journey_id"),ServiceStationVisitStore.array(ids));}
                         catch(Exception error){throw new IllegalStateException(error);}
                     });
+                    PerformanceDiagnostics.timing("service_visit_scan",android.os.SystemClock.elapsedRealtime()-start,
+                            "checked="+totals[0]+" returns="+totals[1]+" credited="+totals[2]);
                     synchronized(TIMELINE_LOCK){rebuildTimelineMatches(app);}
                     synchronized(JourneyStore.class) {
                         if(JourneyStore.dataRevision(app)!=archiveRevision)continue;

@@ -89,6 +89,11 @@ final class WalkingJourneyPreparation {
         }
         List<FootTraceValidator.Sample> leg=stationEnd>=1?new ArrayList<>(samples.subList(0,stationEnd+1)):samples;
         int vehicleTail=nativeWalk?vehicleTailStart(leg):-1;
+        if(nativeWalk && stationEnd<0 && vehicleTail<0) {
+            int parked=VehicleDeparture.saved(journey,leg);
+            if(parked>0 && CaptureMovementEvidence.hasJourneyMovement(leg.subList(0,parked+1),"walking"))
+                vehicleTail=parked+1;
+        }
         int vehicleTailPoints=vehicleTail>=1?leg.size()-vehicleTail:0;
         if(vehicleTail>=1)leg=new ArrayList<>(leg.subList(0,vehicleTail));
         WalkingCaptureEvidence.Result capture=nativeWalk?WalkingCaptureEvidence.prepare(leg):null;
