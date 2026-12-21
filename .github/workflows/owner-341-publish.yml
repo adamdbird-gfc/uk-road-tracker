@@ -1,0 +1,47 @@
+name: Roadprints 341 verified owner APK
+on:
+  push:
+    branches: [fix/native-339-transitions]
+    paths: [.github/workflows/owner-341-publish.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: owner-341-publication
+jobs:
+  owner:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      CANDIDATE: a1eab872c9d18e5a3eb7278546a565f4c1cea324
+      RUN: 50839384928
+      APK: Roadprints-0.25.295-341.apk
+      TAG: roadprints-0.25.295-341
+      CERT: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish the tested archive without rebuilding
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$CANDIDATE" HEAD -- android-prototype
+          gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$CANDIDATE" '.head_sha==$sha and .conclusion=="success"'
+          gh run download "$RUN" -n owner-341-verified-apk
+          sha256sum -c "$APK.sha256"
+          echo "6a353a00a1108c750211f69110f4617a724be660d55f142a5ccd4a41956eb9ce  $APK" | sha256sum -c -
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/apksigner" verify --print-certs "$APK" | grep -F "certificate SHA-256 digest: $CERT"
+          "$sdk/aapt" dump badging "$APK" | grep -F "package: name='com.roadprints.capture' versionCode='341' versionName='0.25.295'"
+          if ! git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then git push origin "$CANDIDATE:refs/tags/$TAG"; fi
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$CANDIDATE"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag "$APK" "$APK.sha256" --prerelease --latest=false --title 'Roadprints 0.25.295 (341) · Owner testing' --notes "Install over Build 340 without uninstalling. Checks short A-road sections against the actual matched bend and refreshes motorway service achievement cards directly from saved visits. Check A1(M) contributions and previously red gaps after the map finishes loading. No backend changes. Device acceptance pending. Recovery requires a higher signed build. Verification https://github.com/$GH_REPO/actions/runs/$RUN"
+          fi
+          sha=$(sha256sum "$APK" | cut -d' ' -f1)
+          url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -er --arg apk "$APK" --arg sha "sha256:$sha" 'select(.prerelease and (.draft==false))|.assets[]|select(.name==$apk and .state=="uploaded" and .digest==$sha)|.browser_download_url')
+          echo "$url"
+          curl -fsSL --retry 4 --retry-all-errors --output "$RUNNER_TEMP/$APK" "$url"
+          cmp "$APK" "$RUNNER_TEMP/$APK"
+          echo "Verified $APK $sha"
