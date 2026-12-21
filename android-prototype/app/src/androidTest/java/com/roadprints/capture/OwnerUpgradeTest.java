@@ -495,12 +495,23 @@ public class OwnerUpgradeTest {
                 if(findLabel(card,"2 / 14 ")==null)return;
                 var toggle=findLabel(card,"View contributions");
                 if(toggle!=null)toggle.performClick();
-                var directory=findLabel(screen.getWindow().getDecorView(),"View all "+sites.length()+" service stations");
-                if(directory==null || findLabel(card,"✓ ExtraMSA Baldock Services")==null
-                        || findLabel(card,"✓ Peterborough Services")==null)return;
+                var directory=findLabel(card,"View stations (14)");
+                if(directory==null)return;
                 directory.performClick();
-                var station=findLabel(screen.getWindow().getDecorView(),"✓ ExtraMSA Baldock Services");
-                if(station!=null && station.hasOnClickListeners())seen.set(station.performClick());
+                android.app.Dialog dialog;
+                try{dialog=(android.app.Dialog)field(screen,"stationDialog");}catch(Exception error){throw new AssertionError(error);}
+                var root=dialog.getWindow().getDecorView();
+                android.view.ViewGroup filters=root.findViewWithTag("station-filters");
+                android.widget.ListView list=root.findViewWithTag("station-list");
+                assertEquals(14,list.getCount());
+                filters.getChildAt(1).performClick();
+                assertEquals(2,list.getCount());
+                for(int index=0;index<2;index++){
+                    var station=(VenueAchievements.Station)list.getItemAtPosition(index);
+                    if(station.id().equals(id)){
+                        seen.set(list.performItemClick(list.getAdapter().getView(index,null,list),index,index));
+                    }
+                }
             });
             if(!seen.get())Thread.sleep(500);
         }

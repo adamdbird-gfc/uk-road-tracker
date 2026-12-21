@@ -48,19 +48,66 @@ public class ServiceStationDirectoryTest {
         var activity=org.robolectric.Robolectric.buildActivity(AchievementsActivity.class).get();
         java.util.List<VenueAchievements.Station> entries=new java.util.ArrayList<>();
         for(int i=0;i<112;i++)entries.add(new VenueAchievements.Station("s"+i,"Station "+i,i<19));
-        android.view.ViewGroup panel=(android.view.ViewGroup)activity.stationDirectory(entries);
-        panel.getChildAt(0).performClick();
-        android.view.ViewGroup body=(android.view.ViewGroup)panel.getChildAt(1);
-        android.view.ViewGroup filters=(android.view.ViewGroup)((android.view.ViewGroup)body.getChildAt(0)).getChildAt(0);
-        android.view.ViewGroup rows=(android.view.ViewGroup)body.getChildAt(1);
-        assertEquals(112,rows.getChildCount());
-        assertTrue(rows.getChildAt(0).hasOnClickListeners());
-        assertFalse(rows.getChildAt(111).hasOnClickListeners());
+        var panel=activity.stationBrowser("Service stations",entries,()->{});
+        android.view.ViewGroup filters=panel.findViewWithTag("station-filters");
+        android.widget.ListView list=panel.findViewWithTag("station-list");
+        android.widget.EditText search=panel.findViewWithTag("station-search");
+        var rows=list.getAdapter();
+        assertEquals(112,rows.getCount());
+        assertTrue(rows.isEnabled(0));
+        assertFalse(rows.isEnabled(111));
+        var row=rows.getView(0,null,list);
+        assertSame(row,rows.getView(111,row,list));
+        assertTrue(row.getContentDescription().toString().contains("not visited"));
         filters.getChildAt(1).performClick();
-        assertEquals(19,rows.getChildCount());
+        assertEquals(19,rows.getCount());
         filters.getChildAt(2).performClick();
-        assertEquals(93,rows.getChildCount());
+        assertEquals(93,rows.getCount());
+        search.setText("STATION 111");
+        assertEquals(1,rows.getCount());
+        filters.getChildAt(1).performClick();
+        assertEquals(0,rows.getCount());
+        search.setText("");
         filters.getChildAt(0).performClick();
-        assertEquals(112,rows.getChildCount());
+        assertEquals(112,rows.getCount());
+        panel.measure(android.view.View.MeasureSpec.makeMeasureSpec(336,1073741824),
+                android.view.View.MeasureSpec.makeMeasureSpec(680,1073741824));
+        panel.layout(0,0,336,680);
+        assertTrue(list.getChildCount()>0);
+        assertNotNull(panel.findViewWithTag("roadprints_dialog_close"));
+    }
+
+    @Test public void importedVisitsResolveBothLegsAndKeepUnlinkedEvidence()throws Exception{
+        Context app=RuntimeEnvironment.getApplication();
+        JSONArray sites=new JSONArray().put(new JSONObject().put("id","s").put("lat",52).put("lng",1));
+        String start="2026-08-01T10:00:00Z",end="2026-08-01T10:15:00Z";
+        var visits=ServiceStationLinks.visits("s",sites,new JSONArray().put(new JSONObject()
+                .put("lat",52).put("lng",1).put("start","2026-08-01T11:00:00+01:00").put("end",end)));
+        assertEquals(1,visits.size());
+        var trips=new java.util.ArrayList<JSONObject>();
+        var links=new java.util.ArrayList<ServiceStationLinks.Link>();
+        ServiceStationLinks.append(links,app,"s",sites,visits,trips);
+        assertEquals("",links.get(0).id());
+        assertEquals(java.time.Instant.parse(start),links.get(0).when());
+        for(String id:new String[]{"in","out","wrong","native","duplicate"}){
+            boolean out=id.equals("out");
+            JSONObject trip=new JSONObject().put("journey_id",id)
+                    .put("source",new JSONObject().put("type",id.equals("native")?"android_activity_capture":"timeline_import"))
+                    .put("started_at",out?end:"2026-08-01T09:00:00Z")
+                    .put("ended_at",out?"2026-08-01T11:00:00Z":start)
+                    .put("route_geometry",new JSONObject().put("coordinates",new JSONArray(
+                            out||id.equals("wrong")?"[[1,52],[1,53]]":"[[1,53],[1,52]]")));
+            try(var writer=new java.io.FileWriter(JourneyStore.archiveFile(app,id))){writer.write(trip.toString());}
+            trips.add(trip);
+        }
+        links.clear();
+        ServiceStationLinks.append(links,app,"s",sites,visits,trips.subList(0,4));
+        assertEquals(2,links.size());
+        assertEquals("in",links.get(0).id());
+        assertEquals("out",links.get(1).id());
+        links.clear();
+        ServiceStationLinks.append(links,app,"s",sites,visits,trips);
+        assertEquals(1,links.size());
+        assertEquals("out",links.get(0).id());
     }
 }

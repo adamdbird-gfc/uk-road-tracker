@@ -392,6 +392,12 @@ final class VenueVisitStore {
 
     // Keep every supporting journey, including separate records grouped
     // into one session. Timeline-only proofs have no native journey.
+    static synchronized boolean hasStationTimelineProof(Context context,String station){
+        JSONObject row=read(context,CollectionAccessStore.SERVICES).optJSONObject("legacy-timeline:"+station);
+        return row!=null && station.equals(row.optString("venue_id"))
+                && !row.optBoolean("pending") && !row.optBoolean("dismissed");
+    }
+
     static synchronized java.util.Map<String,String> serviceJourneys(Context context,String station){
         JSONObject records=read(context,CollectionAccessStore.SERVICES);
         java.util.Map<String,String> dates=new java.util.LinkedHashMap<>();
