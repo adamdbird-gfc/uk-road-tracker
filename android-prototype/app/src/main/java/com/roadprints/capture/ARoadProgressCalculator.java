@@ -119,9 +119,14 @@ final class ARoadProgressCalculator {
     }
     static final class Anchor {
         Anchor sharedSpan;
+        List<Traversal> continuations;
         final int id; final double lng,lat,x,y; final int component;
         Anchor(int id,double lng,double lat,int component) { this.id=id;this.lng=lng;this.lat=lat;this.component=component;double[] xy=mercator(lng,lat);x=xy[0];y=xy[1]; }
     }
+    // Both ends of a short component can lose the nearest-anchor tie to
+    // earlier components. At forks the winning anchors alone say nothing
+    // about the intervening arc. Keep its actual vertices for verification.
+    private record Traversal(int start, List<double[]> shape, int direction) {}
     private final AssetManager assets;
     private final boolean includeMapSections;
     private Summary completedSummary;
@@ -144,8 +149,8 @@ final class ARoadProgressCalculator {
         final Map<Integer,Double> spanKm=new HashMap<>();
         boolean needsTraversal(JSONArray indices)throws Exception{
             if(boundaries==null)return false;
-            int seen=0;
-            for(int i=0;i<indices.length();i++)if(boundaries.get(indices.getInt(i)) && ++seen>=2)return true;
+
+            for(int i=0;i<indices.length();i++)if(boundaries.get(indices.getInt(i)))return true;
             return false;
         }
         final int sections;
@@ -314,7 +319,7 @@ final class ARoadProgressCalculator {
                 ReferenceInfo meta=info(road);
                 String signature=meta.signature;
                 JSONArray indices=new JSONArray();for(int index:road.covered)indices.put(index);
-                if(meta.needsTraversal(indices))signature+="/spans2";
+                if(meta.needsTraversal(indices))signature+="/spans2/shape1";
                 JSONArray spans=new JSONArray();
                 for(int start:road.traversed)spans.put(start);
                 rows.put(new JSONObject().put("spans",spans).put("id",road.id).put("ref",road.ref).put("region",road.region)
@@ -336,7 +341,7 @@ final class ARoadProgressCalculator {
             for(int j=0;j<indices.length();j++)if(indices.getInt(j)<0||indices.getInt(j)>=count)return false;
             JSONArray spans=row.optJSONArray("spans");
             if(spans!=null)for(int j=0;j<spans.length();j++)if(!info.spanKm.containsKey(spans.getInt(j)))return false;
-            String expected=info.signature+(info.needsTraversal(indices)?"/spans2":"");
+            String expected=info.signature+(info.needsTraversal(indices)?"/spans2/shape1":"");
             if (!expected.equals(row.getString("reference"))) return false;
         }
         return true;
@@ -575,6 +580,14 @@ final class ARoadProgressCalculator {
         ReferenceInfo info = new ReferenceInfo(
                 NcnJson.hash(text.toString().getBytes(StandardCharsets.UTF_8)),
                 reference.anchors.size(), reference.totalKm);
+        for(Anchor point:reference.anchors)if(point.continuations!=null){
+            if(info.boundaries==null)info.boundaries=new java.util.BitSet();
+            info.boundaries.set(point.id);
+            for(Traversal t:point.continuations){
+                Anchor a=reference.anchors.get(t.start),b=reference.anchors.get(t.start+1);
+                info.spanKm.put(t.start,distance(a.lng,a.lat,b.lng,b.lat)/1000);
+            }
+        }
         for(Anchor point:reference.anchors)if(point.sharedSpan!=null){
             if(info.boundaries==null)info.boundaries=new java.util.BitSet();
             info.boundaries.set(point.id);
@@ -614,17 +627,20 @@ final class ARoadProgressCalculator {
                     if(display!=null)reference.physical=new PhysicalPaths(assets,display);
                     reader.beginArray();
                     int component = 0;
+                    Map<Long,Anchor> endpoints=new HashMap<>();
                     while (reader.hasNext()) {
                         if (reader.peek() == JsonToken.BEGIN_ARRAY) {
                             // Accounting anchors are 100 m apart. Keep one original component
                             // at a time so both colours follow its bends without indexing it.
                             int start=reference.anchors.size();
-                            if(display!=null) reference.vertices.put(component,new ArrayList<>());
+                            reference.vertices.put(component,new ArrayList<>());
                             boolean valid=sampleReferencePath(reference,reader,component);
                             if(display!=null){
                                 if(valid) classifiedPath(display,reference,reference.anchors.get(start));
-                                reference.vertices.remove(component);
+                            }else if(valid){
+                                indexTraversal(reference,start,component,endpoints);
                             }
+                            reference.vertices.remove(component);
                             if(valid)component++;
                         } else reader.skipValue();
                     }
@@ -661,7 +677,7 @@ final class ARoadProgressCalculator {
             reader.endArray();
             if (!Double.isFinite(lon) || !Double.isFinite(lat)) continue;
             List<double[]> raw=reference.vertices.get(component);
-            if(raw!=null)raw.add(new double[]{lon,lat});
+            if(raw!=null && (reference.physical!=null || points<=128))raw.add(new double[]{lon,lat});
             if (++points == 2) addAnchor(reference, previousLon, previousLat, component);
             if (points >= 2) {
                 double metres = distance(previousLon, previousLat, lon, lat);
@@ -790,6 +806,65 @@ final class ARoadProgressCalculator {
         return false;
     }
 
+    private static long endpointKey(Anchor p){
+        return spatialKey(Math.round(p.lng*1e7),Math.round(p.lat*1e7));
+    }
+
+    private static void indexTraversal(Reference ref,int start,int component,Map<Long,Anchor> ends){
+        Anchor a=ref.anchors.get(start),b=ref.anchors.get(ref.anchors.size()-1);
+        Anchor left=ends.putIfAbsent(endpointKey(a),a),right=ends.putIfAbsent(endpointKey(b),b);
+        List<double[]> shape=ref.vertices.get(component);
+        if(b.id!=start+1 || left==null || right==null || left==right || shape.size()>128
+                || a.lng!=left.lng || a.lat!=left.lat || b.lng!=right.lng || b.lat!=right.lat
+                || Math.hypot(a.x-b.x,a.y-b.y)<6)return;
+        double[] tail=shape.get(shape.size()-1);
+        if(tail[0]!=b.lng || tail[1]!=b.lat)return;
+        for(int i=0;i<shape.size();i++){
+            double[] p=shape.get(i);
+            shape.set(i,mercator(p[0],p[1]));
+        }
+        if(left.continuations==null)left.continuations=new ArrayList<>();
+        if(right.continuations==null)right.continuations=new ArrayList<>();
+        left.continuations.add(new Traversal(start,shape,1));
+        right.continuations.add(new Traversal(start,shape,-1));
+    }
+
+    // Walk the two polylines at equal distance from the entry projection.
+    // Check every vertex of BOTH lines. Between vertices the separation is
+    // bounded by the larger endpoint error. Never span a feature boundary.
+    static boolean follows(JSONArray line,int pivot,List<double[]> shape,int dir){
+        int k=dir>0?0:shape.size()-1;
+        double x=shape.get(k)[0],y=shape.get(k)[1],u=0,v=0;
+        for(int i=pivot;i<line.length() && i-pivot<256;i++){
+            JSONArray p=line.optJSONArray(i-1),q=line.optJSONArray(i);
+            if(p==null || q==null)return false;
+            double[] a=mercator(p.optDouble(0,Double.NaN),p.optDouble(1,Double.NaN));
+            double[] b=mercator(q.optDouble(0,Double.NaN),q.optDouble(1,Double.NaN));
+            double dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+            if(!Double.isFinite(len))return false;
+            if(len==0){if(i==pivot)return false;continue;}
+            if(i==pivot){
+                double f=((x-a[0])*dx+(y-a[1])*dy)/(len*len);
+                if(f<0 || f>=1)return false;
+                u=a[0]+f*dx;v=a[1]+f*dy;
+                if(Math.hypot(x-u,y-v)>ACCEPTED_FOOT_RADIUS_M)return false;
+            }
+            while(true){
+                double[] target=shape.get(k+dir);
+                double ref=Math.hypot(target[0]-x,target[1]-y),src=Math.hypot(b[0]-u,b[1]-v);
+                if(ref<=src){
+                    u+=ref*dx/len;v+=ref*dy/len;x=target[0];y=target[1];k+=dir;
+                }else{
+                    x+=(target[0]-x)*src/ref;y+=(target[1]-y)*src/ref;u=b[0];v=b[1];
+                }
+                if(!(Math.hypot(x-u,y-v)<=ACCEPTED_FOOT_RADIUS_M))return false;
+                if(k+dir<0 || k+dir>=shape.size())return true;
+                if(src<=ref)break;
+            }
+        }
+        return false;
+    }
+
     private void matchLine(Reference reference, Road road,JSONArray line){
         Anchor last=null;
         for(int i=1;i<line.length();i++){JSONArray a=line.optJSONArray(i-1),b=line.optJSONArray(i);if(a==null||b==null||a.length()<2||b.length()<2)continue;
@@ -797,6 +872,11 @@ final class ARoadProgressCalculator {
             double d=distance(lng1,lat1,lng2,lat2);if(!Double.isFinite(d)||d<=0)continue;int n=Math.max(1,(int)Math.ceil(d/25));
             for(int j=0;j<=n;j++){double f=j/(double)n;Anchor near=nearest(reference,lng1+(lng2-lng1)*f,lat1+(lat2-lat1)*f);if(near!=null){
                     road.covered.add(near.id);
+                    if(near.continuations!=null && (j==0 || near!=last)){
+                        for(Traversal t:near.continuations)
+                            if(!road.traversed.contains(t.start) && follows(line,i,t.shape,t.direction))
+                                road.traversed.add(t.start);
+                    }
                     if(last!=null && last.component!=near.component && last.sharedSpan!=null
                             && near.sharedSpan!=null && last.sharedSpan.component==near.sharedSpan.component
                             && crosses(line,i,last,near)){

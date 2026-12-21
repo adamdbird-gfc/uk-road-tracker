@@ -113,6 +113,7 @@ public class AchievementsActivity extends Activity {
             if(shownRevision!=Long.MIN_VALUE && (JourneyStore.dataRevision(AchievementsActivity.this)!=shownRevision
                     ||AchievementStore.highStreetEvidenceRevision(AchievementsActivity.this)!=shownHighStreetEvidenceRevision
                     ||collectionEvidenceRevision(AchievementsActivity.this)!=shownServiceStationRevision))loadAchievements();
+            refreshServiceRows();
             mileposts.refresh();
             evidenceRefreshHandler.postDelayed(this,2000);
         }
@@ -210,8 +211,59 @@ public class AchievementsActivity extends Activity {
             return true;
         }
     }
+    // A cached archive card can outlive the visit replay. Refresh just
+    // the service rows independently of the full archive calculation.
+    private ServiceStationAchievements.Snapshot serviceRows;
+    private long serviceVersion=Long.MIN_VALUE;
+    private boolean serviceLoading;
+
+    private void refreshServiceRows(){
+        if(serviceLoading || !ServiceStationStore.unlocked(this))return;
+        android.content.Context app=getApplicationContext();
+        long version=ServiceStationStore.revision(app);
+        if(serviceRows!=null && serviceVersion==version)return;
+        serviceLoading=true;
+        ScreenDataLoader.venues(()->{
+            ServiceStationAchievements.Snapshot result;
+            try{result=ServiceStationStore.achievementSnapshot(app);}
+            catch(RuntimeException unavailable){
+                android.util.Log.w("Roadprints","Service progress unavailable",unavailable);
+                runOnUiThread(()->serviceLoading=false);
+                return;
+            }
+            runOnUiThread(()->{
+                serviceLoading=false;
+                if(isDestroyed() || isFinishing() || !ServiceStationStore.unlocked(this)
+                        || ServiceStationStore.revision(app)!=version)return;
+                serviceRows=result;
+                serviceVersion=version;
+                if(shownSnapshot!=null)render(shownSnapshot);
+            });
+        });
+    }
+
+    static AchievementStore.Progress serviceRow(AchievementStore.Progress cached,
+                                                ServiceStationAchievements.Snapshot goals){
+        AchievementStore.Definition d=cached.definition;
+        if(goals==null || !CollectionAccessStore.SERVICES.equals(d.collectionId)
+                || !goals.values.containsKey(d.id) || !goals.display.containsKey(d.id))return cached;
+        double value=goals.values.get(d.id);
+        List<String> rows=goals.lists.getOrDefault(d.id,java.util.Collections.emptyList());
+        if(value==cached.value && rows.equals(cached.contributions)
+                && goals.display.get(d.id).equals(cached.display))return cached;
+        double target=AchievementStore.nextTarget(d,value);
+        int level=AchievementStore.levelFor(d,value);
+        AchievementStore.Progress fresh=new AchievementStore.Progress(d,value,
+                (int)Math.min(target,Math.floor(value)),(int)target,level>0,goals.display.get(d.id),null);
+        fresh.level=level;
+        fresh.contributions=rows;
+        fresh.milestones=cached.milestones;
+        return fresh;
+    }
+
     private boolean pubBackfillRequested;
     private void loadAchievements() {
+        refreshServiceRows();
         NcnProgressStore.ensure(this);
         if(!pubBackfillRequested&&CollectionAccessStore.installed(this,CollectionAccessStore.SPOONS)){
             pubBackfillRequested=true;PubVisitStore.ensureHistory(this,()->{if(!isFinishing()&&!isDestroyed())loadAchievements();});
@@ -405,7 +457,16 @@ public class AchievementsActivity extends Activity {
         List<AchievementStore.Progress> visible=new ArrayList<>();
         int unlockedCount=0;
         List<AchievementStore.Progress> currentRows=new ArrayList<>();
-        for(AchievementStore.Progress item:snapshot.achievements)if(!CollectionAccessStore.NCN.equals(item.definition.collectionId))currentRows.add(item);
+        ServiceStationAchievements.Snapshot live=showServices && serviceVersion==ServiceStationStore.revision(this)?serviceRows:null;
+        int refreshed=0;
+        for(AchievementStore.Progress item:snapshot.achievements){
+            if(CollectionAccessStore.NCN.equals(item.definition.collectionId))continue;
+            AchievementStore.Progress row=serviceRow(item,live);
+            if(row!=item)refreshed++;
+            currentRows.add(row);
+        }
+        if(live!=null)PerformanceDiagnostics.timing("service_visit_cards",0,
+                "goals="+live.values.size()+" refreshed="+refreshed);
         currentRows.addAll(NcnAchievements.rows(this));
         for(AchievementStore.Progress item:currentRows) {
             if(!item.definition.collectionId.isEmpty()&&!collectionVisible(item.definition.collectionId))continue;
