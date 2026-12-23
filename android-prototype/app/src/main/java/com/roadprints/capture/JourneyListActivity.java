@@ -146,6 +146,11 @@ public class JourneyListActivity extends Activity {
     protected void onResume() {
         super.onResume();
         listActive = true;navigation.resume(this);
+        String stationJourney=getIntent().getStringExtra("service_journey_id");
+        if(stationJourney!=null && !stationJourney.isEmpty()){
+            getIntent().removeExtra("service_journey_id");
+            loadAndShowDetailsId(stationJourney);
+        }
         RailwayTrialWorker.resume(this);
         refreshJourneysAsync();
         mainHandler.removeCallbacks(observeJourneyChanges);
@@ -907,11 +912,14 @@ public class JourneyListActivity extends Activity {
     private AlertDialog detailsDialog;
 
     private void loadAndShowDetails(JSONObject summary) {
+        loadAndShowDetailsId(summary.optString("journey_id",""));
+    }
+
+    private void loadAndShowDetailsId(String journeyId) {
         if (detailsDialog != null && detailsDialog.isShowing()) return;
         final int request = ++detailRequest;
         final NavigationTrace detailsTrace=new NavigationTrace("journey_detail");detailsTrace.resume(this);
-        final String journeyId = summary.optString("journey_id", "");
-        if (journeyId.isEmpty()) return;
+        if (journeyId.isEmpty() || journeyId.contains("/") || journeyId.contains("\\")) return;
         processor.execute(() -> {
             JSONObject loaded;
             try {
@@ -1082,6 +1090,11 @@ public class JourneyListActivity extends Activity {
             return new JourneyPreview(null, visible, visible.isEmpty() ? "All matched sections removed"
                     : partial ? "Partially matched route · unmatched sections omitted" : "Matched route");
         }
+        JSONArray recorded=journey.optJSONArray("recorded_walk_coordinates");
+        if(recorded!=null && recorded.length()>=2 && "walking".equals(mode)
+                && "validated_walk_before_vehicle".equals(journey.optString("distance_source")))
+            return new JourneyPreview(recorded,java.util.Collections.emptyList(),
+                    "Recorded walk · vehicle travel excluded · unmatched");
         List<JSONArray> supported=CaptureQualityValidator.displaySections(journey);
         if(supported!=null)return new JourneyPreview(null,supported,
                 "Recorded sections · GPS gaps or unreliable fixes omitted");

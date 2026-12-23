@@ -80,8 +80,13 @@ final class VenueVisitStore {
                     &&context.getSharedPreferences(PREFS,0).getInt(collection+":native_evidence_version",0)==3
                     &&context.getSharedPreferences(PREFS,0).getLong(collection+":native_catalogue_revision",-1)==catalogueRevision)return;
         }
-        JourneyStore.forEachServiceStationEvidence(context,journey->{
-            synchronized(VenueVisitStore.class){if(epoch==generation&&!replacingHistory)try{recordJourney(context,collection,journey);}catch(Exception invalid){throw new IllegalStateException("Saved visit evidence could not be evaluated",invalid);}}
+        JourneyStore.forEachServiceRecord(context,(file,token,journey)->{
+            synchronized(JourneyStore.class) {
+                if(!file.isFile()||!token.equals(JourneyStore.fileToken(file)))return;
+                synchronized(VenueVisitStore.class){
+                    if(epoch==generation&&!replacingHistory)recordJourney(context,collection,journey);
+                }
+            }
         });
         long currentRevision=JourneyStore.dataRevision(context);
         synchronized(VenueVisitStore.class){if(epoch==generation&&currentRevision==revision
@@ -383,6 +388,29 @@ final class VenueVisitStore {
                 write(context,collection,records);
             }
         }
+    }
+
+    // Keep every supporting journey, including separate records grouped
+    // into one session. Timeline-only proofs have no native journey.
+    static synchronized boolean hasStationTimelineProof(Context context,String station){
+        JSONObject row=read(context,CollectionAccessStore.SERVICES).optJSONObject("legacy-timeline:"+station);
+        return row!=null && station.equals(row.optString("venue_id"))
+                && !row.optBoolean("pending") && !row.optBoolean("dismissed");
+    }
+
+    static synchronized java.util.Map<String,String> serviceJourneys(Context context,String station){
+        JSONObject records=read(context,CollectionAccessStore.SERVICES);
+        java.util.Map<String,String> dates=new java.util.LinkedHashMap<>();
+        java.util.Iterator<String> keys=records.keys();
+        while(keys.hasNext()){
+            JSONObject proof=records.optJSONObject(keys.next());
+            if(proof==null || station.isEmpty() || !station.equals(proof.optString("venue_id"))
+                    || proof.optBoolean("dismissed") || proof.optBoolean("pending"))continue;
+            String id=proof.optString("journey_id");
+            if(!id.isEmpty() && !id.contains("/") && !id.contains("\\"))
+                dates.putIfAbsent(id,proof.optString("visited_at"));
+        }
+        return dates;
     }
 
     static synchronized JSONObject serviceLinks(Context context){

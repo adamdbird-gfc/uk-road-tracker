@@ -276,7 +276,10 @@ public final class MatchingCoordinator {
             if (!forceRematch && "complete".equals(journey.optString("processing_status")) && (hasStoredMatch(journey)||WalkingMatchOutcome.terminal(journey)))
                 throw new IllegalStateException("Journey already has a matched route");
             if(MatchRetryPolicy.qualityBlocked(journey)||MatchRetryPolicy.coolingDown(journey))return null;
-            journey.put("last_match_attempt",new JSONObject().put("attempt_id",java.util.UUID.randomUUID().toString())
+            JSONObject prior=journey.optJSONObject("last_match_attempt");
+            boolean exhausted=prior!=null && prior.optInt("http_status")==503 &&
+                    prior.optString("error").toLowerCase(java.util.Locale.ROOT).contains("walking search work limit reached");
+            journey.put("last_match_attempt",new JSONObject().put("previous_walk_limit",exhausted).put("attempt_id",java.util.UUID.randomUUID().toString())
                     .put("started_at_utc",Instant.now().toString()));
             String stage = matchingStage(journey.optString("mode", "unknown"));
             journey.remove("walking_outcome");
@@ -364,27 +367,58 @@ public final class MatchingCoordinator {
         if (road != null) attempt.put("road_preparation", road.details)
                 .put("submitted_points", submittedRoadPoints)
                 .put("points_reduced", submittedRoadPoints < points.length());
-        synchronized (JourneyStore.class) {
-            JSONObject stored = JourneyStore.get(app, journey.optString("journey_id"));
-            if (stored != null) {
-                stored.put("last_match_attempt", attempt);
-                JourneyStore.save(app, stored);
-            }
-        }
         attempt.put("raw_gps_distance_m",traceDistance(journey.optJSONArray("raw_capture_samples")))
                 .put("filtered_gps_distance_m",traceDistance(journey.optJSONArray("capture_route_samples")))
                 .put("submitted_geometry_distance_m",road==null?pointDistance(requestPoints):requestDistance(roadRequests));
-        persistAttempt(journey,attempt);
         attempt.put("preparation_ms", android.os.SystemClock.elapsedRealtime()-preparationStarted);
         JSONObject result;
         boolean acceptedEndpointPartial = false;
         if (road == null) {
+            if(foot && walking!=null && walking.validated && attempt.optBoolean("previous_walk_limit")){
+                JSONArray reduced=WalkingTraceSimplifier.lighter(walking.points,requestPoints.length());
+                if(reduced!=null) {
+                    attempt.put("walking_initial_points",requestPoints.length())
+                            .put("walking_recovery_reason","previous_search_work_limit")
+                            .put("submitted_points",reduced.length()).put("points_reduced",true)
+                            .put("submitted_geometry_distance_m",pointDistance(reduced));
+                    requestPoints=reduced;
+                }
+            }
             JSONObject payload = new JSONObject().put("points", requestPoints);
             if(foot)payload.put("walking_recovery",true);
             attempt.put("request_bytes",payload.toString().getBytes(StandardCharsets.UTF_8).length);
-            persistAttempt(journey,attempt);
-            result = matcher != null ? matcher.match(endpointPath, payload)
-                    : postWithRetry(API_BASE_URL + endpointPath, payload, attempt);
+            synchronized(JourneyStore.class) {
+                JSONObject current=JourneyStore.get(app,journey.optString("journey_id"));
+                if(current==null || !journey.optString("mode").equals(current.optString("mode"))
+                        || (foot && walking!=null && walking.details.optInt("vehicle_tail_points")>0
+                        && !MatchRetryPolicy.input(current).equals(MatchRetryPolicy.input(journey))))
+                    throw new IllegalStateException("Journey changed during matching · retry");
+                WalkingFallback.retain(current,walking);
+                current.put("last_match_attempt",attempt);
+                JourneyStore.save(app,current);
+            }
+            try {
+                result = matcher != null ? matcher.match(endpointPath, payload)
+                        : postWithRetry(API_BASE_URL + endpointPath, payload, attempt);
+            } catch(MatchFailure limit) {
+                if(attempt.has("walking_recovery_reason") || !foot || walking==null || !walking.validated || !WalkingFallback.exhausted(limit)
+                        || Thread.currentThread().isInterrupted()) throw limit;
+                JSONArray lighter=WalkingTraceSimplifier.lighter(walking.points,requestPoints.length());
+                if(lighter==null)throw limit;
+                attempt.put("walking_initial_points",requestPoints.length())
+                        .put("walking_recovery_reason","search_work_limit")
+                        .put("submitted_points",lighter.length()).put("points_reduced",true)
+                        .put("submitted_geometry_distance_m",pointDistance(lighter));
+                requestPoints=lighter;
+                payload.put("points",lighter);
+                attempt.put("request_bytes",payload.toString().getBytes(StandardCharsets.UTF_8).length);
+                persistAttempt(journey,attempt);
+                JSONObject timing=new JSONObject().put("recovery","search_work_limit");
+                JSONArray timings=attempt.optJSONArray("http_timings");
+                if(timings!=null)timings.put(timing);
+                result=matcher!=null ? matcher.match(endpointPath,payload)
+                        : post(API_BASE_URL+endpointPath,payload,timing);
+            }
         } else {
             List<JSONObject> results = new ArrayList<>();
             JSONArray sectionDiagnostics = new JSONArray();
@@ -482,6 +516,9 @@ public final class MatchingCoordinator {
             double matched = result.optDouble("matched_distance_m", -1);
             if (!Double.isFinite(matched) || matched <= 0
                     || matched > Math.max(walking.distance * 1.6, walking.distance + 300)) {
+                attempt.put("walking_distance_limit_m",Math.max(walking.distance*1.6,walking.distance+300))
+                        .put("walking_result_distance_m",Double.isFinite(matched)&&matched>0?matched:JSONObject.NULL);
+                persistAttempt(journey,attempt);
                 throw new IllegalStateException("Matched walking route is substantially longer than the validated GPS evidence. The original recording is preserved.");
             }
             if (walking.details.optInt("vehicle_tail_points")>0)
@@ -501,7 +538,7 @@ public final class MatchingCoordinator {
         if (serverMatched < serverInput) attempt.put("partial_match", true);
         boolean walkingPartial=foot && WalkingMatchOutcome.verifiedPartial(result,requestPoints.length());
         if(walkingPartial) {
-            double evidence=journey.optDouble("distance_meters",0);
+            double evidence=walking!=null && walking.validated ? walking.distance : journey.optDouble("distance_meters",0);
             if(evidence<=0)for(int i=1;i<requestPoints.length();i++)evidence+=TimelineRoadPreparation.distance(requestPoints.getJSONObject(i-1),requestPoints.getJSONObject(i));
             walkingPartial=Double.isFinite(evidence) && evidence>0
                     && result.optDouble("matched_distance_m")<=Math.max(evidence*1.6,evidence+300);

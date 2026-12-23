@@ -663,6 +663,11 @@ public class CaptureService extends Service {
             }
             return;
         }
+        if (automaticCapture && "walking".equals(mode) && "unknown".equals(confirmedMode)) {
+            int parked = VehicleDeparture.parked(modeEvidence, pendingActivitySince, confirmedBoundary);
+            if (parked > 0 && CaptureMovementEvidence.hasJourneyMovement(modeEvidence.subList(0,parked+1),"walking"))
+                confirmedBoundary = parked;
+        }
         clearPendingActivityMode();
         if (promoteProvisionalDepartureMode(confirmedMode))return;
         if (points.size() < 2) {

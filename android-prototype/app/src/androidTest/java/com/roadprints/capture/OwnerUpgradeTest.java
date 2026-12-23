@@ -33,7 +33,7 @@ public class OwnerUpgradeTest {
         throw new AssertionError("Map not ready");
     }
     @Test public void baseline()throws Exception{
-        assertEquals(333,version());
+        assertEquals(342,version());
         assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
         JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
         JourneyStore.save(ctx,fixture);
@@ -224,7 +224,7 @@ public class OwnerUpgradeTest {
         android.util.Log.i("ParityFrame","grid and compact A1 projection identical");
     }
     @Test public void candidate()throws Exception{
-        assertEquals(337,version());
+        assertEquals(343,version());
         checkCompact();
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
@@ -338,7 +338,7 @@ public class OwnerUpgradeTest {
         assertTrue(PreparedMapCache.write(dir,335,m));
     }
     @Test public void volume()throws Exception{
-        assertEquals(337,version());
+        assertEquals(343,version());
         java.io.File dir=new java.io.File(ctx.getCacheDir(),"volume335");
         dir.mkdirs();
         var heap=new PerformanceDiagnostics.ArchiveHeapSample();
@@ -347,11 +347,11 @@ public class OwnerUpgradeTest {
         assertNull(PreparedMapCache.read(dir,336));
     }
     @Test public void restoreVolume()throws Exception{
-        assertEquals(337,version());
+        assertEquals(343,version());
         restoreLargeMap(new java.io.File(ctx.getCacheDir(),"volume335"));
     }
     @Test public void corruptVolume()throws Exception{
-        assertEquals(337,version());
+        assertEquals(343,version());
         var dir=new java.io.File(ctx.getCacheDir(),"volume335");
         try(var f=new java.io.RandomAccessFile(new java.io.File(dir,"prepared-map-335.bin"),"rw")){
             f.seek(301);
@@ -385,7 +385,7 @@ public class OwnerUpgradeTest {
                 (android.os.SystemClock.elapsedRealtime()-start)+" "+heap.description());
     }
     @Test public void archiveVolume()throws Exception{
-        assertEquals(337,version());
+        assertEquals(343,version());
         assertEquals(1,JourneyStore.archiveFiles(ctx).size());
         JSONObject j=JourneyStore.get(ctx,"fixture");
         String kind;
@@ -433,5 +433,167 @@ public class OwnerUpgradeTest {
             }
         }
         for(int i=1;i<1836;i++)assertTrue(new java.io.File(ctx.getFilesDir(),"journey_repeat335-"+i+".json").delete());
+    }
+
+    @Test public void returnCredit() throws Exception {
+        assertEquals(343,version());
+        long t=java.time.Instant.parse("2026-11-14T08:00:00Z").toEpochMilli();
+        JSONArray events=new JSONArray(), samples=new JSONArray();
+        int[] when={0,20,50,70,100};
+        String[] modes={"in a vehicle","walking","still","walking","in a vehicle"};
+        for(int i=0;i<modes.length;i++)events.put(new JSONObject().put("entering",true)
+                .put("activity",modes[i]).put("at_utc",java.time.Instant.ofEpochMilli(t+1000L*when[i]).toString()));
+        double[] speeds={5,0,1,1,1,0,0,1,1,0,5};
+        int[] metres={-40,0,10,20,30,30,30,20,10,0,-40};
+        for(int i=0;i<speeds.length;i++)samples.put(new JSONArray().put(-0.20212+metres[i]/68500.0)
+                .put(52.014324).put(4).put(t+i*10000L).put(speeds[i]));
+        JSONObject j=new JSONObject().put("journey_id","synthetic-return").put("mode","driving")
+                .put("source",new JSONObject().put("type","android_activity_capture"))
+                .put("raw_capture_samples",samples).put("activity_recognition_history",events);
+        JSONArray sites=ServiceStationStore.stations(ctx);
+        String other=null;
+        for(int i=0;i<sites.length();i++)if(sites.getJSONObject(i).optString("name").equals("Peterborough Services"))
+            other=sites.getJSONObject(i).getString("id");
+        assertNotNull(other);
+        assertEquals(1,ServiceStationEvidence.visits(j,sites).size());
+        ctx.getSharedPreferences("roadprints_collections_v1",0).edit().putBoolean("service_stations_unlocked",true)
+                .putBoolean("automatic_visits_v4_backfill",true).commit();
+        ServiceStationStore.completed(ctx);
+        // Seed a pre-upgrade file directly. save() would award the visit itself.
+        String id="msa:extramsa baldock:52.0143:-0.2021";
+        java.nio.file.Files.write(new java.io.File(ctx.getFilesDir(),"journey_synthetic-return.json").toPath(),
+                j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertFalse(ServiceStationStore.completed(ctx).contains(id));
+        android.content.SharedPreferences archive=ctx.getSharedPreferences("roadprints_journeys_v1",0);
+        long before=JourneyStore.dataRevision(ctx);
+        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        ServiceStationStore.ensureHistoricalVisits(ctx,done::countDown);
+        for(int i=0;i<100 && (i==0 || done.getCount()>0);i++){
+            archive.edit().putLong("journey_archive_revision",before+i+1).apply();
+            Thread.sleep(1);
+        }
+        assertTrue(JourneyStore.dataRevision(ctx)>before);
+        assertTrue(done.await(60,java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(ServiceStationStore.historicalBackfillComplete(ctx));
+        assertTrue(ServiceStationStore.completed(ctx).contains(id));
+        VenueVisitStore.recordJourney(ctx,"services",j);
+        VenueVisitStore.recordJourney(ctx,"services",j);
+        assertTrue(ServiceStationStore.completed(ctx).contains(id));
+        java.util.Set<String> proof=new java.util.HashSet<>(ServiceStationStore.completed(ctx));
+        proof.add(other);
+        VenueVisitStore.replaceServiceJourney(ctx,"other-synthetic",java.util.Collections.singleton(other));
+        assertTrue(ServiceStationStore.completed(ctx).contains(other));
+        var screen=runner.startActivitySync(new Intent(ctx,AchievementsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        java.util.concurrent.atomic.AtomicBoolean seen=new java.util.concurrent.atomic.AtomicBoolean();
+        var monitor=runner.addMonitor(JourneyListActivity.class.getName(),null,false);
+        for(int attempt=0;attempt<180 && !seen.get();attempt++){
+            runner.runOnMainSync(()->{
+                var title=findLabel(screen.getWindow().getDecorView(),"All Services on A1(M)");
+                if(title==null)return;
+                var card=(android.view.View)title.getParent().getParent().getParent();
+                if(findLabel(card,"2 / 14 ")==null)return;
+                var toggle=findLabel(card,"View contributions");
+                if(toggle!=null)toggle.performClick();
+                var directory=findLabel(card,"View stations (14)");
+                if(directory==null)return;
+                directory.performClick();
+                android.app.Dialog dialog;
+                try{dialog=(android.app.Dialog)field(screen,"stationDialog");}catch(Exception error){throw new AssertionError(error);}
+                var root=dialog.getWindow().getDecorView();
+                android.view.ViewGroup filters=root.findViewWithTag("station-filters");
+                android.widget.ListView list=root.findViewWithTag("station-list");
+                assertEquals(14,list.getCount());
+                filters.getChildAt(1).performClick();
+                assertEquals(2,list.getCount());
+                for(int index=0;index<2;index++){
+                    var station=(VenueAchievements.Station)list.getItemAtPosition(index);
+                    if(station.id().equals(id)){
+                        seen.set(list.performItemClick(list.getAdapter().getView(index,null,list),index,index));
+                    }
+                }
+            });
+            if(!seen.get())Thread.sleep(500);
+        }
+        assertTrue("Both service ticks on rendered A1(M) card",seen.get());
+        var activity=runner.waitForMonitorWithTimeout(monitor,30000);
+        runner.removeMonitor(monitor);
+        assertNotNull("Station opens Journeys",activity);
+        for(int i=0;i<120 && field(activity,"detailsDialog")==null;i++){
+            runner.waitForIdleSync();
+            Thread.sleep(250);
+        }
+        assertNotNull("Linked journey card displayed",field(activity,"detailsDialog"));
+        assertEquals(200.0/14,ServiceStationAchievements.calculate(sites,proof,true).values.get("service-road-a1m"),0.001);
+    }
+
+    @Test public void roadArc() throws Exception {
+        assertEquals(343,version());
+        JSONArray arc=new JSONArray("[[0.3254219,51.443788],[0.3252955,51.4437318],[0.3252397,51.4436561],[0.3252262,51.443638],[0.3252301,51.4435747],[0.325256,51.4435254],[0.3252842,51.4434997],[0.3253124,51.4434739],[0.32538,51.4434496],[0.3254477,51.4434253],[0.3255306,51.4434254],[0.3256136,51.4434257]]");
+        for (JSONArray line:new JSONArray[]{arc,new JSONArray().put(arc.get(0)).put(arc.get(11))}){
+            JSONObject feature=new JSONObject().put("type","Feature")
+                    .put("properties",new JSONObject().put("road_ref","A226").put("road_region","GB").put("distance_m",63))
+                    .put("geometry",new JSONObject().put("type","LineString").put("coordinates",line));
+            JSONObject journey=new JSONObject().put("journey_id","arc").put("mode","driving").put("processing_status","complete")
+                    .put("processing_result",new JSONObject().put("a_road_geojson",new JSONObject()
+                    .put("type","FeatureCollection").put("features",new JSONArray().put(feature))));
+            ARoadProgressCalculator c=new ARoadProgressCalculator(ctx,true);
+            JSONArray rows=c.contribution(journey);
+            assertTrue(c.accepts(rows));
+            c.addContribution("arc",rows);
+            var road=c.finish().roads.get(0);
+            assertEquals(line==arc,road.covered.contains(733));
+            assertFalse(road.coveredMapSections.isEmpty());
+        }
+    }
+
+    static android.widget.TextView findLabel(android.view.View view,String start){
+        if(view instanceof android.widget.TextView text && text.getText().toString().startsWith(start))return text;
+        if(view instanceof android.view.ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            var result=findLabel(group.getChildAt(i),start);
+            if(result!=null)return result;
+        }
+        return null;
+    }
+
+    @Test public void walkingLimit() throws Exception {
+        assertEquals(343,version());
+        String id="synthetic-walk-limit";
+        JSONArray trace=new JSONArray(), coords=new JSONArray();
+        long start=java.time.Instant.parse("2026-11-15T10:00:00Z").toEpochMilli();
+        for(int i=0;i<85;i++) {
+            double x=.36+(i%2==0?0:.000063), y=51.43+Math.min(i,80)*.00007+Math.max(0,i-80)*.0008;
+            coords.put(new JSONArray().put(x).put(y));
+            trace.put(new JSONArray().put(x).put(y).put(4).put(start+i*10000L).put(i<81?1.0:9.0).put("gps").put(0).put(1));
+        }
+        JSONObject j=new JSONObject().put("journey_id",id).put("mode","walking").put("distance_meters",1100)
+                .put("source",new JSONObject().put("type","android_activity_capture"))
+                .put("route_geometry",new JSONObject().put("type","LineString").put("coordinates",coords))
+                .put("raw_capture_samples",trace).put("capture_route_samples",trace)
+                .put("processing_status","processing").put("last_match_attempt",new JSONObject().put("attempt_id","trial"));
+        JourneyStore.save(ctx,j);
+        java.util.List<Integer> calls=new java.util.ArrayList<>();
+        MatchingCoordinator coordinator=new MatchingCoordinator(ctx,(endpoint,payload)->{
+            calls.add(payload.getJSONArray("points").length());
+            throw new MatchFailure(503,"Walking search work limit reached.");
+        });
+        try{
+            java.lang.reflect.Method method=MatchingCoordinator.class.getDeclaredMethod("matchJourney",JSONObject.class);
+            method.setAccessible(true);
+            try{method.invoke(coordinator,JourneyStore.get(ctx,id));fail("expected limit");}
+            catch(java.lang.reflect.InvocationTargetException ex){
+                if(!(ex.getCause() instanceof MatchFailure))throw ex;
+            }
+            assertEquals(calls.toString(),2,calls.size());
+            assertTrue(calls.get(1)<calls.get(0));
+            JSONObject saved=JourneyStore.get(ctx,id);
+            assertEquals(85,saved.getJSONArray("raw_capture_samples").length());
+            assertEquals(85,saved.getJSONObject("route_geometry").getJSONArray("coordinates").length());
+            assertEquals(81,saved.getJSONArray("recorded_walk_coordinates").length());
+            assertTrue(saved.getDouble("distance_meters")<850);
+            assertFalse(saved.has("processing_result"));
+            assertFalse(WalkingFallback.exhausted(new MatchFailure(503,"Walking search work limit reached.",60)));
+            assertFalse(WalkingFallback.exhausted(new MatchFailure(503,"Rate limit")));
+        }finally{coordinator.shutdownForTest();}
     }
 }

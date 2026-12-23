@@ -549,8 +549,18 @@ public final class JourneyStore {
     }
 
     static void forEachServiceStationEvidence(Context context,JourneyVisitor visitor) throws Exception {
+        forEachServiceRecord(context,(file,token,journey)->visitor.visit(journey));
+    }
+
+    interface ServiceRecordVisitor {
+        void visit(File file,String token,JSONObject journey) throws Exception;
+    }
+    static void forEachServiceRecord(Context context,ServiceRecordVisitor visitor) throws Exception {
         migrateLegacy(context);
-        for(File file:archiveFiles(context)) {
+        List<File> recent=archiveFiles(context);
+        recent.sort((a,b)->Long.compare(b.lastModified(),a.lastModified()));
+        for(File file:recent) {
+            String token=fileToken(file);
             JSONObject journey=new JSONObject();
             try(JsonReader reader=new JsonReader(new InputStreamReader(new FileInputStream(file),StandardCharsets.UTF_8))) {
                 reader.beginObject();
@@ -562,8 +572,11 @@ public final class JourneyStore {
                     else reader.skipValue();
                 }
                 reader.endObject();
+            } catch(java.io.FileNotFoundException removed) {
+                if(file.exists())throw removed;
+                continue;
             }
-            visitor.visit(journey);
+            visitor.visit(file,token,journey);
         }
     }
 
@@ -983,6 +996,7 @@ public final class JourneyStore {
 
     private static void applyModeEdit(JSONObject journey, String mode) throws org.json.JSONException {
         if (!mode.equals(journey.optString("mode"))) {
+            WalkingFallback.clear(journey);
             RailwayMileage.restore(journey);
             journey.remove("processing_result"); journey.remove("last_match_attempt");
             journey.remove("walking_outcome"); journey.remove("error_summary"); journey.remove("processing_completed_at");

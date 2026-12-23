@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
 final class NcnProgressStore {
     private static final int ASSESSMENT_VERSION=2;
     private static final String PREFS="roadprints_ncn_national_v2";
-    private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(task->{Thread t=new Thread(()->{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);task.run();},"roadprints-ncn-assessment");return t;});
+    private static final java.util.concurrent.ScheduledExecutorService WORKER=Executors.newSingleThreadScheduledExecutor(task->{Thread t=new Thread(()->{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);task.run();},"roadprints-ncn-assessment");return t;});
     private static volatile boolean running;
     static boolean isAssessing(){return running;}
     private static volatile int coalesced;
@@ -109,7 +109,9 @@ final class NcnProgressStore {
     static synchronized void retry(Context c){c.getSharedPreferences("ncn_reference_updates",0).edit().remove("install_retry_after").apply();failedRevision=Long.MIN_VALUE;ensure(c);}
     static void changed(Context context) {
         if(!enabled(context)||!changeQueued.compareAndSet(false,true))return;
-        Context app=context.getApplicationContext();WORKER.execute(()->{changeQueued.set(false);ensure(app,"archive_changed");});
+        Context app=context.getApplicationContext();
+        // Coalesce writes in a matching batch without delaying explicit screen requests.
+        WORKER.schedule(()->{changeQueued.set(false);ensure(app,"archive_changed");},2500,java.util.concurrent.TimeUnit.MILLISECONDS);
     }
     static Snapshot restore(Context app) {
         try {

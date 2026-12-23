@@ -3,13 +3,25 @@ import java.util.*;
 import org.json.*;
 final class WalkingTraceSimplifier {
     static JSONArray simplify(JSONArray points) throws Exception {
+        return reduce(points,3);
+    }
+
+    // One bounded fallback after an explicit walking search exhaustion. Re-evaluate
+    // original validated fixes, retaining both ends and the 60 m span constraint.
+    static JSONArray lighter(JSONArray validated, int initial) throws Exception {
+        if(initial<12 || validated.length()>2000)return null;
+        JSONArray reduced=reduce(validated,6);
+        return reduced.length()>=3 && reduced.length()*5<=initial*4 ? reduced:null;
+    }
+
+    private static JSONArray reduce(JSONArray points,double tolerance) throws Exception {
         if(points.length()<3)return points;
         boolean[] keep=new boolean[points.length()];keep[0]=true;keep[points.length()-1]=true;
         ArrayDeque<int[]> ranges=new ArrayDeque<>();ranges.push(new int[]{0,points.length()-1});
         while(!ranges.isEmpty()) {
             int[] range=ranges.pop();int a=range[0],z=range[1];if(z-a<2)continue;
             FootTraceValidator.Sample first=sample(points,a),last=sample(points,z);
-            double maximum=3;int split=-1;
+            double maximum=tolerance;int split=-1;
             for(int i=a+1;i<z;i++) {
                 double gap=FootTraceValidator.segmentGap(sample(points,i),first,last);
                 if(gap>maximum){maximum=gap;split=i;}

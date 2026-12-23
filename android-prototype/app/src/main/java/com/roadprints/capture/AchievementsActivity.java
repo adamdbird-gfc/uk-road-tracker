@@ -113,6 +113,7 @@ public class AchievementsActivity extends Activity {
             if(shownRevision!=Long.MIN_VALUE && (JourneyStore.dataRevision(AchievementsActivity.this)!=shownRevision
                     ||AchievementStore.highStreetEvidenceRevision(AchievementsActivity.this)!=shownHighStreetEvidenceRevision
                     ||collectionEvidenceRevision(AchievementsActivity.this)!=shownServiceStationRevision))loadAchievements();
+            refreshServiceRows();
             mileposts.refresh();
             evidenceRefreshHandler.postDelayed(this,2000);
         }
@@ -131,6 +132,7 @@ public class AchievementsActivity extends Activity {
         if (celebrationDialog != null && celebrationDialog.isShowing()) {
             celebrationDialog.dismiss();
         }
+        if(stationDialog!=null)stationDialog.dismiss();
         super.onDestroy();
     }
 
@@ -210,8 +212,59 @@ public class AchievementsActivity extends Activity {
             return true;
         }
     }
+    // A cached archive card can outlive the visit replay. Refresh just
+    // the service rows independently of the full archive calculation.
+    private ServiceStationAchievements.Snapshot serviceRows;
+    private long serviceVersion=Long.MIN_VALUE;
+    private boolean serviceLoading;
+
+    private void refreshServiceRows(){
+        if(serviceLoading || !ServiceStationStore.unlocked(this))return;
+        android.content.Context app=getApplicationContext();
+        long version=ServiceStationStore.revision(app);
+        if(serviceRows!=null && serviceVersion==version)return;
+        serviceLoading=true;
+        ScreenDataLoader.venues(()->{
+            ServiceStationAchievements.Snapshot result;
+            try{result=ServiceStationStore.achievementSnapshot(app);}
+            catch(RuntimeException unavailable){
+                android.util.Log.w("Roadprints","Service progress unavailable",unavailable);
+                runOnUiThread(()->serviceLoading=false);
+                return;
+            }
+            runOnUiThread(()->{
+                serviceLoading=false;
+                if(isDestroyed() || isFinishing() || !ServiceStationStore.unlocked(this)
+                        || ServiceStationStore.revision(app)!=version)return;
+                serviceRows=result;
+                serviceVersion=version;
+                if(shownSnapshot!=null)render(shownSnapshot);
+            });
+        });
+    }
+
+    static AchievementStore.Progress serviceRow(AchievementStore.Progress cached,
+                                                ServiceStationAchievements.Snapshot goals){
+        AchievementStore.Definition d=cached.definition;
+        if(goals==null || !CollectionAccessStore.SERVICES.equals(d.collectionId)
+                || !goals.values.containsKey(d.id) || !goals.display.containsKey(d.id))return cached;
+        double value=goals.values.get(d.id);
+        List<String> rows=goals.lists.getOrDefault(d.id,java.util.Collections.emptyList());
+        if(value==cached.value && rows.equals(cached.contributions)
+                && goals.display.get(d.id).equals(cached.display))return cached;
+        double target=AchievementStore.nextTarget(d,value);
+        int level=AchievementStore.levelFor(d,value);
+        AchievementStore.Progress fresh=new AchievementStore.Progress(d,value,
+                (int)Math.min(target,Math.floor(value)),(int)target,level>0,goals.display.get(d.id),null);
+        fresh.level=level;
+        fresh.contributions=rows;
+        fresh.milestones=cached.milestones;
+        return fresh;
+    }
+
     private boolean pubBackfillRequested;
     private void loadAchievements() {
+        refreshServiceRows();
         NcnProgressStore.ensure(this);
         if(!pubBackfillRequested&&CollectionAccessStore.installed(this,CollectionAccessStore.SPOONS)){
             pubBackfillRequested=true;PubVisitStore.ensureHistory(this,()->{if(!isFinishing()&&!isDestroyed())loadAchievements();});
@@ -405,7 +458,16 @@ public class AchievementsActivity extends Activity {
         List<AchievementStore.Progress> visible=new ArrayList<>();
         int unlockedCount=0;
         List<AchievementStore.Progress> currentRows=new ArrayList<>();
-        for(AchievementStore.Progress item:snapshot.achievements)if(!CollectionAccessStore.NCN.equals(item.definition.collectionId))currentRows.add(item);
+        ServiceStationAchievements.Snapshot live=showServices && serviceVersion==ServiceStationStore.revision(this)?serviceRows:null;
+        int refreshed=0;
+        for(AchievementStore.Progress item:snapshot.achievements){
+            if(CollectionAccessStore.NCN.equals(item.definition.collectionId))continue;
+            AchievementStore.Progress row=serviceRow(item,live);
+            if(row!=item)refreshed++;
+            currentRows.add(row);
+        }
+        if(live!=null)PerformanceDiagnostics.timing("service_visit_cards",0,
+                "goals="+live.values.size()+" refreshed="+refreshed);
         currentRows.addAll(NcnAchievements.rows(this));
         for(AchievementStore.Progress item:currentRows) {
             if(!item.definition.collectionId.isEmpty()&&!collectionVisible(item.definition.collectionId))continue;
@@ -455,6 +517,8 @@ public class AchievementsActivity extends Activity {
         }
         for(VenueCollection.Definition collection:VenueCollection.all())if(collectionVisible(collection.id)){
             String label=collection.name;View anchor=sectionHeading(label);content.addView(anchor);groupAnchors.put(label,anchor);
+            if(CollectionAccessStore.SERVICES.equals(collection.id) && live!=null)
+                content.addView(stationDirectory(live.directory));
             for(AchievementStore.Progress item:visible)if(collection.id.equals(item.definition.collectionId)&&!item.definition.id.startsWith("spoons-county-"))content.addView(achievementCard(item));
             if("wetherspoons".equals(collection.id))addRoadCompletionSection(visible,"County completion","spoons-county-");
         }
@@ -499,7 +563,7 @@ public class AchievementsActivity extends Activity {
         }
         for(java.util.Map.Entry<String,TextView> row:jumpChips.entrySet()) {
             boolean selected=row.getKey().equals(active);TextView chip=row.getValue();
-            chip.setTextColor(selected?NAVY:Color.WHITE);chip.setBackground(roundRect(selected?GOLD:CARD,0,dp(18)));chip.setSelected(selected);
+            styleChip(chip,selected);
         }
     }
 
@@ -568,9 +632,19 @@ public class AchievementsActivity extends Activity {
                 boolean open=list.getVisibility()!=View.VISIBLE;
                 if(open&&list.getChildCount()==0) {
                     for(String milestone:progress.milestones){TextView t=text(milestone,12,GOLD,false);t.setPadding(dp(60),dp(5),0,0);list.addView(t);}
-                    int limit="county-collector".equals(progress.definition.id)||"spoons-pub-crawl".equals(progress.definition.id)?92:50;
+                    List<VenueAchievements.Station> stations=serviceRows==null ? null
+                            : serviceRows.stationRows.get(progress.definition.id);
+                    if(stations!=null){
+                        TextView browse=text("View stations ("+stations.size()+")  ›",14,TEAL,true);
+                        browse.setPadding(dp(60),dp(10),0,dp(6));browse.setMinimumHeight(dp(48));
+                        browse.setGravity(Gravity.CENTER_VERTICAL);
+                        browse.setOnClickListener(button->browseStations(name.getText().toString(),stations));
+                        list.addView(browse);
+                    }else{
+                    int limit=CollectionAccessStore.SERVICES.equals(progress.definition.collectionId)?Integer.MAX_VALUE:"county-collector".equals(progress.definition.id)||"spoons-pub-crawl".equals(progress.definition.id)?92:50;
                     int shown=0;for(String contribution:progress.contributions){if(shown++>=limit)break;TextView t=text((!progress.definition.collectionId.isEmpty()||"town-exploration".equals(progress.definition.type)||"county-collector".equals(progress.definition.id)||"landmark-count".equals(progress.definition.type)||"repeat-journey".equals(progress.definition.type)?"":"✓ ")+contribution,12,contribution.startsWith("○")?MUTED:GREEN,false);t.setPadding(dp(60),dp(5),0,0);list.addView(t);}
                     if(progress.contributions.size()>limit)list.addView(text("First "+limit+" shown · "+progress.contributions.size()+" total",12,MUTED,false));
+                    }
                 }
                 list.setVisibility(open?View.VISIBLE:View.GONE);
             });card.addView(toggle);card.addView(list);
@@ -906,6 +980,203 @@ public class AchievementsActivity extends Activity {
                 :index==2?ProgressActivity.class:index==4?CollectionsActivity.class:AchievementsActivity.class;
         startActivity(new Intent(this,target));
         finish();
+    }
+
+    private Dialog stationDialog;
+
+    View stationDirectory(List<VenueAchievements.Station> stations){
+        int visited=0;
+        for(var item:stations)if(item.visited())visited++;
+        LinearLayout card=AchievementCardStyle.card(this,false);
+        card.setTag("service-directory");
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon=RoadprintsIcons.image(this,R.drawable.ic_roadprints_fuel,TEAL,null);
+        AchievementCardStyle.badge(icon,false);
+        card.addView(icon,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout copy=new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setPadding(dp(12),0,dp(6),0);
+        copy.addView(text("YOUR COLLECTION",10,TEAL,true));
+        copy.addView(text("Browse service stations",16,Color.WHITE,true));
+        copy.addView(text(visited+" of "+stations.size()+" visited · "+(stations.size()-visited)+" remaining",13,MUTED,false));
+        card.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+        card.addView(text("›",24,TEAL,true));
+        card.setFocusable(true);
+        card.setOnClickListener(v->browseStations("Service stations",stations));
+        return card;
+    }
+
+    private void browseStations(String title,List<VenueAchievements.Station> stations){
+        if(stationDialog!=null && stationDialog.isShowing())return;
+        Dialog dialog=new Dialog(this,R.style.RoadprintsPopupTheme);
+        stationDialog=dialog;
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(stationBrowser(title,stations,dialog::dismiss));
+        dialog.setOnDismissListener(d->{if(stationDialog==dialog)stationDialog=null;});
+        Window window=dialog.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.show();
+        window.setLayout(Math.min(dp(560),getResources().getDisplayMetrics().widthPixels-dp(24)),-1);
+    }
+
+    static boolean matchesStationFilter(VenueAchievements.Station station,String filter){
+        return "All".equals(filter) || (station.visited()?"Visited":"Remaining").equals(filter);
+    }
+
+    private void styleChip(TextView chip,boolean selected){
+        chip.setTextColor(selected?NAVY:Color.WHITE);
+        chip.setBackground(roundRect(selected?GOLD:CARD,0,dp(18)));
+        chip.setSelected(selected);
+    }
+
+    LinearLayout stationBrowser(String title,List<VenueAchievements.Station> stations,Runnable close){
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16),dp(12),dp(16),dp(12));
+        panel.setBackground(roundRect(NAVY,0xFF344E7A,dp(22)));
+        panel.addView(text(title,20,Color.WHITE,true));
+        RoadprintsDialog.placeClose(panel,RoadprintsDialog.closeControl(this,close));
+        android.widget.EditText search=new android.widget.EditText(this);
+        search.setHint("Search by station or road");
+        search.setSingleLine(true);
+        search.setTag("station-search");
+        search.setTextColor(Color.WHITE);search.setTextSize(15);search.setHintTextColor(MUTED);
+        search.setBackground(roundRect(PANEL,0,dp(12)));
+        search.setPadding(dp(14),dp(10),dp(14),dp(10));search.setMinimumHeight(dp(48));
+        panel.addView(search,new LinearLayout.LayoutParams(-1,-2));
+        HorizontalScrollView strip=new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout filters=new LinearLayout(this);filters.setTag("station-filters");
+        strip.addView(filters);panel.addView(strip,new LinearLayout.LayoutParams(-1,-2));
+        TextView count=text("",12,MUTED,false);
+        count.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.addView(count);
+        android.widget.ListView list=new android.widget.ListView(this);
+        list.setTag("station-list");
+        list.setDivider(new android.graphics.drawable.ColorDrawable(0xFF2D4473));
+        list.setDividerHeight(dp(1));
+        panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        class Rows extends android.widget.BaseAdapter {
+            String filter="All";
+            final List<VenueAchievements.Station> visible=new ArrayList<>();
+            public int getCount(){return visible.size();}
+            public VenueAchievements.Station getItem(int index){return visible.get(index);}
+            public long getItemId(int index){return index;}
+            public boolean areAllItemsEnabled(){return false;}
+            public boolean isEnabled(int index){return getItem(index).visited();}
+            public View getView(int i,View recycled,android.view.ViewGroup parent){
+                StationRow row=recycled instanceof StationRow?(StationRow)recycled:new StationRow();
+                row.bind(getItem(i));
+                return row;
+            }
+            void update(){
+                String term=search.getText().toString().trim().toLowerCase(java.util.Locale.UK);
+                visible.clear();
+                for(var station:stations)if(matchesStationFilter(station,filter)
+                        && station.label().toLowerCase(java.util.Locale.UK).contains(term))visible.add(station);
+                for(int i=0;i<filters.getChildCount();i++){
+                    TextView chip=(TextView)filters.getChildAt(i);
+                    styleChip(chip,filter.contentEquals(chip.getText()));
+                }
+                count.setText(visible.isEmpty()?"No matching stations":visible.size()+(visible.size()==1?" station":" stations"));
+                notifyDataSetChanged();list.setSelection(0);
+            }
+        }
+        Rows rows=new Rows();list.setAdapter(rows);
+        list.setOnItemClickListener((p,v,i,id)->{if(rows.isEnabled(i))showStationVisit(rows.getItem(i));});
+        for(String label:new String[]{"All","Visited","Remaining"}){
+            TextView chip=text(label,12,Color.WHITE,true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setMinimumWidth(dp(48));chip.setPadding(dp(13),dp(9),dp(13),dp(9));
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
+            params.setMargins(0,dp(10),dp(7),dp(10));filters.addView(chip,params);
+            chip.setOnClickListener(v->{rows.filter=label;rows.update();});
+        }
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable s){rows.update();}
+        });
+        rows.update();
+        return panel;
+    }
+
+    private final class StationRow extends LinearLayout {
+        final TextView mark=text("",14,NAVY,true),name=text("",15,Color.WHITE,true),
+                detail=text("",13,MUTED,false),arrow=text("›",22,TEAL,true);
+        StationRow(){
+            super(AchievementsActivity.this);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(0,dp(11),0,dp(11));
+            mark.setGravity(Gravity.CENTER);
+            addView(mark,new LinearLayout.LayoutParams(dp(22),dp(22)));
+            LinearLayout copy=new LinearLayout(getContext());
+            copy.setOrientation(VERTICAL);copy.setPadding(dp(12),0,dp(6),0);
+            copy.addView(name);copy.addView(detail);
+            addView(copy,new LinearLayout.LayoutParams(0,-2,1));addView(arrow);
+        }
+        void bind(VenueAchievements.Station station){
+            String label=station.label();
+            int split=label.lastIndexOf(" · ");
+            String road=split<0?"":label.substring(split+3);
+            String title=split<0?label:label.substring(0,split);
+            if(!road.isEmpty() && title.endsWith(" "+road))title=title.substring(0,title.length()-road.length()-1);
+            name.setText(title);
+            boolean seen=station.visited();
+            mark.setBackground(roundRect(seen?GREEN:0,seen?0:0xFF7086AA,dp(11)));
+            mark.setText(seen?"✓":"");
+            detail.setText((road.isEmpty()?"":road+" · ")+(seen?"View check-in":"Not visited"));
+            detail.setTextColor(seen?TEAL:MUTED);
+            arrow.setVisibility(seen?VISIBLE:INVISIBLE);
+            setContentDescription(label+(seen?", visited, view check-in":", not visited"));
+        }
+    }
+
+    private void showStationVisit(VenueAchievements.Station station){
+        Dialog origin=stationDialog;
+        ScreenDataLoader.venues(()->{
+            try{
+                var links=ServiceStationLinks.load(getApplicationContext(),station.id());
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()||!celebrationHostResumed||origin!=stationDialog
+                            ||origin==null||!origin.isShowing())return;
+                    if(links.size()==1&&!links.get(0).id().isEmpty()){openStationJourney(links.get(0).id());return;}
+                    showCheckIns(station,links);
+                });
+            }catch(Exception failure){
+                runOnUiThread(()->{if(origin!=null&&origin.isShowing()&&!isFinishing()&&!isDestroyed())
+                    RoadprintsDialog.show(this,station.label(),"Unable to read this check-in. Please try again.",null,null,null,null,null);});
+            }
+        });
+    }
+
+    void showCheckIns(VenueAchievements.Station station,List<ServiceStationLinks.Link> links){
+        LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
+        var format=java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm",java.util.Locale.UK)
+                .withZone(java.time.ZoneId.systemDefault());
+        android.app.AlertDialog[] holder=new android.app.AlertDialog[1];
+        for(var link:links){
+            boolean available=!link.id().isEmpty();
+            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0,dp(10),0,dp(10));
+            row.addView(text(link.label()+(link.when()==null?"":" · "+format.format(link.when())),15,Color.WHITE,true));
+            row.addView(text(available?"View journey  ›":"Visit credited. No matching trip was found in the saved archive.",
+                    14,available?TEAL:MUTED,available));
+            if(available){
+                row.setFocusable(true);
+                row.setOnClickListener(v->{holder[0].dismiss();openStationJourney(link.id());});
+            }
+            body.addView(row);
+        }
+        holder[0]=RoadprintsDialog.show(this,station.label(),links.isEmpty()?"No journey details are available for this visit.":null,
+                body,null,null,null,null);
+    }
+
+    private void openStationJourney(String id){
+        startActivity(new Intent(this,JourneyListActivity.class).putExtra("service_journey_id",id));
     }
 
     private TextView text(String value,float size,int color,boolean bold) {

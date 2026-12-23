@@ -25,8 +25,28 @@ public class ARoadProgressCalculatorTest {
         assertEquals(0,road.uniqueKm(),0);
         assertEquals(1,road.coveredMapSections.size());
         JSONArray line=road.coveredMapSections.get(0);
-        assertEquals(.3683192-.0001969*.25,line.getJSONArray(0).getDouble(0),1e-9);
-        assertEquals(.3683192-.0001969*.75,line.getJSONArray(line.length()-1).getDouble(0),1e-9);
+        // Independently interpolate the packed physical survey subedges.
+        // Source-only builds with no pack retain the catalogue geometry.
+        double[][] expected={{.3683192-.0001969*.25,51.4406154+.0000506*.25},
+                             {.3683192-.0001969*.75,51.4406154+.0000506*.75}};
+        try(java.io.DataInputStream in=new java.io.DataInputStream(
+                RuntimeEnvironment.getApplication().getAssets().open("lab511/physical/A226.bin"))){
+            int count=in.readInt();
+            for(int i=0;i<count;i++){
+                int path=in.readInt(),edge=in.readInt();
+                double from=in.readDouble(),x=in.readDouble(),y=in.readDouble(),
+                        u=in.readDouble(),v=in.readDouble(),to=in.readDouble();
+                if(path!=247 || edge!=2)continue;
+                for(int j=0;j<2;j++){
+                    double at=.25+.5*j;
+                    if(at<from || at>to)continue;
+                    double f=(at-from)/(to-from);
+                    expected[j]=new double[]{(1-f)*x+f*u,(1-f)*y+f*v};
+                }
+            }
+        }catch(java.io.FileNotFoundException absent){ /* catalogue-only fixture */ }
+        for(int j=0;j<2;j++)for(int axis=0;axis<2;axis++)
+            assertEquals(expected[j][axis],line.getJSONArray(j==0?0:line.length()-1).getDouble(axis),1e-9);
         assertEquals(1,road.journeyIds.size());
     }
     @Test public void retainedRetryIsBoundedAndRevisionScoped(){
@@ -333,6 +353,98 @@ public class ARoadProgressCalculatorTest {
         assertEquals(0, cached.peakRetainedAnchors());
         assertSame(counted,stats.finish());assertSame(mapped,map.finish());
     }
+
+    @Test public void forkedRoundaboutNeedsItsOwnArcInOneFeature() throws Exception {
+        // Public A226 path 305. Both endpoints are also on other components.
+        JSONArray arc=new JSONArray("[[0.3254219,51.443788],[0.3252955,51.4437318],[0.3252397,51.4436561],[0.3252262,51.443638],[0.3252301,51.4435747],[0.325256,51.4435254],[0.3252842,51.4434997],[0.3253124,51.4434739],[0.32538,51.4434496],[0.3254477,51.4434253],[0.3255306,51.4434254],[0.3256136,51.4434257]]");
+        JSONArray reverse=new JSONArray(),first=new JSONArray(),second=new JSONArray();
+        for(int i=0;i<arc.length();i++){
+            reverse.put(arc.get(arc.length()-1-i));
+            if(i<=6)first.put(arc.get(i));
+            if(i>=6)second.put(arc.get(i));
+        }
+        ARoadProgressCalculator c=new ARoadProgressCalculator(RuntimeEnvironment.getApplication(),false);
+        int i=0;
+        String expected=null;
+        for(JSONArray line:new JSONArray[]{arc,reverse,first,second,new JSONArray().put(arc.get(0)).put(arc.get(11))}){
+            JSONObject feature=new JSONObject().put("type","Feature")
+                    .put("properties",new JSONObject().put("road_ref","A226").put("road_region","GB").put("distance_m",63))
+                    .put("geometry",new JSONObject().put("type","LineString").put("coordinates",line));
+            JSONObject journey=new JSONObject().put("journey_id","arc"+i).put("mode","driving").put("processing_status","complete")
+                    .put("processing_result",new JSONObject().put("a_road_geojson",new JSONObject()
+                    .put("type","FeatureCollection").put("features",new JSONArray().put(feature))));
+            JSONArray rows=c.contribution(journey);
+            assertTrue(c.accepts(rows));
+            JSONArray spans=rows.getJSONObject(0).getJSONArray("spans");
+            if(i==0){assertEquals(1,spans.length());expected=spans.toString();}
+            assertEquals(i<2?expected:"[]",spans.toString());
+            i++;
+        }
+    }
+
+    @Test public void cachedServiceCardTracksPersistedProofAndRemoval() throws Exception {
+        Context app=RuntimeEnvironment.getApplication();
+        JSONArray sites=ServiceStationStore.stations(app);
+        String station=null,other=null;
+        for(int i=0;i<sites.length();i++){
+            String id=sites.getJSONObject(i).getString("id");
+            if(id.contains("baldock"))station=id;
+            if(id.contains("peterborough"))other=id;
+        }
+        assertNotNull(station);assertNotNull(other);
+        String collection=CollectionAccessStore.SERVICES;
+        app.getSharedPreferences("roadprints_collections_v1",0).edit().putBoolean("service_stations_unlocked",true).commit();
+        ServiceStationStore.completed(app);
+        JSONObject proofs=new JSONObject().put("one",new JSONObject().put("venue_id",other).put("source","native_stop"));
+        android.content.SharedPreferences p=app.getSharedPreferences(VenueVisitStore.PREFS,0);
+        p.edit().putString(collection+":records",proofs.toString()).commit();
+        AchievementStore.Definition target=null;
+        for(AchievementStore.Definition d:AchievementStore.definitions())
+            if("All Services on A1(M)".equals(d.title))target=d;
+        assertNotNull(target);
+        AchievementStore.Progress stale=AchievementsActivity.serviceRow(
+                new AchievementStore.Progress(target,0,0,100,false,"",null),ServiceStationStore.achievementSnapshot(app));
+        assertTrue(stale.display,stale.display.startsWith("1 / 14 "));
+        JSONObject proof=new JSONObject().put("venue_id",station).put("source","native_stop");
+        proofs.put("two",proof).put("duplicate",proof);
+        p.edit().putString(collection+":records",proofs.toString()).commit();
+        AchievementStore.Progress updated=AchievementsActivity.serviceRow(stale,ServiceStationStore.achievementSnapshot(app));
+        assertTrue(updated.display,updated.display.startsWith("2 / 14 "));
+        assertTrue(updated.contributions.stream().anyMatch(row->row.startsWith("✓ ") && row.contains("Baldock")));
+        assertFalse(updated.unlocked);
+        proof.put("dismissed",true);
+        p.edit().putString(collection+":records",proofs.toString()).commit();
+        assertEquals(stale.contributions,AchievementsActivity.serviceRow(updated,ServiceStationStore.achievementSnapshot(app)).contributions);
+    }
+
+    @Test public void roundedBendAcrossMatchedWaysRequiresExactChunkContinuity()throws Exception{
+        JSONArray arc=new JSONArray("[[0.3254219,51.443788],[0.3252955,51.4437318],[0.3252397,51.4436561],[0.3252262,51.443638],[0.3252301,51.4435747],[0.325256,51.4435254],[0.3252842,51.4434997],[0.3253124,51.4434739],[0.32538,51.4434496],[0.3254477,51.4434253],[0.3255306,51.4434254],[0.3256136,51.4434257]]");
+        ARoadProgressCalculator c=new ARoadProgressCalculator(RuntimeEnvironment.getApplication(),false);
+        for(String variant:new String[]{"connected","break","new chunk","corrected","different road"}){
+            JSONArray features=new JSONArray();
+            for(int i=1;i<arc.length();i++){
+                if(i==6 && variant.equals("break"))continue;
+                JSONArray pair=new JSONArray();
+                for(int j=i-1;j<=i;j++){
+                    JSONArray point=arc.getJSONArray(j);
+                    pair.put(new JSONArray().put(Math.round(point.getDouble(0)*1e6)/1e6)
+                            .put(Math.round(point.getDouble(1)*1e6)/1e6));
+                }
+                features.put(new JSONObject().put("type","Feature")
+                        .put("properties",new JSONObject().put("road_region","GB").put("distance_m",5)
+                        .put("chunk_index",i>5 && variant.equals("new chunk")?1:0)
+                        .put("road_ref",i==6 && variant.equals("different road")?"A227":"A226"))
+                        .put("geometry",new JSONObject().put("type","LineString").put("coordinates",pair)));
+            }
+            JSONObject j=new JSONObject().put("journey_id","split").put("mode","driving").put("processing_status","complete")
+                    .put("processing_result",new JSONObject().put("a_road_geojson",new JSONObject()
+                    .put("type","FeatureCollection").put("features",features)));
+            if(variant.equals("corrected"))j.put("journey_corrections",new JSONObject());
+            JSONArray rows=c.contribution(j);
+            assertTrue(c.accepts(rows));
+            JSONObject row=rows.getJSONObject(0);
+            assertEquals(variant,variant.equals("connected"),row.getJSONArray("spans").toString().equals("[733]"));
+            if(variant.equals("connected"))assertEquals(55,row.getDouble("metres"),0);
+        }
+    }
 }
-
-

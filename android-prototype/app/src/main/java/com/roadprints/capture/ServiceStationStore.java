@@ -15,7 +15,7 @@ import java.util.Set;
 /** Entitlement gates the collection, never the retention of automatic visit evidence. */
 final class ServiceStationStore {
     private static final String PREFS="roadprints_collections_v1", AUTOMATIC="service_station_automatic", REVISION="revision";
-    private static final String BACKFILL="automatic_visits_v3_backfill", MIGRATION="automatic_visits_v2_migration";
+    private static final String BACKFILL="automatic_visits_v5_backfill", MIGRATION="automatic_visits_v2_migration";
     private static final Object STATE_LOCK=new Object(), TIMELINE_LOCK=new Object();
     private static final java.util.concurrent.ExecutorService BACKFILL_EXECUTOR=java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final java.util.List<Runnable> CALLBACKS=new java.util.ArrayList<>();
@@ -101,28 +101,58 @@ final class ServiceStationStore {
         BACKFILL_EXECUTOR.execute(()->{
             boolean done=false;long epoch;
             synchronized(STATE_LOCK){epoch=generation;}
+            long start=android.os.SystemClock.elapsedRealtime();
+            int[] totals=new int[5];
+            PerformanceDiagnostics.timing("service_visit_scan",0,"state=started");
             try {
-                for(int attempt=0;attempt<3&&!done;attempt++) {
-                    long archiveRevision=JourneyStore.dataRevision(app);JSONObject records=new JSONObject();
-                    JSONArray services=stations(app);
-                    JourneyStore.forEachServiceStationEvidence(app,journey->{
-                        Set<String> ids=ServiceStationEvidence.visits(journey,services);
-                        if(!ids.isEmpty())try {records.put(journey.optString("journey_id"),ServiceStationVisitStore.array(ids));}
-                        catch(Exception error){throw new IllegalStateException(error);}
-                    });
-                    synchronized(TIMELINE_LOCK){rebuildTimelineMatches(app);}
+                JSONArray services=stations(app);
+                JSONObject linked=VenueVisitStore.serviceLinks(app);
+                JourneyStore.forEachServiceRecord(app,(file,token,journey)->{
+                    totals[0]++;
+                    String id=journey.optString("journey_id");
+                    if(id.isEmpty())return;
+                    Set<String> ids=ServiceStationEvidence.visits(journey,services);
+                    boolean excursion=!IntermediateVisit.excursions(journey).isEmpty();
+                    if(excursion)totals[1]++;
+                    if(!excursion && ids.isEmpty() && !linked.has(id))return;
+                    // Only this record can invalidate its projection. Normal saves and
+                    // deletes already reconcile their own visit links under the same lock.
                     synchronized(JourneyStore.class) {
-                        if(JourneyStore.dataRevision(app)!=archiveRevision)continue;
                         synchronized(STATE_LOCK) {
-                            if(epoch!=generation)break;
-
-                            if(ServiceStationVisitStore.replaceAll(app,records))bumpRevision(app);
-                            prefs(app).edit().putBoolean(BACKFILL,true).apply();bumpRevision(app);done=true;
+                            if(epoch!=generation)throw new java.util.concurrent.CancellationException();
+                            if(!file.isFile() || !token.equals(JourneyStore.fileToken(file))) {
+                                totals[4]++;
+                                return;
+                            }
+                            if(!ids.isEmpty())totals[2]++;
+                            if(unlocked(app) && CollectionAccessStore.installed(app,CollectionAccessStore.SERVICES))
+                                VenueVisitStore.recordJourney(app,CollectionAccessStore.SERVICES,journey);
+                            else if(ServiceStationVisitStore.replaceJourney(app,id,ids))bumpRevision(app);
+                            if(excursion) {
+                                // A visit on another journey must never satisfy this replay.
+                                JSONArray saved=VenueVisitStore.serviceLinks(app).optJSONArray(id);
+                                Set<String> confirmed=new HashSet<>();
+                                if(saved!=null)for(int i=0;i<saved.length();i++)confirmed.add(saved.optString(i));
+                                boolean credited=!ids.isEmpty() && confirmed.containsAll(ids);
+                                if(credited)totals[3]++;
+                                PerformanceDiagnostics.timing("service_visit_replay",
+                                        android.os.SystemClock.elapsedRealtime()-start,
+                                        "identified="+ids.size()+" credited="+credited+" returns="+totals[1]);
+                            }
                         }
+                    }
+                });
+                synchronized(TIMELINE_LOCK){rebuildTimelineMatches(app);}
+                synchronized(STATE_LOCK) {
+                    if(epoch==generation) {
+                        prefs(app).edit().putBoolean(BACKFILL,true).apply();bumpRevision(app);done=true;
                     }
                 }
                 if(done&&unlocked(app))AchievementStore.recognizeServiceAchievements(app);
-            }catch(Exception error){android.util.Log.w("Roadprints","Historical service visit scan will be retried",error);}
+            }catch(Exception error){android.util.Log.w("Roadprints","Historical service visit scan interrupted",error);}
+            PerformanceDiagnostics.timing("service_visit_scan",android.os.SystemClock.elapsedRealtime()-start,
+                    "state="+(done?"complete":"interrupted")+" checked="+totals[0]+" returns="+totals[1]
+                    +" supported_journeys="+totals[2]+" credited_returns="+totals[3]+" changed="+totals[4]);
             java.util.List<Runnable> callbacks;
             synchronized(STATE_LOCK){backfillRunning=false;callbacks=new java.util.ArrayList<>(CALLBACKS);CALLBACKS.clear();}
             for(Runnable callback:callbacks)post(callback);

@@ -6,7 +6,10 @@ import java.util.*;
 
 /** Shared goal interpreter. Configuration selects identities; evidence remains in the visit ledger. */
 final class VenueAchievements {
+    record Station(String id,String label,boolean visited) {}
     static final class Snapshot {
+        final List<Station> directory=new ArrayList<>();
+        final Map<String,List<Station>> stationRows=new HashMap<>();
         final Map<String,Double> values=new LinkedHashMap<>();
         final Map<String,List<String>> lists=new LinkedHashMap<>();
         final Map<String,Set<String>> proofs=new LinkedHashMap<>();
@@ -42,6 +45,8 @@ final class VenueAchievements {
         Snapshot out=new Snapshot();List<JSONObject> all=new ArrayList<>();
         for(int i=0;i<catalogue.length();i++){JSONObject v=catalogue.optJSONObject(i);if(v!=null&&!v.optString("id").isEmpty())all.add(v);}
         all.sort((a,b)->a.optString("name").compareToIgnoreCase(b.optString("name")));
+        if(CollectionAccessStore.SERVICES.equals(collection.id))
+            for(JSONObject v:all)out.directory.add(new Station(v.optString("id"),label(v,collection),visited.contains(v.optString("id"))));
         // Retained supported history contributes to count and nation goals, even after a catalogue removal.
         List<JSONObject> history=new ArrayList<>(all);Set<String> current=new HashSet<>();for(JSONObject v:all)current.add(v.optString("id"));
         for(String id:visited)if(!current.contains(id))try{history.add(new JSONObject().put("id",id).put("nation",retainedNations.getOrDefault(id,"")));}catch(Exception invalid){throw new IllegalStateException(invalid);}
@@ -69,7 +74,13 @@ final class VenueAchievements {
                 value=done;out.display.put(id,done+" / "+(int)goal.optDouble("target")+" "+goal.optString("unit","groups"));
             }else{
                 value="percent".equals(measure)?(group.isEmpty()?0:100.0*count/group.size()):"any".equals(measure)?(count>0?1:0):"distinct_history".equals(measure)?visited.size():count;
-                for(JSONObject v:group)rows.add((visited.contains(v.optString("id"))?"✓ ":"○ ")+v.optString("goal_label",label(v,collection)));
+                for(JSONObject v:group){
+                    String key=v.optString("id"),name=v.optString("goal_label",label(v,collection));
+                    boolean seen=visited.contains(key);
+                    rows.add((seen?"✓ ":"○ ")+name);
+                    if(CollectionAccessStore.SERVICES.equals(collection.id))
+                        out.stationRows.computeIfAbsent(id,k->new ArrayList<>()).add(new Station(key,name,seen));
+                }
                 out.display.put(id,count+" / "+group.size()+" "+collection.plural+" visited"+(group.isEmpty()?"":" · "+String.format(Locale.UK,"%.1f%%",100.0*count/group.size())));
             }
             out.values.put(id,enabled?value:0.0);out.lists.put(id,rows);out.proofs.put(id,proof);

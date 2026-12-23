@@ -21,6 +21,8 @@ final class ServiceStationAchievements {
     }
 
     static final class Snapshot {
+        final List<VenueAchievements.Station> directory=new ArrayList<>();
+        final Map<String,List<VenueAchievements.Station>> stationRows=new LinkedHashMap<>();
         final Map<String,Double> values=new LinkedHashMap<>();
         final Map<String,List<String>> lists=new LinkedHashMap<>();
         final Map<String,Set<String>> proofs=new LinkedHashMap<>();
@@ -28,6 +30,8 @@ final class ServiceStationAchievements {
     }
     static Snapshot calculate(JSONArray catalogue,Set<String> visited,boolean unlocked) {
         VenueAchievements.Snapshot shared=VenueAchievements.calculate(VenueCollection.definition("services"),catalogue,visited,unlocked,java.util.Collections.emptyMap());
-        Snapshot result=new Snapshot();result.values.putAll(shared.values);result.lists.putAll(shared.lists);result.proofs.putAll(shared.proofs);result.display.putAll(shared.display);return result;
+        Snapshot result=new Snapshot();result.directory.addAll(shared.directory);
+        result.stationRows.putAll(shared.stationRows);
+        result.values.putAll(shared.values);result.lists.putAll(shared.lists);result.proofs.putAll(shared.proofs);result.display.putAll(shared.display);return result;
     }
 }
