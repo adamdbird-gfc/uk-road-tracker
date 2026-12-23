@@ -1,6 +1,16 @@
+# Roadprints
+
+The active Android project is in [android-prototype](android-prototype). Start with the [development handover](docs/development-handover.md), [governance](docs/DEVELOPMENT_GOVERNANCE.md) and [repository register](docs/repository-retention.md). The [issue register](https://github.com/adamdbird-gfc/uk-road-tracker/issues/512) tracks remaining work.
+
+Android build 343 is integrated. The web prototype and browser LAB are retired. Legacy data URLs remain available during compatibility review.
+
+## Historical prototype notes
+
+The material below describes earlier builds. Follow the current handover for development and release decisions.
+
 > **15 October 2026:** The interactive web prototype is retired. Its public HTML pages now show a retirement notice. Android development continues; legacy reference-data URLs remain available during compatibility retirement.
 
-# UK Road Tracker — POC 4 map fix
+### UK Road Tracker — POC 4 map fix
 
 This build keeps the successful Timeline diagnostic parser and focuses on map reliability.
 
