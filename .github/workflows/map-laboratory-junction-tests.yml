@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'map-laboratory/**'
+      - 'scripts/prepare_native_geometry.sh'
       - '.github/workflows/map-laboratory-junction-tests.yml'
       - 'scripts/build_lab_reference_tiles.py'
       - 'scripts/build_lab_rail_reference.py'
@@ -185,3 +186,42 @@ jobs:
 
       - name: Verify post-route roadside pavement consolidation
         run: node map-laboratory/tests/post-route-roadside-footway-consolidation.test.cjs
+
+  offline-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 57930373ebf7bbb6268f1161262d386c4d3f870b
+          path: pinned
+          sparse-checkout: |
+            map-laboratory/reference-network/v1
+            map-laboratory/reference-network/confidence-v1
+          persist-credentials: false
+      - name: Compare offline Android inputs with the verified 343 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/343.apk"
+          gh release download roadprints-0.25.297-343 --pattern Roadprints-0.25.297-343.apk --output "$archive"
+          echo "a2ca87cc1a08b0b9c9b0323fed4d97ed2a4ecca10ac2218b7231a28f8d3a2711  $archive" | sha256sum -c -
+          unzip -p "$archive" assets/uk-road-reference-v1.bin > android-prototype/app/src/main/assets/uk-road-reference-v1.bin
+          bash scripts/prepare_native_geometry.sh pinned
+          python3 - "$archive" <<'PY'
+          from pathlib import Path
+          import hashlib,sys,zipfile
+          root=Path('android-prototype/app/src/main')
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              expected={n for n in apk.namelist() if n.startswith('assets/lab511/') and not n.endswith('/')}
+              found={str(p.relative_to(root)) for p in (root/'assets/lab511').rglob('*') if p.is_file()}
+              assert expected and expected==found,sorted(expected^found)[:8]
+              for name in sorted(expected):
+                  with apk.open(name) as old,(root/name).open('rb') as current:
+                      assert hashlib.file_digest(old,'sha256').digest()==hashlib.file_digest(current,'sha256').digest(),name
+              print('Verified identical offline assets',len(expected))
+          PY

@@ -6,6 +6,12 @@ The protected [r511 snapshot](https://github.com/adamdbird-gfc/uk-road-tracker/t
 
 Keep legacy data URLs available pending the compatibility decision in #125. The retirement of this interface does not authorise shutting down Pages, changing repository visibility or deleting reference data.
 
+## Android offline build inputs
+
+In a fresh build workspace restore the verified UK road reference file, then run `bash scripts/prepare_native_geometry.sh /path/to/pinned`. Use the separate clean r511 checkout shown in the offline-android job. It needs the two indexed tile directories and their ancestor files. The script reads no hosted page and never copies the browser entry point. The Android WebView has its own local HTML and worker files. The original revision remains a build input, so preserve its history.
+
+The regression job compares the full native surface file set and bytes against signed build 343. A future intentional change to that baseline needs independent review. The task does not build, sign or publish an APK.
+
 ---
 
 # Roadprints hosted Map Laboratory (experimental)
