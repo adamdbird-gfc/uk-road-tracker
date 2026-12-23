@@ -25,7 +25,9 @@ jobs:
             .cache/ncn/catalogue.db
             android-prototype/app/src/main/assets/historic-counties/boundaries.bin
           key: reference-pins-v2-${{ runner.os }}-${{ hashFiles('android-prototype/app/src/main/assets/ncn-national/manifest.json', 'android-prototype/app/src/main/assets/historic-counties/catalogue.json') }}
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
+      - name: Verify local references or recover from the pinned GitHub release
+        run: python3 scripts/offline_references.py
       - name: Verify shipped pins and reproduce exact candidate offline
         run: |
           python - <<'PYTHON'
@@ -70,6 +72,23 @@ jobs:
           NCN_ATTAINABILITY_REPORT: ${{ github.workspace }}/docs/data-trials/ncn-stage1-attainability-2026-10-29.json
         run: |
           gradle --no-daemon -p android-prototype -Pandroid.builder.sdkDownload=false :app:testDebugUnitTest --tests 'com.roadprints.capture.Ncn*' --tests 'com.roadprints.capture.AchievementCelebrationsTest'
+          python - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          suites=[ET.parse(p).getroot() for p in Path('android-prototype/app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')]
+          totals={k:sum(int(s.get(k,0)) for s in suites) for k in ('tests','failures','errors','skipped')}
+          # Later candidates require their own database and review fixtures.
+          expected = {'com.roadprints.capture.Ncn'+name+'CandidateTest': 2
+                      for name in ["OrdinarySeam","DealCorrespondence","Chapel","FiveCase"]}
+          skipped = Counter(case.attrib['classname'] for suite in suites
+                            for case in suite.findall('testcase') if case.find('skipped') is not None)
+          assert skipped == expected, skipped
+          assert totals['skipped'] == sum(expected.values()), totals
+          assert totals['tests'] - totals['skipped'] >= 42, totals
+          assert totals['failures'] == totals['errors'] == 0, totals
+          print('Candidate Android totals:', totals, 'Other fixture suites:', skipped)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

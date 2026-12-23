@@ -36,7 +36,9 @@ jobs:
             .cache/ncn/catalogue.db
             android-prototype/app/src/main/assets/historic-counties/boundaries.bin
           key: reference-pins-v2-${{ runner.os }}-${{ hashFiles('android-prototype/app/src/main/assets/ncn-national/manifest.json', 'android-prototype/app/src/main/assets/historic-counties/catalogue.json') }}
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
+      - name: Verify local references or recover from the pinned GitHub release
+        run: python3 scripts/offline_references.py
       - name: Validate the exact shipped catalogue and all physical mappings
         env:
           NCN_TEST_DATABASE: ${{ github.workspace }}/.cache/ncn/catalogue.db
