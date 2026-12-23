@@ -1,12 +1,7 @@
-name: Package private Roadprints development APK
+name: Legacy private APK for onboarding branch (no distribution)
 
 on:
   workflow_dispatch:
-    inputs:
-      firebase_upload:
-        description: Upload the verified signed APK to Firebase App Distribution
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -16,5 +11,5 @@ jobs:
     uses: adamdbird-gfc/uk-road-tracker/.github/workflows/build-android-prototype.yml@fix/onboarding-start-tracking
     with:
       source_ref: fix/onboarding-start-tracking
-      firebase_upload: ${{ inputs.firebase_upload }}
+      firebase_upload: false
     secrets: inherit

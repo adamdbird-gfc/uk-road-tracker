@@ -1,7 +1,7 @@
 # Roadprints development governance
 
 Status: approved and adopted by the owner on 29 October 2026.
-Owner: Roadprints project owner. Last reviewed: 29 October 2026.
+Owner: Roadprints project owner. Last reviewed: 23 December 2026.
 
 ## Principles
 - Protect working functionality, user journey evidence, private tester distribution, and production reference data.
@@ -11,7 +11,7 @@ Owner: Roadprints project owner. Last reviewed: 29 October 2026.
 
 ## Authoritative baseline and integration
 - The latest validated `main` is the authoritative source integration baseline. New development begins there unless the owner explicitly approves an exception.
-- Android 0.25.220 (266) is integrated into main. Historical stacked Android and NCN branches have been reconciled; do not resume development from obsolete historical branches.
+- Android 0.25.297 (343) was integrated into main in #521. Historical stacked Android and NCN branches have been reconciled; do not resume development from obsolete historical branches.
 - Normally create short-lived feature and fix branches directly from main, and target main with their pull requests.
 - Avoid stacked PRs. Where genuinely necessary and approved as a baseline exception, record dependencies, integration order and the plan to consolidate and return to main.
 - Before integration, complete appropriate compatibility and regression validation and obtain owner approval. Do not bulk-merge old branches or rewrite history to tidy the backlog.

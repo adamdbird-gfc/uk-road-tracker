@@ -1,6 +1,18 @@
 # Roadprints development handover
 
-Last reviewed: 2026-11-04. This is the **entrypoint**, not a replacement for issue specifications or code review.
+## 23 December 2026
+
+Start from the latest validated main. At the housekeeping review, main was `ed3000857ec280aaa069c7ca56eaf5e77afc0cb5`. Android **0.25.297 (343)** matches the signed release source tree `ed5111db077d20f992d0c90335d82ead10317ba8` through #521. The owner validated the service station display. The installed version, live backend revision and active Firebase data versions were not remeasured in this repository-only exercise.
+
+- Follow [governance](DEVELOPMENT_GOVERNANCE.md) and the [workflow and retention register](repository-retention.md). Preserve separate approvals for release, tester distribution, production changes and visibility.
+- #522 retired the hosted LAB. Keep r511 sources, the regression workflow, reference pins and all recovery assets. Keep Pages available pending #125.
+- #523 verified [offline reference recovery](offline-reference-recovery.md) on main. Preserve the October release ZIP. The temporary artifact may expire.
+- #511 remains on hold for independent review and national recovery acceptance. No database change or production deployment is authorised by this handover.
+- Use [#512](https://github.com/adamdbird-gfc/uk-road-tracker/issues/512) for triage. Priorities include stability and capture (#300, #256, #255), geographic accuracy (#513–519) and device acceptance (#294). A successful CI run does not establish field acceptance.
+
+## Historical entries
+
+The original dated instructions below are evidence of earlier work. Their proposed branches, deployment plans and review states are historical.
 
 ## Millennium Mileposts Stage 10 — 6 November 2026
 
