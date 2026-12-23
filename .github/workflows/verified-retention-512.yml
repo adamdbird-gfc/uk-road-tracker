@@ -1,89 +1,20 @@
-name: Approved 512 recoverable branch batch
+name: Check published retirement notice for issue 125
 on:
   push:
     branches: [audit/512-verified-retention-20261223]
     paths: [.github/workflows/verified-retention-512.yml]
 permissions:
-  contents: write
-  actions: read
-  pull-requests: read
+  contents: read
 jobs:
-  verify-and-prune:
-    if: github.repository == 'adamdbird-gfc/uk-road-tracker' && github.actor == github.repository_owner && github.event.before == '6eba25ad386f95d08c49169ba5d115faf846befe' && github.run_attempt == 1
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 5
     steps:
-      - name: Verify exact recoverable tips and remove only the listed unchanged refs
+      - name: Confirm the deployed static page without reading any user archive
         run: |
           set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          tag=roadprints-0.25.285-331
-          release=c027c210a4015a1d28e98fd33fe246ccf3e27f03
-          test "$(gh api "$repo/branches/main" --jq .commit.sha)" = "6eba25ad386f95d08c49169ba5d115faf846befe"
-          gh api "$repo/releases/tags/$tag" | jq -e 'any(.assets[]; .name == "Roadprints-0.25.285-331.apk" and .state=="uploaded")'
-          cat > batch <<'END'
-          434 feat/android-bulk-journey-diagnostics b18c5fa82c53c4a6fecd2f45ef3e3c64324c4d41
-          369 feat/cumulative-map-roundabout-fidelity 8694493dde2830ba99abae9d638da1196604b961
-          367 fix/map-313-deferred-corridor-recovery 050cef0667e375fd83f9bace0d25ee4b25ab688c
-          366 fix/map-313-preserve-budgeted-fragments 3898e1fa3b4fccb1e184c45d67320988f60b43d6
-          363 fix/map-312-performance-recovery 262d18f4942e25ca11ae2fb042462269aca1f00d
-          358 feat/workstream-a2-progressive-map 120bdce7aaecd749eb61907e19d0f312b0faec14
-          351 release/map-a-road-memory-308 13fc1681a2cdbf5f3a3ffea3529bf3b7eeeb153c
-          350 perf/map-a-road-anchor-bitset-310 b292343266e3c3df271ee48b59000583cfa86e6c
-          348 release/map-geometry-memory-307 f0b26d2cae7a97519c363f2613f34b8fd2f6ad95
-          347 perf/map-compact-local-geometry-309 6f8cccd5dd7248aa3bc4e6347895fb85cb2a7db9
-          346 perf/map-section-intervals-308 1c413ea0754f46dd1c84e2827598d5dd1765b213
-          345 perf/map-section-stream-307 847facd05c28d9eb65063768697b09f57dbec3f3
-          344 fix/map-completion-cache-306 f37a467456eeb13d45b3434e6495e84555c22234
-          343 fix/map-held-contributions-305 94757a17c78d02200e287e81b1d617a9eef26b63
-          342 fix/map-worker-queue-305 77e1f42ae1e2256c12d8283725aa9046a46495ac
-          341 fix/map-road-candidate-allocation-304 b693d1eaecc379b63fc7b035c9891616d3040638
-          340 fix/map-cache-resume-303 800a90b7f34b8284c0067c75f101d68fdc6d4e5b
-          339 release/map-diagnostics-302-rebuild 7c3eda156b41b18bc42d259182d0ff863b9cbcc9
-          338 release/map-diagnostics-301 f1679cbe7a40641865debcc459f39b9a4c7be259
-          337 fix/map-load-stage-300 a493c903f969f6b3fe19c93d99f7fe50465a5fb7
-          336 fix/map-railway-timeout-299 46dd900ab9f0f0a96f261e5f39dd8dbdc900965f
-          334 release/footpath-network-298 8e08239e1950333accf8891de48a5f253c8cea50
-          333 feat/footpath-reference-v3-298 df240a4c0286bd4dd30a92691997e7a3249116d1
-          332 feat/accepted-foot-major-sections-298 03c7433e22273588ccb3ab206a0e24eec4e5ed43
-          331 feat/accepted-route-reconciliation-297 1cf788be6ad38422a0f445ba65e9393795917a66
-          330 fix/coverage-diagnostics-296 6506ef0f500e669d1fe71fcd5281993add9dabec
-          329 fix/mixed-mode-cache-295 fe9d1af44e5fe24f495e4ee9e51c36fe4990d47a
-          328 fix/mixed-mode-major-road-294 286ffc40039d0d48a97fd20919ab2c34337354a8
-          327 feat/mixed-mode-cumulative-293 49a7ad4165bcf666908ad998bd4babc7d8ae5ed5
-          326 fix/cumulative-road-coverage-291-recovery 6e9d7a95458857cf8687d2dc9e1126e74a3a0709
-          325 codex/accepted-cumulative-road-coverage 82da5d37e20d85d5e610cf062c79c8b84494404d
-          324 feat/cumulative-road-union-core b6583371574fb478954a3eb8ede56f5be323ca8c
-          320 codex/all-road-coverage-stage1-2e 8f852752ad2fe00c899d7a614f62bc415c738f14
-          END
-          test "$(wc -l < batch)" = 33
-          git init -q
-          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-          gh auth setup-git
-          git fetch --filter=tree:0 --no-tags origin "refs/tags/$tag:refs/tags/$tag"
-          test "$(git rev-parse "$tag^{commit}")" = "$release"
-          gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[] | .head.ref,.base.ref' > busy
-          for state in queued in_progress waiting requested pending; do
-            gh api --paginate "$repo/actions/runs?status=$state&per_page=100" --jq '.workflow_runs[].head_branch' >> busy
-          done
-          gh api --paginate "$repo/branches?per_page=100" --jq '.[] | select(.protected==false) | [.name,.commit.sha] | join(" ")' > tips
-          leases=()
-          refs=()
-          while read -r id branch sha; do
-            grep -Fxq "$branch $sha" tips
-            if grep -Fxq "$branch" busy; then echo "Active #$id"; exit 1; fi
-            git merge-base --is-ancestor "$sha" "$release"
-            leases+=("--force-with-lease=refs/heads/$branch:$sha")
-            refs+=(":refs/heads/$branch")
-            echo "Verified #$id $sha"
-          done < batch
-          test "${#refs[@]}" = 33
-          git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}" | grep "^$release"
-          git push --atomic "${leases[@]}" origin "${refs[@]}"
-          git ls-remote --heads origin > after
-          while read -r id branch sha; do
-            if cut -f2 after | grep -Fx "refs/heads/$branch" >/dev/null; then exit 1; fi
-          done < batch
-          echo 'Verified removal of 33 recoverable refs.'
+          curl -fsSL --retry 3 --max-time 30 'https://adamdbird-gfc.github.io/uk-road-tracker/map-laboratory/?revision=6eba25ad' -o page.html
+          grep -F 'Map Laboratory has retired' page.html
+          grep -F "default-src 'none'" page.html
+          if grep -Eiq '<(script|input|iframe|form|object|embed|button)([[:space:]>])' page.html; then exit 1; fi
+          echo "Retirement notice confirmed."
