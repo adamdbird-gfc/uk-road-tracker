@@ -1,12 +1,6 @@
-name: Map Laboratory junction evidence tests
+name: Archived r511 junction regression checks
 on:
   pull_request:
-    paths:
-      - 'map-laboratory/**'
-      - '.github/workflows/map-laboratory-junction-tests.yml'
-      - 'scripts/build_lab_reference_tiles.py'
-      - 'scripts/build_lab_rail_reference.py'
-  push:
     paths:
       - 'map-laboratory/**'
       - '.github/workflows/map-laboratory-junction-tests.yml'
@@ -22,6 +16,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify static retirement page and load the original UI only for historical tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          page=map-laboratory/index.html
+          grep -Fq 'Map Laboratory has retired' "$page"
+          grep -Fq "default-src 'none'" "$page"
+          if grep -Eiq '<(script|input|iframe|form|object|embed|button)([[:space:]>])' "$page"; then exit 1; fi
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$page?ref=57930373ebf7bbb6268f1161262d386c4d3f870b" > "$RUNNER_TEMP/r511.html"
+          test "$(git hash-object "$RUNNER_TEMP/r511.html")" = e6abf962b32ae248b068d0407bf774803fd59c19
+          cp "$RUNNER_TEMP/r511.html" "$page"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

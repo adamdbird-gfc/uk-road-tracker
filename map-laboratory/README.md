@@ -1,3 +1,13 @@
+# Roadprints Map Laboratory archive
+
+The public entry point is a static retirement notice. The remaining documents describe historical experiments. No journey archive is required to use the notice. Existing browser storage is untouched.
+
+The protected [r511 snapshot](https://github.com/adamdbird-gfc/uk-road-tracker/tree/57930373ebf7bbb6268f1161262d386c4d3f870b/map-laboratory) remains the source for the native offline geometry and synthetic regression tests. The historical test job checks the retirement notice before restoring the exact former HTML blob on its temporary runner. It publishes nothing.
+
+Keep legacy data URLs available pending the compatibility decision in #125. The retirement of this interface does not authorise shutting down Pages, changing repository visibility or deleting reference data.
+
+---
+
 # Roadprints hosted Map Laboratory (experimental)
 
 A mobile-first, static GitHub Pages-compatible laboratory for replaying accepted Roadprints journey geometry **without publishing the owner's private location history**.
