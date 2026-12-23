@@ -13,7 +13,8 @@ permissions:
   contents: read
 jobs:
   candidate:
-    runs-on: ubuntu-latest
+    # Freeze the runner for the byte-exact October geometry reference.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +56,7 @@ jobs:
         run: |
           python -m scripts.ncn_deal_correspondence --database .cache/ncn/seam-candidate/ncn-national.db --output .cache/ncn/deal-candidate/ncn-national.db
           python -m scripts.inspect_ncn_deal_resolution --before .cache/ncn/seam-candidate/ncn-national.db --after .cache/ncn/deal-candidate/ncn-national.db --output .cache/ncn/deal-audit.json
-          cmp .cache/ncn/deal-audit.json docs/data-trials/ncn-deal-resolution-20261031.json
+          diff -u docs/data-trials/ncn-deal-resolution-20261031.json .cache/ncn/deal-audit.json
       - name: Select candidate only in disposable test checkout
         run: |
           python - <<'PY'
