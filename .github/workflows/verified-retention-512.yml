@@ -9,7 +9,7 @@ permissions:
   pull-requests: read
 jobs:
   retention:
-    if: github.repository == 'adamdbird-gfc/uk-road-tracker' && github.actor == github.repository_owner && github.event.before == 'e0688f0654d7ecb3db8179d66382207ed3ce883f' && github.run_attempt == 1
+    if: github.repository == 'adamdbird-gfc/uk-road-tracker' && github.actor == github.repository_owner && github.event.before == 'a0191996610cb2eaff47ee93cead237d61e06b1b' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -131,4 +131,10 @@ jobs:
           result=['M' if h in main else 'T' if h in tags else str(valid.get(h,'U')) for h in heads]
           print('RETENTION_RESULT',','.join(result))
           open('verified','w').write('\n'.join(main|tags|set(valid))+'\n')
+          import json
+          wanted={h:i for i,h in enumerate(heads) if result[i]=='T'}
+          for tag in ["roadprints-0.25.297-343","roadprints-0.25.296-342","roadprints-0.25.295-341","roadprints-0.25.294-340","roadprints-0.25.293-339","roadprints-0.25.291-337","roadprints-0.25.287-333","roadprints-0.25.285-331","roadprints-0.25.283-329","roadprints-0.25.281-327","roadprints-0.25.279-325","roadprints-0.25.277-323","roadprints-0.25.276-322","roadprints-0.25.275-321","roadprints-0.25.274-320","roadprints-0.25.273-319","roadprints-0.25.272-318","roadprints-0.25.271-317","roadprints-0.25.270-316","roadprints-0.25.269-315","roadprints-0.25.268-314","roadprints-0.25.267-313","roadprints-0.25.266-312","roadprints-0.25.265-311","roadprints-0.25.264-310","roadprints-0.25.263-309","roadprints-0.25.262-308","roadprints-uk-reference-v3-298-r1","roadprints-0.25.261-307","roadprints-0.25.260-306","roadprints-0.25.259-305","roadprints-0.25.258-304","roadprints-0.25.257-303","roadprints-0.25.256-302","roadprints-0.25.255-301","roadprints-0.25.254-300","roadprints-0.25.253-299","roadprints-0.25.252-298","roadprints-0.25.251-297","roadprints-0.25.250-296","roadprints-0.25.249-295","roadprints-0.25.248-294","roadprints-0.25.247-293","roadprints-0.25.246-292","roadprints-0.25.245-291","roadprints-0.25.244-290","roadprints-0.25.243-289-stage1.2e","roadprints-0.25.242-288-journey-stage1.1","roadprints-0.25.241-287-journey-stage1.1","roadprints-0.25.240-286-journey-stage1.1","roadprints-0.25.239-285-journey-stage1","roadprints-0.25.238-284-stage4.7","roadprints-0.25.236-282-stage4.5","roadprints-0.25.235-281-stage4.3","roadprints-0.25.234-280-stage4.2","roadprints-0.25.233-279-stage4.1","roadprints-0.25.232-278","reference-pins-2026-10-27-bootstrap","android-0.25.176","android-0.25.175","android-0.25.174","android-0.25.172","android-0.25.171","android-0.25.167","android-0.25.166","android-0.25.165","android-0.25.164","android-0.25.163","android-0.25.162","android-0.25.161","android-0.25.160","android-0.25.159","android-0.25.158","android-0.25.157","android-0.25.156","android-0.25.155","android-0.25.154","android-0.25.153","android-0.25.152","android-0.25.151","android-0.25.150","android-0.25.149","android-0.25.148","android-0.25.147","android-0.25.146","android-0.25.145","android-0.25.144","android-0.25.143","android-0.25.142","android-0.25.141","android-0.25.140","android-0.25.139","android-0.25.138","android-0.25.137"]:
+              if not wanted: break
+              for h in set(subprocess.check_output(['git','rev-list','refs/tags/'+tag],text=True).split()) & wanted.keys():
+                  print('PINNED_TAG',wanted.pop(h),tag)
           PY
