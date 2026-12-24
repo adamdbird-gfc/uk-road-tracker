@@ -4,6 +4,10 @@ import android.content.Context;
 import android.content.Intent;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.json.*;
+import java.io.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.zip.GZIPInputStream;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -33,7 +37,7 @@ public class OwnerUpgradeTest {
         throw new AssertionError("Map not ready");
     }
     @Test public void baseline()throws Exception{
-        assertEquals(342,version());
+        assertEquals(345,version());
         assertTrue(JourneyStore.archiveFiles(ctx).isEmpty());
         JSONObject fixture=new JSONObject("{\"journey_id\":\"fixture\",\"started_at\":\"2026-11-02T12:00:00Z\",\"ended_at\":\"2026-11-02T12:05:00Z\",\"mode\":\"walking\",\"processing_status\":\"complete\",\"source\":{\"type\":\"android_activity_capture\"},\"revision\":1,\"route_geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"processing_result\":{\"status\":\"ok\",\"geojson\":{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[0.3704614,51.4308652],[0.3701396,51.4316605],[0.3701358,51.4316709],[0.370036,51.43191]]},\"properties\":{}}]}}}");
         JourneyStore.save(ctx,fixture);
@@ -224,7 +228,7 @@ public class OwnerUpgradeTest {
         android.util.Log.i("ParityFrame","grid and compact A1 projection identical");
     }
     @Test public void candidate()throws Exception{
-        assertEquals(343,version());
+        assertEquals(346,version());
         checkCompact();
         MapActivity screen=open();
         MapActivity.MapRoutes routes=(MapActivity.MapRoutes)field(screen,"displayedRoutes");
@@ -338,7 +342,7 @@ public class OwnerUpgradeTest {
         assertTrue(PreparedMapCache.write(dir,335,m));
     }
     @Test public void volume()throws Exception{
-        assertEquals(343,version());
+        assertEquals(346,version());
         java.io.File dir=new java.io.File(ctx.getCacheDir(),"volume335");
         dir.mkdirs();
         var heap=new PerformanceDiagnostics.ArchiveHeapSample();
@@ -347,11 +351,11 @@ public class OwnerUpgradeTest {
         assertNull(PreparedMapCache.read(dir,336));
     }
     @Test public void restoreVolume()throws Exception{
-        assertEquals(343,version());
+        assertEquals(346,version());
         restoreLargeMap(new java.io.File(ctx.getCacheDir(),"volume335"));
     }
     @Test public void corruptVolume()throws Exception{
-        assertEquals(343,version());
+        assertEquals(346,version());
         var dir=new java.io.File(ctx.getCacheDir(),"volume335");
         try(var f=new java.io.RandomAccessFile(new java.io.File(dir,"prepared-map-335.bin"),"rw")){
             f.seek(301);
@@ -385,7 +389,7 @@ public class OwnerUpgradeTest {
                 (android.os.SystemClock.elapsedRealtime()-start)+" "+heap.description());
     }
     @Test public void archiveVolume()throws Exception{
-        assertEquals(343,version());
+        assertEquals(346,version());
         assertEquals(1,JourneyStore.archiveFiles(ctx).size());
         JSONObject j=JourneyStore.get(ctx,"fixture");
         String kind;
@@ -436,7 +440,7 @@ public class OwnerUpgradeTest {
     }
 
     @Test public void returnCredit() throws Exception {
-        assertEquals(343,version());
+        assertEquals(346,version());
         long t=java.time.Instant.parse("2026-11-14T08:00:00Z").toEpochMilli();
         JSONArray events=new JSONArray(), samples=new JSONArray();
         int[] when={0,20,50,70,100};
@@ -528,7 +532,7 @@ public class OwnerUpgradeTest {
     }
 
     @Test public void roadArc() throws Exception {
-        assertEquals(343,version());
+        assertEquals(346,version());
         JSONArray arc=new JSONArray("[[0.3254219,51.443788],[0.3252955,51.4437318],[0.3252397,51.4436561],[0.3252262,51.443638],[0.3252301,51.4435747],[0.325256,51.4435254],[0.3252842,51.4434997],[0.3253124,51.4434739],[0.32538,51.4434496],[0.3254477,51.4434253],[0.3255306,51.4434254],[0.3256136,51.4434257]]");
         for (JSONArray line:new JSONArray[]{arc,new JSONArray().put(arc.get(0)).put(arc.get(11))}){
             JSONObject feature=new JSONObject().put("type","Feature")
@@ -557,7 +561,7 @@ public class OwnerUpgradeTest {
     }
 
     @Test public void walkingLimit() throws Exception {
-        assertEquals(343,version());
+        assertEquals(346,version());
         String id="synthetic-walk-limit";
         JSONArray trace=new JSONArray(), coords=new JSONArray();
         long start=java.time.Instant.parse("2026-11-15T10:00:00Z").toEpochMilli();
@@ -595,5 +599,177 @@ public class OwnerUpgradeTest {
             assertFalse(WalkingFallback.exhausted(new MatchFailure(503,"Walking search work limit reached.",60)));
             assertFalse(WalkingFallback.exhausted(new MatchFailure(503,"Rate limit")));
         }finally{coordinator.shutdownForTest();}
+    }
+
+    private static final long START = 1_790_000_000_000L;
+    private record Segment(double x, double y, double dx, double dy, double metres, boolean tunnel) {}
+    @Test public void railExplorer() throws Exception {
+        assertEquals(346,version());
+        var app = ctx;
+        assertFalse(MapLayerPreferences.visible(app,MapLayerPreferences.Layer.RAIL));
+        String asset = "railway/network-first-r1.bin.gzip";
+        var network = NetworkFirstRailway.open(app.getAssets().open(asset),()->false);
+        var fixes = publicGeometryFixture(app.getAssets().open(asset));
+        JSONArray samples = new JSONArray();
+        for (var fix : fixes) {
+            var point = new RailGeometry(1);
+            point.append(new RailwayMatcher.Edge(1,1,2,fix.x(),fix.y(),fix.x()+1,fix.y(),1,"",true),true);
+            var data = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(point.encode()));
+            samples.put(new JSONArray().put(data.getInt()/1e6).put(data.getInt()/1e6)
+                    .put(8).put(fix.time()).put(0).put("gps"));
+        }
+        long start = 1_790_000_000_000L;
+        var journey = new JSONObject().put("mode","train").put("distance_meters",40000)
+                .put("started_at",java.time.Instant.ofEpochMilli(start).toString())
+                .put("ended_at",java.time.Instant.ofEpochMilli(start+3600000).toString())
+                .put("raw_capture_samples",samples);
+        var dir = new java.io.File(app.getFilesDir(),"railway-comparisons");
+        dir.mkdirs();
+        try (var graph = RegionalRailwayCatalogue.open(app,app.getFilesDir(),()->false)) {
+            for (String id : new String[]{"first","repeat"}) {
+                var file = JourneyStore.archiveFile(app,id);
+                java.nio.file.Files.write(file.toPath(),journey.put("journey_id",id).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                var receipt = RailwayTrialWorker.assess(file,dir,id,
+                        ()->new RailwayMatcher(graph,()->false),()->false,(points,a,b)->network);
+                assertTrue(RailwayMileage.qualifies(receipt));
+                assertNotNull(RailwayTrialWorker.currentRoute(app,id));
+            }
+            var result = RailCollection.load(app);
+            assertEquals(2,result.mapped);
+            assertEquals(1,result.map.lines.size());
+            assertEquals(0,result.events);
+            assertEquals(78456,result.travelled,300);
+            assertEquals(0,RailCollection.load(app,new JourneyFilters(1,"all",JourneyDateFilter.all())).mapped);
+            var first = JourneyStore.archiveFile(app,"first");
+            java.nio.file.Files.write(first.toPath(),journey.put("mode","walking").toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertNull(RailwayTrialWorker.currentRoute(app,"first"));
+            java.nio.file.Files.delete(JourneyStore.archiveFile(app,"repeat").toPath());
+            assertEquals(0,RailCollection.load(app).mapped);
+        }
+    }
+
+    static List<RailwayMatcher.Fix> publicGeometryFixture(InputStream source) throws IOException {
+        try (var input = new DataInputStream(new GZIPInputStream(source))) {
+            assertEquals(0x52504e31, input.readInt());
+            int count = input.readUnsignedShort();
+            int routes = input.readUnsignedShort();
+            input.readFully(new byte[24 * input.readUnsignedByte()]);
+            var edges = new ArrayList<Segment>();
+            for (int i = 0; i < count; i++) {
+                input.readInt();
+                boolean tunnel = (input.readUnsignedByte() & 2) != 0;
+                edges.add(new Segment(700000 + input.readInt()/100.0, 5700000 + input.readInt()/100.0,
+                        input.readInt()/100.0, input.readInt()/100.0, input.readInt()/1000.0, tunnel));
+            }
+            for (int i = 0; i < routes; i++) {
+                int branch = input.readUnsignedByte();
+                boolean qualified = input.readBoolean();
+                input.readUnsignedShort();
+                int n = input.readUnsignedShort();
+                var geometry = new ArrayList<Segment>();
+                for (int j = 0; j < n; j++) geometry.add(edges.get(input.readUnsignedShort()));
+                if (branch == 0 && qualified) return sampled(geometry);
+            }
+        }
+        throw new AssertionError("Qualified corridor fixture missing");
+    }
+
+    private static List<RailwayMatcher.Fix> sampled(List<Segment> geometry) {
+        var fixes = new ArrayList<RailwayMatcher.Fix>();
+        double length = geometry.stream().mapToDouble(Segment::metres).sum();
+        double offset = 0;
+        int edge = 0;
+        for (int i = 0; i <= 360; i++) {
+            double distance = length * i / 360;
+            while (edge + 1 < geometry.size() && offset + geometry.get(edge).metres < distance) {
+                offset += geometry.get(edge++).metres;
+            }
+            Segment segment = geometry.get(edge);
+            if (segment.tunnel || (i > 70 && i < 81)) continue;
+            double part = (distance - offset) / segment.metres;
+            fixes.add(new RailwayMatcher.Fix(segment.x + part*segment.dx,
+                    segment.y + part*segment.dy, 8, START + i*10_000L));
+        }
+        return fixes;
+    }
+
+    @Test public void historicalTrainMap() throws Exception {
+        assertEquals(346,version());
+        var app=ctx;
+        var fixes=publicGeometryFixture(app.getAssets().open("railway/network-first-r1.bin.gzip"));
+        JSONArray coords=new JSONArray();
+        for (int i=0; i<fixes.size(); i+=5) {
+            var fix=fixes.get(i);
+            var point=new RailGeometry(1);
+            point.append(new RailwayMatcher.Edge(1,1,2,fix.x(),fix.y(),fix.x()+1,fix.y(),1,"",true),true);
+            var data=java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(point.encode()));
+            coords.put(new JSONArray().put(data.getInt()/1e6).put(data.getInt()/1e6));
+        }
+        var journey=new JSONObject().put("journey_id","history").put("mode","train")
+                .put("places",new JSONArray()).put("stops",new JSONArray()).put("capture_quality",new JSONObject())
+                .put("source",new JSONObject().put("type","timeline_import"))
+                .put("started_at","2026-11-02T09:00:00Z").put("ended_at","2026-11-02T10:00:00Z")
+                .put("route_geometry",new JSONObject().put("type","LineString").put("coordinates",coords));
+        var file=JourneyStore.archiveFile(app,"history");
+        var original=journey.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(file.toPath(),original);
+
+        assertNull(RailwayTrialWorker.currentRoute(app,"history"));
+        MapLayerPreferences.set(app,MapLayerPreferences.Layer.RAIL,true);
+        var collection=(CollectionsActivity)runner.startActivitySync(new Intent(ctx,CollectionsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        for(int i=0;i<300;i++){
+            runner.waitForIdleSync();
+            var label=(android.widget.TextView)field(collection,"railStatus");
+            if(label!=null && label.getText().toString().contains("1 partial"))break;
+            Thread.sleep(100);
+        }
+        var label=(android.widget.TextView)field(collection,"railStatus");
+        assertTrue(label.getText().toString(),label.getText().toString().contains("1 partial"));
+        assertNotNull(collection.getWindow().getDecorView().findViewWithTag("rail_collection_card"));
+        var screen=(MapActivity)runner.startActivitySync(new Intent(ctx,MapActivity.class)
+                .putExtra("show_rail",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        for(int i=0;i<600;i++) {
+            runner.waitForIdleSync();
+            var map=(RoutePreviewView)field(screen,"mapView");
+            if ((boolean)field(screen,"mapReady") && map!=null && map.hasRailSections()) break;
+            if ((boolean)field(screen,"mapLoadFailed")) fail("Map failed");
+            Thread.sleep(150);
+        }
+        var map=(RoutePreviewView)field(screen,"mapView");
+        String status=((android.widget.TextView)field(screen,"mapSubtitle")).getText().toString();
+        assertTrue(status,status.contains("1 partial"));
+        assertTrue(status,map.hasRailSections());
+        assertEquals("train",JourneyFilters.FILTER_VALUES[((JourneyFilters)field(screen,"displayedFilters")).mode]);
+        int[] purple={0};
+        runner.runOnMainSync(()->{
+            int width=map.getWidth(),height=map.getHeight();
+            var image=android.graphics.Bitmap.createBitmap(width,height,android.graphics.Bitmap.Config.ARGB_8888);
+            map.draw(new android.graphics.Canvas(image));
+            int[] pixels=new int[width];
+            for(int y=0;y<height;y++){
+                image.getPixels(pixels,0,width,0,y,width,1);
+                for(int pixel:pixels)if(pixel==MapLayerPreferences.Layer.RAIL.color)purple[0]++;
+            }
+            image.recycle();
+        });
+        assertTrue("Visible rail pixels "+purple[0],purple[0]>0);
+        assertArrayEquals(original,java.nio.file.Files.readAllBytes(file.toPath()));
+        assertNull(RailwayTrialWorker.currentRoute(app,"history"));
+    }
+
+    @Test public void nationalDisplay() throws Exception {
+        assertEquals(346,version());
+        // Synthetic observations sampled from packaged public track geometry (© OpenStreetMap contributors).
+        var points=new JSONArray("[[-4.325878,55.882721],[-4.324565,55.882661],[-4.322776,55.882391],[-4.318957,55.881661],[-4.317316,55.881313],[-4.315575,55.880601],[-4.314621,55.879884],[-4.314142,55.87922],[-4.313873,55.878285],[-4.313986,55.876994],[-4.313951,55.875648],[-4.312273,55.873627]]");
+        var journey=new JSONObject().put("mode","train")
+                .put("source",new JSONObject().put("type","timeline_import"))
+                .put("route_geometry",new JSONObject().put("type","LineString").put("coordinates",points));
+        var display=new TimelineRailSections(ctx);
+        var path=display.project(journey);
+        assertTrue(path.length()>800);
+        assertTrue(new RailGeometry.Layer(500).add(path));
+        assertEquals(path,display.project(journey));
+        assertFalse(journey.has("railway_distance"));
     }
 }
