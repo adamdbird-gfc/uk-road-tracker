@@ -1202,6 +1202,8 @@ public class JourneyListActivity extends Activity {
                 JourneyCardHeader.distanceLabel(this, journey));
         TextView distanceValue = (TextView) distanceRow.getChildAt(1);
         fields.addView(distanceRow);
+        String railLabel = TimelineSourceEvidence.railLabel(journey);
+        if (railLabel != null) fields.addView(detailRow("Timeline activity", railLabel));
         java.util.function.Consumer<JSONObject> railwayObserver = saved -> {
             if (saved != null) distanceValue.setText(JourneyCardHeader.distanceLabel(this, saved));
         };

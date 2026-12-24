@@ -665,7 +665,9 @@ public class TimelineImportActivity extends Activity {
 
             if (points.isEmpty()) return null;
 
-            String mode = modeFor(activity, semantic);
+            TimelineTransport.Import transport = TimelineTransport.classify(
+                    TimelineSourceEvidence.activityType(activity, semantic));
+            String mode = transport.mode();
             if ((roadMode(mode) && sourceRoutePoints < 2)
                     || ((footMode(mode) || MatchingCoordinator.isCycle(mode)) && points.size() < 2)) {
                 // Insufficient-evidence road and walking trips cannot be matched
@@ -673,9 +675,7 @@ public class TimelineImportActivity extends Activity {
                 return null;
             }
             double distance = distanceFor(activity, points);
-            // Preserve the legacy ID used when Timeline FLYING labels were misclassified as unknown.
-            String idMode = ("unknown".equals(mode) || "plane".equals(mode))
-                    ? "driving" : mode;
+            String idMode = transport.idMode();
             double[] firstPoint = points.get(0);
             double[] lastPoint = points.get(points.size() - 1);
             String stableEndpoints = firstPoint[0] + "," + firstPoint[1]
@@ -858,29 +858,6 @@ public class TimelineImportActivity extends Activity {
             this.timeMs = timeMs;
             this.coordinates = coordinates;
         }
-    }
-
-    private String modeFor(JSONObject activity, boolean semantic) {
-        String value;
-        if (semantic) {
-            JSONObject candidate = activity.optJSONObject("topCandidate");
-            value = candidate == null
-                    ? activity.optString("topCandidate", "")
-                    : candidate.optString("type", "");
-        } else {
-            value = activity.optString("activityType", "");
-        }
-        String mode = value.toUpperCase(Locale.UK);
-        if (mode.contains("WALK") || mode.contains("RUN") || mode.contains("PEDESTRIAN")) return "walking";
-        if (mode.contains("IN_PASSENGER_VEHICLE") || mode.contains("IN_VEHICLE") || mode.equals("DRIVING")) return "driving";
-        if (mode.contains("CYCL") || mode.contains("BICYCLE") || mode.equals("BIKING")) return "cycling";
-        if (mode.contains("BUS")) return "bus";
-        if (mode.contains("RAIL") || mode.contains("TRAIN")
-                || mode.contains("SUBWAY") || mode.contains("TRAM")) return "train";
-        if (mode.contains("FERRY")) return "ferry";
-        if (mode.contains("FLY") || mode.contains("AIRPLANE")
-                || mode.contains("FLIGHT") || mode.contains("PLANE")) return "plane";
-        return "unknown";
     }
 
     private boolean roadMode(String mode) {

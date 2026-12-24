@@ -73,6 +73,30 @@ public class TimelineSourceEvidenceTest {
         assertFalse(e.has("original_activity_type"));
         assertFalse(e.has("source_started_at"));
     }
+    @Test public void railSourceSurvivesBothFormatsAndOlderEnvelopes() throws Exception {
+        JSONObject semantic = source("IN_METRO");
+        JSONObject literal = new JSONObject().put("activity", new JSONObject().put("topCandidate", "IN_METRO"));
+        JSONObject legacy = new JSONObject().put("activityType", "IN_METRO");
+        for (JSONObject segment : new JSONObject[]{semantic, literal, legacy}) {
+            boolean modern = segment.has("activity");
+            String type = TimelineSourceEvidence.activityType(
+                    modern ? segment.getJSONObject("activity") : segment, modern);
+            String mode = TimelineTransport.classify(type).mode();
+            JSONObject e = TimelineSourceEvidence.preserve(segment, mode, null, 2, 0, false);
+            assertEquals("IN_METRO", e.getString("original_activity_type"));
+            assertEquals("metro", e.getString("rail_subtype"));
+            assertEquals("unvalidated", e.getString("validation_status"));
+            e.remove("rail_subtype");
+            JSONObject journey = new JSONObject().put("mode", mode).put("timeline_source_evidence", e);
+            assertEquals("Metro / underground", TimelineSourceEvidence.railLabel(journey));
+            assertFalse(e.has("rail_subtype"));
+            assertNull(TimelineSourceEvidence.railLabel(journey.put("mode", "walking")));
+        }
+        assertNull(TimelineSourceEvidence.railLabel(new JSONObject().put("mode", "train")));
+        assertFalse(TimelineSourceEvidence.preserve(source("IN_TRAM"), "walking", null, 2, 0, false)
+                .has("rail_subtype"));
+    }
+
     public static void main(String[] args) throws Exception {
         TimelineSourceEvidenceTest probe = new TimelineSourceEvidenceTest();
         JSONArray times = new JSONArray();
