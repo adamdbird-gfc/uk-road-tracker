@@ -119,8 +119,10 @@ final class NationalRailSections {
         var queue=new PriorityQueue<Step>();
         for (var h:a.hits) {
             int p=(int)h.edge().id();
-            queue.add(new Step(node(p),h.residual()+h.fraction()*length(p),null,-1));
-            queue.add(new Step(node(p+1),h.residual()+(1-h.fraction())*length(p),null,-1));
+            // At a vertex, seeding the far ends as well can remove both
+            // incident edges from the displayed interior on equal cost ties.
+            if (h.fraction()<1) queue.add(new Step(node(p),h.residual()+h.fraction()*length(p),null,-1));
+            if (h.fraction()>0) queue.add(new Step(node(p+1),h.residual()+(1-h.fraction())*length(p),null,-1));
         }
         var seen=new HashMap<Integer,Step>();
         while (!queue.isEmpty()) {

@@ -100,4 +100,10 @@ public class TimelineNationalRailTest {
         assertEquals("",g.project(List.of(fix(50),fix(550),fix(1150))));
         assertEquals(160,Base64.getDecoder().decode(g.project(List.of(fix(50),fix(250),fix(550),fix(1150)))).length);
     }
+
+    @Test public void exactVertexObservationsKeepBothIncidentEdges() {
+        var g=graph(false,false);
+        var route=g.project(List.of(fix(0),fix(500),fix(1200)));
+        assertEquals(12*16,Base64.getDecoder().decode(route).length);
+    }
 }
