@@ -35,6 +35,18 @@ public class TimelineNationalRailTest {
             assertEquals(bytes[i],reversed[bytes.length-8-(i/8)*8+i%8]);
     }
 
+    @Test public void nearbySamplesDoNotChangeCoverageOnReverseReplay() {
+        var g=graph(false,false);
+        var points=new ArrayList<>(List.of(fix(75),fix(115),fix(550),fix(1075),fix(1115)));
+        byte[] forward=Base64.getDecoder().decode(g.project(points));
+        Collections.reverse(points);
+        byte[] back=Base64.getDecoder().decode(g.project(points));
+        assertEquals(9*16,forward.length);
+        assertEquals(forward.length,back.length);
+        for (int i=0;i<forward.length;i++)
+            assertEquals(forward[i],back[back.length-8-(i/8)*8+i%8]);
+    }
+
     @Test public void noBridgeAcrossCoincidentDisconnectedNodesOrCompetingBranch() {
         var points=List.of(fix(50),fix(550),fix(1150));
         assertEquals("",graph(true,false).project(points));

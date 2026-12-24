@@ -186,8 +186,27 @@ final class NationalRailSections {
         return path;
     }
 
+    // Decimate closely spaced fixes in a stable direction. Reverse the
+    // rendered geometry back afterwards, retaining barriers in both directions.
+    private static boolean reversed(List<RailwayMatcher.Fix> points) {
+        for (int i=0;i<points.size()/2;i++) {
+            var a=points.get(i);
+            var b=points.get(points.size()-1-i);
+            if (a==b) continue;
+            if (a==null || b==null) return a==null;
+            if (a.x()!=b.x()) return a.x()>b.x();
+            if (a.y()!=b.y()) return a.y()>b.y();
+        }
+        return false;
+    }
+
     String project(List<RailwayMatcher.Fix> points) {
         if (points.size()<3 || points.size()>RailwayMatcher.MAX_FIXES) return "";
+        boolean reverse=reversed(points);
+        if (reverse) {
+            points=new ArrayList<>(points);
+            Collections.reverse(points);
+        }
         var accepted=new LinkedHashMap<Integer,Integer>();
         Anchor a=null,b=null;
         List<Integer> previous=null;
@@ -220,7 +239,9 @@ final class NationalRailSections {
             previous=current;
         }
         var geometry=new RailGeometry(accepted.size());
-        for (int p:accepted.values()) geometry.append(edge(p),true);
+        var ordered=new ArrayList<>(accepted.values());
+        if (reverse) Collections.reverse(ordered);
+        for (int p:ordered) geometry.append(edge(p),!reverse);
         return geometry.encode();
     }
 }
