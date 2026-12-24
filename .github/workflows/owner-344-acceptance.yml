@@ -1,0 +1,205 @@
+name: Roadprints private integrated 344 rehearsal
+
+on:
+  push:
+    branches: [owner/rail-explorer-344]
+    paths:
+      - .github/workflows/owner-344-acceptance.yml
+
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: roadprints-344-interval-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  owner-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
+      TAG: roadprints-0.25.298-344
+      APK: Roadprints-0.25.298-344.apk
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested revision, workflow and reserved release
+        run: |
+          set -euo pipefail
+          tested=a3e7f826a63c53eee7b17cdace3846a63c39f7ff
+          git merge-base --is-ancestor "$tested" HEAD
+          git diff --exit-code "$tested" HEAD -- . ':!android-prototype/app/src/androidTest/java/com/roadprints/capture/OwnerUpgradeTest.java' ':!android-prototype/app/build.gradle.kts' ':!.github/workflows/owner-344-acceptance.yml'
+          gh api "repos/$GH_REPO/actions/runs/51585960346" | jq -e --arg sha "$tested" '.head_sha==$sha and .conclusion=="success"' >/dev/null
+          gh api "repos/$GH_REPO/releases?per_page=100" | jq -e --arg tag "$TAG" 'all(.[]; .tag_name != $tag)' >/dev/null
+          if git rev-parse -q --verify "refs/tags/$TAG"; then exit 1; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 57930373ebf7bbb6268f1161262d386c4d3f870b
+          path: pinned
+          sparse-checkout: |
+            map-laboratory/reference-network/v1
+            map-laboratory/reference-network/confidence-v1
+          persist-credentials: false
+      - name: Assemble pinned offline LAB assets
+        run: |
+          set -euo pipefail
+          dest="$PWD/android-prototype/app/src/main/assets/lab511"
+          cd pinned/map-laboratory
+          cp route-first.js logical-corridors.js exploration-first.js reference-confidence.js independent-road-network.js road-mileage.js rail-transition.js roadside-centreline.js canonical-coverage.js route-led-coverage.js unified-coverage.js rail-transport.js "$dest/"
+          cp --parents reference-network/logical-corridors-v1.json.gz reference-network/{v1/r9-index.json,confidence-v1/index.json} reference-network/v1/station-*.json "$dest/"
+          for index in reference-network/{v1/r9-index.json,confidence-v1/index.json}; do
+            jq -er '.tiles[]' "$index" | while read -r tile; do
+              [[ "$tile" =~ ^-?[0-9]+_-?[0-9]+$ ]]
+              cp --parents "$(dirname "$index")/$tile.json.gz" "$dest/"
+            done
+          done
+          find "$dest/reference-network" -name '*.gz' -print0 | while IFS= read -r -d '' part; do
+            gzip -dc "$part" > "$part.bin"
+            rm "$part"
+          done
+          du -sh "$dest"
+          python3 "$GITHUB_WORKSPACE/android-prototype/tools/pack_classified.py"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Load the verified Build 314 reference assets
+        run: |
+          set -euo pipefail
+          sdkmanager_path="${ANDROID_HOME:?Android SDK is required}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager_path" ]]; then sdkmanager_path="$(command -v sdkmanager)"; fi
+          "$sdkmanager_path" --install "platforms;android-35" "build-tools;35.0.0"
+          gh release download roadprints-0.25.268-314 --pattern Roadprints-0.25.268-314.apk --output "$RUNNER_TEMP/installed-314.apk"
+          echo "e91f83346adfe0f37e78c4cdc4af7f9e8b0d9886467446dbbe965e153612e4a0  $RUNNER_TEMP/installed-314.apk" | sha256sum -c -
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$RUNNER_TEMP/installed-314.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          export REFERENCE_ASSETS='historic-counties/boundaries.bin railway/national.json railway/national.sqlite.gzip uk-road-reference-v1.bin'
+          echo "REFERENCE_ASSETS=$REFERENCE_ASSETS" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os, pathlib, shutil, zipfile
+          with zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP']) / 'installed-314.apk') as source:
+              for asset in os.environ['REFERENCE_ASSETS'].split():
+                  path = pathlib.Path('android-prototype/app/src/main/assets') / asset
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with source.open('assets/' + asset) as inp, path.open('wb') as out:
+                      shutil.copyfileobj(inp, out)
+          PY
+          python3 android-prototype/tools/pack_classified.py
+          test -s android-prototype/app/src/main/assets/lab511/physical/A226.bin
+          du -sh android-prototype/app/src/main/assets/lab511/{physical,classified.bin}
+      - name: Check movement, venue and matching controls
+        run: |
+          echo "allprojects { tasks.withType(Test).configureEach { maxHeapSize = '3g' } }" > "$RUNNER_TEMP/map-test-heap.gradle"
+          gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" -p android-prototype :app:testDebugUnitTest --tests '*TimelineRailExplorerTest' --tests '*NationalRailwayTest' --tests '*NetworkFirstRailwayTest' --tests '*RailwayMileageTest' --tests '*ARoadProgressCalculatorTest' --tests '*Venue*Test' --tests '*DrivingJourneyPreparationTest' --tests '*RoadShapeTest' --tests '*MatchingCoordinator*Test' --tests '*MatchFailure*Test' --tests '*IntermediateVisit*' --tests '*ServiceStation*' --tests '*Walking*' --tests '*CaptureMovement*' --tests '*VehicleDeparture*'
+          python3 -c 'import glob,xml.etree.ElementTree as E; n=sum(int(E.parse(f).getroot().get("tests"))-int(E.parse(f).getroot().get("skipped","0")) for f in glob.glob("android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml")); print("Passed",n); assert n>0'
+      - name: Build and verify same-signer integrated APK
+        id: package
+        env:
+          ROADPRINTS_DEBUG_KEYSTORE_B64: ${{ secrets.ROADPRINTS_DEBUG_KEYSTORE_B64 }}
+          ROADPRINTS_DEBUG_STORE_PASSWORD: ${{ secrets.ROADPRINTS_DEBUG_STORE_PASSWORD }}
+          ROADPRINTS_DEBUG_KEY_ALIAS: ${{ secrets.ROADPRINTS_DEBUG_KEY_ALIAS }}
+          ROADPRINTS_DEBUG_KEY_PASSWORD: ${{ secrets.ROADPRINTS_DEBUG_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ROADPRINTS_DEBUG_KEYSTORE_B64"
+          test -n "$ROADPRINTS_DEBUG_STORE_PASSWORD"
+          test -n "$ROADPRINTS_DEBUG_KEY_ALIAS"
+          test -n "$ROADPRINTS_DEBUG_KEY_PASSWORD"
+          export ROADPRINTS_DEBUG_KEYSTORE="$RUNNER_TEMP/roadprints-331.keystore"
+          trap 'rm -f "$ROADPRINTS_DEBUG_KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$ROADPRINTS_DEBUG_KEYSTORE_B64" | base64 --decode > "$ROADPRINTS_DEBUG_KEYSTORE"
+          unset ROADPRINTS_DEBUG_KEYSTORE_B64
+          # Only the disposable upgrade driver targets the signed application.
+          mkdir -p "$RUNNER_TEMP/sandbox-tests"
+          find android-prototype/app/src/androidTest/java -name '*.java' ! -name OwnerUpgradeTest.java -exec mv {} "$RUNNER_TEMP/sandbox-tests/" \;
+          gradle --no-daemon -p android-prototype -Pandroid.builder.sdkDownload=false -PownerRehearsal=true :app:assembleDebug :app:assembleDebugAndroidTest
+          cp android-prototype/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/$APK"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$RUNNER_TEMP/$APK" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          "${signer%/*}/aapt" dump badging "$RUNNER_TEMP/$APK" | grep -F "package: name='com.roadprints.capture' versionCode='344' versionName='0.25.298'"
+          python3 - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          def digest(stream):
+              total = hashlib.sha256()
+              while chunk := stream.read(1024 * 1024):
+                  total.update(chunk)
+              return total.digest()
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          with zipfile.ZipFile(temp / 'installed-314.apk') as old, zipfile.ZipFile(temp / os.environ['APK']) as new:
+              for asset in os.environ['REFERENCE_ASSETS'].split():
+                  with old.open('assets/' + asset) as a, new.open('assets/' + asset) as b:
+                      assert digest(a) == digest(b), asset
+          PY
+          (cd "$RUNNER_TEMP" && sha256sum "$APK" | tee "$APK.sha256")
+      - name: Verify identity against installed release and immutable source
+        run: |
+          set -euo pipefail
+          gh release download roadprints-0.25.297-343 --pattern Roadprints-0.25.297-343.apk --output "$RUNNER_TEMP/343.apk"
+          echo "a2ca87cc1a08b0b9c9b0323fed4d97ed2a4ecca10ac2218b7231a28f8d3a2711  $RUNNER_TEMP/343.apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/343.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/343.apk" | grep -F "versionCode='343'"
+          cat "$RUNNER_TEMP/$APK.sha256"
+      - name: Rehearse in-place replacement on disposable AOSP emulator
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image="system-images;android-35;default;x86_64"
+          sdkmanager --install emulator "$image" >/dev/null
+          echo no | avdmanager create avd -n rehearsal -k "$image" --force
+          sudo chmod 666 /dev/kvm
+          emulator -avd rehearsal -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -partition-size 4096 >"$RUNNER_TEMP/boot.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$pid" || { tail -20 "$RUNNER_TEMP/boot.log"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 2
+          done
+          pkg=com.roadprints.capture
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb install "$RUNNER_TEMP/343.apk"
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell cmd location set-location-enabled true
+          adb shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION
+          adb shell pm grant "$pkg" android.permission.ACCESS_FINE_LOCATION
+          adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          adb install "$(find android-prototype/app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)"
+          check() {
+            echo "Checking $1"
+            timeout 560 adb shell am instrument -w -e disposable yes -e class "com.roadprints.capture.OwnerUpgradeTest#$1" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/result" || { adb logcat -d -s AndroidRuntime:E ParityFrame:I RoadprintsTiming:I | tail -70; exit 1; }
+            if ! grep -F 'OK (1 test)' "$RUNNER_TEMP/result" >/dev/null; then adb logcat -d -s AndroidRuntime:E ParityFrame:I RoadprintsTiming:I | tail -65; fi
+            grep -F 'OK (1 test)' "$RUNNER_TEMP/result"
+          }
+          snapshot() {
+            adb shell -T "run-as $pkg sh -c 'sha256sum files/journey_*.json shared_prefs/roadprints_map_journey_filters.xml'" | sort
+          }
+          check baseline
+          snapshot > "$RUNNER_TEMP/old"
+          adb install -r "$RUNNER_TEMP/$APK"
+          snapshot > "$RUNNER_TEMP/current"
+          diff -u "$RUNNER_TEMP/old" "$RUNNER_TEMP/current"
+          check returnCredit
+          check roadArc
+          check walkingLimit
+          check railExplorer
+          echo 'Passed install and service achievement replay'
+      - name: Stage owner draft and verify GitHub asset digest
+        run: |
+          set -euo pipefail
+          sha=$(cut -d' ' -f1 "$RUNNER_TEMP/$APK.sha256")
+          gh release create "$TAG" "$RUNNER_TEMP/$APK" "$RUNNER_TEMP/$APK.sha256" --target "$GITHUB_SHA" --draft --prerelease --title "Roadprints 0.25.298 (344) · Rail Explorer owner acceptance" --notes "Owner acceptance of #525. Install over Build 343 without clearing storage. New inferred railway previews, optional Rail journeys layer, Rail Explorer and station confirmations. Core matching can reassess historic train mileage. Tested on a disposable API 35 emulator. Pixel acceptance remains open. Recovery needs a higher signed build. Source $GITHUB_SHA. APK SHA-256 $sha."
+          gh api "repos/$GH_REPO/releases?per_page=100" | jq -er --arg tag "$TAG" --arg apk "$APK" --arg sha "$sha" --arg source "$GITHUB_SHA" '.[] | select(.tag_name==$tag and .draft and .target_commitish==$source and any(.assets[]; .name==$apk and .digest==("sha256:"+$sha))) | [.id,.html_url, (.assets[]|select(.name==$apk)|.id,.size)] | @tsv'
