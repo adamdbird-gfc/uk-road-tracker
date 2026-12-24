@@ -160,4 +160,47 @@ public class TimelineRailExplorerTest {
         assertEquals(5900,journey.getDouble("distance_meters"),0);
         assertFalse(RailwayMileage.withdrawAmbiguous(journey,row));
     }
+
+    @Test public void upgradedArchiveShowsTimelineSectionsWithoutReceiptsOrStationCredit() throws Exception {
+        var app=RuntimeEnvironment.getApplication();
+        var fixes=NetworkFirstRailwayTest.publicGeometryFixture(app.getAssets().open("railway/network-first-r1.bin.gzip"));
+        JSONArray coords=new JSONArray();
+        for (int i=0; i<fixes.size(); i+=5) {
+            var fix=fixes.get(i);
+            var point=new RailGeometry(1);
+            point.append(new RailwayMatcher.Edge(1,1,2,fix.x(),fix.y(),fix.x()+1,fix.y(),1,"",true),true);
+            var data=java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(point.encode()));
+            coords.put(new JSONArray().put(data.getInt()/1e6).put(data.getInt()/1e6));
+        }
+        var journey=new JSONObject().put("journey_id","history").put("mode","train")
+                .put("source",new JSONObject().put("type","timeline_import"))
+                .put("started_at","2026-11-02T09:00:00Z").put("ended_at","2026-11-02T10:00:00Z")
+                .put("route_geometry",new JSONObject().put("type","LineString").put("coordinates",coords));
+        var file=JourneyStore.archiveFile(app,"history");
+        var original=journey.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(file.toPath(),original);
+        var filter=new JourneyFilters(4,"all",JourneyDateFilter.all());
+        for (int i=0;i<2;i++) {
+            var result=RailCollection.load(app,filter);
+            assertEquals(1,result.trains);
+            assertEquals(1,result.partial);
+            assertFalse(result.map.lines.isEmpty());
+            assertEquals(0,result.mapped);
+            assertEquals(0,result.travelled,0);
+            assertEquals(0,result.events);
+        }
+        assertEquals(0,RailCollection.load(app,new JourneyFilters(1,"all",JourneyDateFilter.all())).trains);
+        assertArrayEquals(original,java.nio.file.Files.readAllBytes(file.toPath()));
+        var projection=new TimelineRailSections(app);
+        assertEquals("",projection.project(journey.put("timeline_source_evidence",
+                new JSONObject().put("original_activity_type","IN_TRAM"))));
+        journey.remove("timeline_source_evidence");
+        journey.getJSONObject("route_geometry").put("coordinates",
+                new JSONArray().put(coords.get(0)).put(coords.get(coords.length()-1)));
+        java.nio.file.Files.write(file.toPath(),journey.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(RailCollection.load(app,filter).map.lines.isEmpty());
+        journey.getJSONObject("source").put("type","android_activity_capture");
+        java.nio.file.Files.write(file.toPath(),journey.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(1,RailCollection.load(app,filter).pending);
+    }
 }

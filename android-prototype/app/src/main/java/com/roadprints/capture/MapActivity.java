@@ -145,6 +145,7 @@ public class MapActivity extends Activity {
             if (!active || getIntent().hasExtra("settlement_code")) return;
             if (!replayPreparing && replayMessage == null && displayedMapRevision != mapDataRevision()) refreshMap();
             refreshRecap();
+            if (railChecking && railKey!=null && railLoad != null && railLoad.isDone()) refreshRailLayer();
             if(CollectionAccessStore.NCN.equals(CollectionAccessStore.selected(MapActivity.this))&&(ncnSnapshot!=NcnProgressStore.current()||!java.util.Objects.equals(ncnMode,NcnProgressStore.mode(MapActivity.this)))){ncnSnapshot=NcnProgressStore.current();ncnMode=NcnProgressStore.mode(MapActivity.this);NcnMapOverlay.apply(MapActivity.this,mapView);}
             loadMileposts();
             updateMapStatus();
@@ -158,6 +159,7 @@ public class MapActivity extends Activity {
         android.content.SharedPreferences selection = getSharedPreferences(FILTER_PREFS, MODE_PRIVATE);
         mapFilters = new JourneyFilters(selection.getInt("mode", 0), selection.getString("status", "all"),
                 JourneyDateFilter.restore(selection.getString("date", "all"), selection.getString("from", null), selection.getString("to", null)));
+        consumeRailRequest(getIntent());
         getWindow().getDecorView().post(()->ContextConsent.maybeExplain(this));
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
@@ -458,6 +460,7 @@ public class MapActivity extends Activity {
         String previous = getIntent().getStringExtra("settlement_code");
         setIntent(intent);
         if (!java.util.Objects.equals(previous, intent.getStringExtra("settlement_code"))) recreate();
+        else if (consumeRailRequest(intent)) applyMapFilters(mapFilters);
         else {String requested=intent.getStringExtra("collection_id");
             if(requested!=null){CollectionAccessStore.select(this,requested);intent.removeExtra("collection_id");}
             applyCollectionLayer();}
@@ -487,6 +490,8 @@ public class MapActivity extends Activity {
     private RoutePreviewView railTarget;
 
     private void clearRailLayer() {
+        if (railChecking) RailwayTrialWorker.pause();
+        railChecking=false;
         railGeneration++;
         if (railLoad != null) railLoad.cancel(true);
         if (railTarget != null) railTarget.setRailSections(java.util.Collections.emptyList());
@@ -495,17 +500,42 @@ public class MapActivity extends Activity {
         railKey = null;
     }
 
+    private boolean railChecking;
+    private boolean consumeRailRequest(Intent intent) {
+        if (!intent.getBooleanExtra("show_rail",false)) return false;
+        intent.removeExtra("show_rail");
+        int mode=java.util.Arrays.asList(JourneyFilters.FILTER_VALUES).indexOf("train");
+        mapFilters=new JourneyFilters(mode,"all",JourneyDateFilter.all());
+        return true;
+    }
+
     private void refreshRailLayer() {
         JourneyFilters filter = displayedFilters;
+        boolean trains = "train".equals(JourneyFilters.FILTER_VALUES[filter.mode]);
+        boolean enabled = MapLayerPreferences.visible(this,MapLayerPreferences.Layer.RAIL);
+        if (mapView!=null && mapReady && !getIntent().hasExtra("settlement_code")) {
+            mapView.setTrainOnly(trains);
+            if (trains && !enabled) mapSubtitle.setText("Turn on Rail journeys in the legend.");
+        }
         if (!active || !mapReady || mapView == null || getIntent().hasExtra("settlement_code")
                 || !MapLayerPreferences.visible(this, MapLayerPreferences.Layer.RAIL)
                 || filter.mode != 0 && !"train".equals(JourneyFilters.FILTER_VALUES[filter.mode])) {
             clearRailLayer();
             return;
         }
-        String key = filterKey(filter)+"|"+JourneyStore.dataRevision(this);
+        String key = filterKey(filter)+"|"+JourneyStore.geometryRevision(this)+"|"+RailwayTrialWorker.assessmentRevision();
         if (mapView == railTarget && key.equals(railKey)) return;
-        clearRailLayer();
+        if (railLoad != null) railLoad.cancel(true);
+        railGeneration++;
+        if (railChecking && !trains) {
+            RailwayTrialWorker.pause();
+            railChecking=false;
+        }
+        if (!railChecking && trains) {
+            railChecking=true;
+            RailwayTrialWorker.resume(this);
+        }
+        if (trains) mapSubtitle.setText("Checking saved train journeys…");
         railTarget = mapView;
         railKey = key;
         int generation = railGeneration;
@@ -515,7 +545,12 @@ public class MapActivity extends Activity {
                 RailCollection rail = RailCollection.load(app,filter);
                 mainHandler.post(() -> {
                     if (!active || generation != railGeneration || mapView != railTarget) return;
+                    boolean firstLines = !railTarget.hasRailSections();
                     railTarget.setRailSections(rail.map.lines);
+                    if (trains) {
+                        mapSubtitle.setText(rail.status());
+                        if (firstLines && !rail.map.lines.isEmpty()) railTarget.fitRoadGeometry(rail.map.lines);
+                    }
                     if (rail.map.limited) android.widget.Toast.makeText(this,
                             "Rail layer limited to 30,000 sections. Narrow the date filter to see more.",
                             android.widget.Toast.LENGTH_LONG).show();
@@ -523,7 +558,8 @@ public class MapActivity extends Activity {
             } catch (Exception error) {
                 mainHandler.post(() -> {
                     if (!active || generation != railGeneration) return;
-                    railKey = null;
+                    railKey=null;
+                    if (trains) mapSubtitle.setText("Rail journeys couldn’t be loaded. Reopen the rail layer to retry.");
                     android.widget.Toast.makeText(this,"Rail layer unavailable",android.widget.Toast.LENGTH_SHORT).show();
                 });
             }

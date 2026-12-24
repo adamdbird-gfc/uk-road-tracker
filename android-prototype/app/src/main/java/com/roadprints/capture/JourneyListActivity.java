@@ -1119,12 +1119,13 @@ public class JourneyListActivity extends Activity {
     private JourneyPreview railPreview(JSONObject journey) {
         if (journey == null || !"train".equals(journey.optString("mode"))) return null;
         JSONObject row = RailwayTrialWorker.currentRoute(this, journey.optString("journey_id"));
-        if (row == null) return null;
         try {
             var layer = new RailGeometry.Layer(RailGeometry.MAX_EDGES);
-            if (layer.add(row.optString("track_e6")))
+            if (row != null && layer.add(row.optString("track_e6")))
                 return new JourneyPreview(null, layer.lines, "Inferred railway route");
-        } catch (org.json.JSONException invalid) { /* Keep the endpoint preview. */ }
+            if (layer.add(new TimelineRailSections(getApplicationContext()).project(journey)))
+                return new JourneyPreview(null, layer.lines, "Partial Timeline route · display only");
+        } catch (Exception invalid) { /* Keep the endpoint preview. */ }
         return null;
     }
 
@@ -1250,7 +1251,7 @@ public class JourneyListActivity extends Activity {
             distanceValue.setText(JourneyCardHeader.distanceLabel(this, saved));
             int request = detailRequest;
             processor.execute(() -> {
-                JourneyPreview update = railPreview(saved);
+                JourneyPreview update = railPreview(journey);
                 mainHandler.post(() -> {
                     if (!listActive || request != detailRequest || !preview.isAttachedToWindow()) return;
                     JourneyPreview latest = update == null ? journeyPreview(journey) : update;

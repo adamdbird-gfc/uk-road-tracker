@@ -403,6 +403,14 @@ public class RoutePreviewView extends View {
     private final Paint railPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private List<JSONArray> railSections = Collections.emptyList();
 
+    boolean hasRailSections() { return !railSections.isEmpty(); }
+    private boolean trainOnly;
+    void setTrainOnly(boolean enabled) {
+        if (trainOnly && !enabled) focusedFitGeometry=null;
+        trainOnly=enabled;
+        invalidate();
+    }
+
     void setRailSections(List<JSONArray> lines) {
         if (railSections == lines) return;
         renderGeometry.invalidateLayer(railSections);
@@ -883,7 +891,7 @@ public class RoutePreviewView extends View {
                     drawEndpoint(canvas, endRoute, endRoute.length() - 1,
                             Color.rgb(190, 55, 55), "E");
             }
-        } else if (discoveryReplay == null && railSections.isEmpty()) {
+        } else if (!trainOnly && discoveryReplay == null && railSections.isEmpty()) {
             if (showEmptyMessage) { if (!overviewLoading && ncnOverlay==null && mapLocation==null) drawEmptyMessage(canvas); }
             else drawMessage(canvas, "Not enough GPS points for a route preview");
         }

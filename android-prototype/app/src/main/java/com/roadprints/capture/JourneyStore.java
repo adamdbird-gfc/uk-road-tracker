@@ -1204,6 +1204,11 @@ public final class JourneyStore {
         return MapEvidenceFingerprint.digest(evidence);
     }
 
+    /** Read without upgrading or rewriting the source when deriving rail overlays. */
+    static JSONObject readRailSource(File file) {
+        return file.length() <= 8*1024*1024 ? read(file) : null;
+    }
+
     private static JSONObject read(File file) {
         if (file == null || !file.exists()) return null;
         try (FileInputStream input = new FileInputStream(file);

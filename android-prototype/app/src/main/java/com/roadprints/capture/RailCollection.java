@@ -4,19 +4,27 @@ import android.content.Context;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Read-only snapshot. Repeated mileage is activity, not unique network length. */
+/** Read-only snapshot. Timeline sections never supply distances or station awards. */
 final class RailCollection {
     final RailGeometry.Layer map;
     private RailCollection(int limit) { map = new RailGeometry.Layer(limit); }
     final Map<String,String> stations = new TreeMap<>();
-    int mapped, events;
+    int trains, mapped, partial, pending, events, unreadable;
     double travelled;
 
-    static RailCollection load(Context app) throws Exception {
-        return load(app, null);
+    String status() {
+        if (trains == 0) return unreadable > 0 ? "Some journeys couldn’t be read." : "No train journeys in this selection.";
+        int unresolved = trains - mapped - pending - partial;
+        return trains+" train journeys · "+mapped+" inferred · "+partial+" partial"
+                +(pending>0 ? " · "+pending+" awaiting checks" : "")
+                +(unresolved>0 ? " · "+unresolved+" unresolved" : "")
+                +(unreadable>0 ? " · "+unreadable+" unreadable" : "");
     }
+
+    static RailCollection load(Context app) throws Exception { return load(app, null); }
 
     static RailCollection load(Context app, JourneyFilters filter) throws Exception {
         RailCollection result = new RailCollection(filter == null ? 60000 : 30000);
@@ -25,33 +33,50 @@ final class RailCollection {
         var decisions = RailVisits.store(app);
         RailStationCatalog catalog = null;
         Set<String> paths = new HashSet<>();
-        try (CompactJourneyCache modes = new CompactJourneyCache(app, "rail-collection-v1")) {
+        var display = new TimelineRailSections(app);
+        try (CompactJourneyCache modes = new CompactJourneyCache(app, "rail-overview-v2");
+             CompactJourneyCache projections = new CompactJourneyCache(app, TimelineRailSections.CACHE)) {
             for (var file : JourneyStore.archiveFiles(app)) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 String id = JourneyStore.archiveId(file);
-                JSONObject row = RailwayTrialWorker.currentRoute(app,id);
-                boolean reviewed = filter == null && (decisions.contains("from:"+id) || decisions.contains("to:"+id));
-                if (row == null && !reviewed) continue;
-                JSONObject summary = modes.get(file, JourneyStore::readSummary);
+                JSONObject summary;
+                try {
+                    summary = modes.get(file, source -> {
+                        JSONObject mode = RailwayTrialWorker.readMode(source,Thread.currentThread()::isInterrupted);
+                        return "train".equals(mode.optString("mode")) ? JourneyStore.readSummary(source) : mode;
+                    });
+                } catch (java.util.concurrent.CancellationException cancelled) { throw cancelled; }
+                catch (Exception malformed) { result.unreadable++; continue; }
                 if (summary == null || !"train".equals(summary.optString("mode"))
                         || !id.equals(summary.optString("journey_id"))) continue;
                 if (filter != null && !filter.matches(summary,today,zone)) continue;
-                if (row != null) {
+                result.trains++;
+                JSONObject row = RailwayTrialWorker.currentAssessment(app,id);
+                boolean shown = false;
+                if (row != null && RailwayMileage.qualifies(row)) {
                     String path = row.optString("network_path_sha256");
                     if (paths.contains(path) || result.map.add(row.optString("track_e6"))) {
                         paths.add(path);
                         result.mapped++;
                         result.travelled += row.getDouble("inferred_m");
+                        shown = true;
                     }
                 }
-                if (!reviewed) continue;
+                if (!shown) {
+                    JSONObject source = summary.optJSONObject("source");
+                    if (source != null && "timeline_import".equals(source.optString("type"))) {
+                        JSONObject sections = projections.get(file, display::read);
+                        if (sections != null && result.map.add(sections.optString("track_e6"))) result.partial++;
+                    } else if (row == null) result.pending++;
+                }
+                if (filter != null || !(decisions.contains("from:"+id) || decisions.contains("to:"+id))) continue;
                 if (catalog == null) {
                     try (var input = new InputStreamReader(app.getAssets().open("rail-stations/stations.csv"),
                             StandardCharsets.UTF_8)) {
                         catalog = RailStationCatalog.read(input);
                     }
                 }
-                for (var candidate : RailVisits.candidates(JourneyStore.get(app,id),catalog)) {
+                for (var candidate : RailVisits.candidates(JourneyStore.readRailSource(file),catalog)) {
                     if (!RailVisits.confirmed(decisions,candidate)) continue;
                     result.stations.put(candidate.code(),candidate.name());
                     result.events++;

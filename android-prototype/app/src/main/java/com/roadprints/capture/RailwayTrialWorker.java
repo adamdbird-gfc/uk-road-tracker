@@ -53,6 +53,8 @@ final class RailwayTrialWorker {
     private static volatile String observedId;
     private static Consumer<JSONObject> observer;
     private static volatile boolean detailPending;
+    private static long assessmentRevision;
+    static long assessmentRevision() { return assessmentRevision; }
     private static long completedRevision = -1;
     private static volatile long scanRevision = -1;
     private static List<File> pending = Collections.emptyList();
@@ -230,12 +232,14 @@ final class RailwayTrialWorker {
                     schedule(app);
                 } else if (retryOnNextVisit) {
                     scanRevision = -1;
+                    assessmentRevision++;
                     publishStatus("Train journey checks couldn’t finish");
                 } else if (remaining) {
                     if (detailPending) schedule(app);
                     else MainThread.HANDLER.postDelayed(() -> schedule(app), BATCH_DELAY_MS);
                 } else {
                     completedRevision = revision;
+                    assessmentRevision++;
                     if (changed) completionUntil = SystemClock.uptimeMillis() + 3500;
                     changed = false;
                     publishStatus(null);
@@ -267,9 +271,9 @@ final class RailwayTrialWorker {
                 JSONObject metadata = modes.get(source, file -> readMode(file, stop));
                 if (metadata != null && eligible(metadata.optString("mode"))) {
                     reassess(app, source, JourneyStore.archiveId(source), stop);
+                    count++;
                 }
                 nextIndex++;
-                count++;
                 if (SystemClock.elapsedRealtime() - started >= BATCH_MS) break;
             }
         }
@@ -281,7 +285,7 @@ final class RailwayTrialWorker {
         return false;
     }
 
-    private static JSONObject readMode(File source, BooleanSupplier stop) throws IOException {
+    static JSONObject readMode(File source, BooleanSupplier stop) throws IOException {
         try (JsonReader json = reader(source, stop)) {
             json.beginObject();
             while (json.hasNext()) {
@@ -537,6 +541,11 @@ final class RailwayTrialWorker {
     }
 
     static JSONObject currentRoute(Context context, String id) {
+        JSONObject row = currentAssessment(context,id);
+        return row != null && RailwayMileage.qualifies(row) ? row : null;
+    }
+
+    static JSONObject currentAssessment(Context context, String id) {
         try {
             File source = JourneyStore.archiveFile(context, id);
             AtomicFile receipt = resultFile(results(context), id);
@@ -544,7 +553,7 @@ final class RailwayTrialWorker {
             JSONObject row = previous(receipt);
             if (row != null && id.equals(row.optString("journey_id"))
                     && row.optString("fingerprint").startsWith(KEY + ":")
-                    && RailwayMileage.qualifies(row) && source.isFile()
+                    && source.isFile()
                     && JourneyStore.fileToken(source).equals(row.optString("archive_token"))) return row;
         } catch (Exception unavailable) { /* Fall back to endpoints. */ }
         return null;
