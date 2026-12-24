@@ -1,0 +1,40 @@
+name: Publish verified Rail Explorer owner APK 345
+on:
+  push:
+    branches: [owner/rail-explorer-345]
+    paths: [.github/workflows/publish-rail-345.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      SOURCE: 79b82727f1d5e647d8b69dddfb1d132a71fa5adf
+      RUN: '51616058300'
+      SHA: dc8564520da6eecd648f9458b61ac9cd2c5682e531d0fda0b9b432dea4e61c8c
+      TAG: roadprints-0.25.299-345
+      APK: Roadprints-0.25.299-345.apk
+    steps:
+      - name: Verify rehearsal and signed draft before publishing the approved prerelease
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg source "$SOURCE" '.head_sha==$source and .path==".github/workflows/owner-345-acceptance.yml" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GH_REPO/releases?per_page=100" | jq -e --arg tag "$TAG" --arg source "$SOURCE" --arg sha "$SHA" --arg apk "$APK" '.[] | select(.tag_name==$tag and .target_commitish==$source and .draft and .prerelease and (.assets|length)==2 and any(.assets[]; .name==$apk and .digest==("sha256:"+$sha)))' > draft.json
+          id=$(jq -er '.id' draft.json)
+          asset=$(jq -er --arg apk "$APK" '.assets[]|select(.name==$apk)|.id' draft.json)
+          gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$asset" > "$APK"
+          echo "$SHA  $APK" | sha256sum -c -
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --print-certs "$APK" | grep -F "certificate SHA-256 digest: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031"
+          "${tools%/*}/aapt" dump badging "$APK" | grep -F "package: name='com.roadprints.capture' versionCode='345' versionName='0.25.299'"
+          gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false -F prerelease=true -f make_latest=false > release.json
+          url=$(jq -er --arg apk "$APK" '.assets[]|select(.name==$apk)|.browser_download_url' release.json)
+          test "$url" = "https://github.com/$GH_REPO/releases/download/$TAG/$APK"
+          echo "$url"
+          curl --fail --location --silent --show-error --retry 6 --retry-all-errors "$url" -o public.apk
+          echo "$SHA  public.apk" | sha256sum -c -
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" | jq -e --arg source "$SOURCE" '.object.sha==$source'
