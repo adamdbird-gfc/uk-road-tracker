@@ -46,6 +46,19 @@ public class NationalRailwayTest {
         assertEquals(0,result.metres(),0);
     }
 
+    @Test public void branchAtLastWitnessIsAmbiguousAcrossGridOrigins() throws Exception {
+        for (int shift : new int[]{0,32,96,128,160,224,255}) {
+            var matcher = new NationalRailway(new Fixture(true,false,700000+shift,5700000));
+            for (boolean reverse : new boolean[]{false,true}) {
+                var moved = fixes(reverse,false).stream().map(f -> new RailwayMatcher.Fix(
+                        f.x()+700000+shift,f.y()+5700000,f.accuracy(),f.time())).toList();
+                var result = matcher.infer(moved,START,END,()->false);
+                assertEquals("ambiguous",result.confidence());
+                assertEquals("",result.geometry());
+            }
+        }
+    }
+
     private static List<RailwayMatcher.Fix> fixes(boolean reverse,boolean road) {
         List<RailwayMatcher.Fix> out = new ArrayList<>();
         for (int i=0;i<=60;i++) {
@@ -60,7 +73,11 @@ public class NationalRailwayTest {
         private final Map<Long,List<NationalRailway.Track>> graph = new HashMap<>();
         private final boolean road;
 
-        Fixture(boolean alternative,boolean road) {
+        private final int originX, originY;
+        Fixture(boolean alternative,boolean road) { this(alternative,road,0,0); }
+        Fixture(boolean alternative,boolean road,int x,int y) {
+            originX = x;
+            originY = y;
             this.road = road;
             for (int i=0;i<60;i++) edge(i,i,i+1,i*100,0,(i+1)*100,0,i>=20&&i<40);
             if (alternative) {
@@ -71,15 +88,15 @@ public class NationalRailwayTest {
         }
 
         private void edge(long id,long from,long to,double ax,double ay,double bx,double by,boolean tunnel) {
-            var edge = new RailwayMatcher.Edge(id,from,to,ax,ay,bx,by,Math.hypot(bx-ax,by-ay),"",true);
+            var edge = new RailwayMatcher.Edge(id,from,to,ax+originX,ay+originY,bx+originX,by+originY,Math.hypot(bx-ax,by-ay),"",true);
             var track = new NationalRailway.Track(edge,tunnel);
             graph.computeIfAbsent(from,ignored->new ArrayList<>()).add(track);
             graph.computeIfAbsent(to,ignored->new ArrayList<>()).add(track);
         }
 
         @Override public List<NationalRailway.Station> stations(RailwayMatcher.Fix fix,double radius) {
-            if (fix.x()<=550) return List.of(new NationalRailway.Station(1,0,"West"));
-            if (fix.x()>=5450) return List.of(new NationalRailway.Station(2,60,"East"));
+            if (fix.x()-originX<=550) return List.of(new NationalRailway.Station(1,0,"West"));
+            if (fix.x()-originX>=5450) return List.of(new NationalRailway.Station(2,60,"East"));
             return List.of();
         }
 

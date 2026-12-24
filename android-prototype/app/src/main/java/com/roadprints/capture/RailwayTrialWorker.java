@@ -53,6 +53,8 @@ final class RailwayTrialWorker {
     private static volatile String observedId;
     private static Consumer<JSONObject> observer;
     private static volatile boolean detailPending;
+    private static long assessmentRevision;
+    static long assessmentRevision() { return assessmentRevision; }
     private static long completedRevision = -1;
     private static volatile long scanRevision = -1;
     private static List<File> pending = Collections.emptyList();
@@ -230,12 +232,14 @@ final class RailwayTrialWorker {
                     schedule(app);
                 } else if (retryOnNextVisit) {
                     scanRevision = -1;
+                    assessmentRevision++;
                     publishStatus("Train journey checks couldn’t finish");
                 } else if (remaining) {
                     if (detailPending) schedule(app);
                     else MainThread.HANDLER.postDelayed(() -> schedule(app), BATCH_DELAY_MS);
                 } else {
                     completedRevision = revision;
+                    assessmentRevision++;
                     if (changed) completionUntil = SystemClock.uptimeMillis() + 3500;
                     changed = false;
                     publishStatus(null);
@@ -267,9 +271,9 @@ final class RailwayTrialWorker {
                 JSONObject metadata = modes.get(source, file -> readMode(file, stop));
                 if (metadata != null && eligible(metadata.optString("mode"))) {
                     reassess(app, source, JourneyStore.archiveId(source), stop);
+                    count++;
                 }
                 nextIndex++;
-                count++;
                 if (SystemClock.elapsedRealtime() - started >= BATCH_MS) break;
             }
         }
@@ -281,7 +285,7 @@ final class RailwayTrialWorker {
         return false;
     }
 
-    private static JSONObject readMode(File source, BooleanSupplier stop) throws IOException {
+    static JSONObject readMode(File source, BooleanSupplier stop) throws IOException {
         try (JsonReader json = reader(source, stop)) {
             json.beginObject();
             while (json.hasNext()) {
@@ -348,9 +352,12 @@ final class RailwayTrialWorker {
             }
             return new NationalResult(new NationalRailway(national).infer(fixes,start,end,stop),national.sha256);
         });
-        if (row == null || !RailwayMileage.qualifies(row)) return false;
+        if (row == null || !(RailwayMileage.qualifies(row) || RailwayMileage.reassessAmbiguity(row))) return false;
         long started = SystemClock.elapsedRealtime();
-        boolean committed = JourneyStore.applyRailwayDistance(app, id, row, stop);
+        JSONObject saved = JourneyStore.commitRailwayDistance(app, id, row, stop);
+        boolean committed = saved != null;
+        if (committed) write(output, id, saved.getString("fingerprint"), saved, source,
+                saved.getString("archive_token"), stop);
         if (committed) PerformanceDiagnostics.timing("railway_archive_commit",
                 SystemClock.elapsedRealtime() - started, "revision=" + JourneyStore.dataRevision(app));
         return committed;
@@ -396,6 +403,9 @@ final class RailwayTrialWorker {
         String token = JourneyStore.fileToken(source);
         AtomicFile result = resultFile(output, id);
         JSONObject previous = previous(result);
+        // Recompute pre-map inferred receipts once, without changing mileage fingerprints.
+        if (previous != null && RailwayMileage.qualifies(previous) && !previous.has("track_e6"))
+            previous = null;
         if (previous != null && token.equals(previous.optString("archive_token"))
                 && previous.optString("fingerprint").startsWith(KEY + ":")) {
             return token.equals(JourneyStore.fileToken(source)) ? previous : null;
@@ -512,7 +522,7 @@ final class RailwayTrialWorker {
                     .put("candidate_ms", inference.candidateMs())
                     .put("network_evidence_ms", inference.evidenceMs());
             if ("inferred".equals(inference.confidence())) {
-                row.put("inferred_m", inference.metres())
+                row.put("track_e6", inference.geometry()).put("inferred_m", inference.metres())
                         .put("network_path_sha256", inference.pathId())
                         .put("distance_provenance", "inferred_physical_rail_path");
             }
@@ -528,6 +538,25 @@ final class RailwayTrialWorker {
                 + matchCpuMs + " fixes=" + evidence.fixes.size()
                 + " confidence=" + match.confidence());
         write(output, id, fingerprint, row, source, token, stop);
+    }
+
+    static JSONObject currentRoute(Context context, String id) {
+        JSONObject row = currentAssessment(context,id);
+        return row != null && RailwayMileage.qualifies(row) ? row : null;
+    }
+
+    static JSONObject currentAssessment(Context context, String id) {
+        try {
+            File source = JourneyStore.archiveFile(context, id);
+            AtomicFile receipt = resultFile(results(context), id);
+            if (!receipt.getBaseFile().isFile()) return null;
+            JSONObject row = previous(receipt);
+            if (row != null && id.equals(row.optString("journey_id"))
+                    && row.optString("fingerprint").startsWith(KEY + ":")
+                    && source.isFile()
+                    && JourneyStore.fileToken(source).equals(row.optString("archive_token"))) return row;
+        } catch (Exception unavailable) { /* Fall back to endpoints. */ }
+        return null;
     }
 
     private static JSONObject previous(AtomicFile file) {
@@ -575,6 +604,19 @@ final class RailwayTrialWorker {
             this.rawSamples = rawSamples;
             this.fixes = fixes;
         }
+    }
+
+    static List<RailwayMatcher.Fix> displayFixes(File file) throws Exception {
+        var evidence=read(file,Thread.currentThread()::isInterrupted);
+        if (!eligible(evidence.mode) || !JourneyStore.archiveId(file).equals(evidence.id)) return List.of();
+        var points=new ArrayList<RailwayMatcher.Fix>();
+        for (var fix:evidence.fixes) {
+            // Poor precision is missing evidence, as in a tunnel. Stale or
+            // conflicting observations (zero accuracy) still break continuity.
+            if (fix.accuracy()>RailwayMatcher.RADIUS && fix.time()>=evidence.start && fix.time()<=evidence.end) continue;
+            points.add(NetworkFirstRailway.usable(fix,evidence.start,evidence.end)?fix:null);
+        }
+        return points;
     }
 
     private static Evidence read(File file,BooleanSupplier stop) throws Exception {

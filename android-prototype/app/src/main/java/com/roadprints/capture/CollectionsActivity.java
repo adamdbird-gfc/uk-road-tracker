@@ -53,17 +53,120 @@ public class CollectionsActivity extends Activity {
         body.removeAllViews();
         summary.setText("Choose the collections you want to explore. Beta access is free.");
         addNcnCollection();
+        addRailCollection();
         for(VenueCollection.Definition collection:VenueCollection.all())addCollection(collection.id,collection.description,collection.siteStop?R.drawable.ic_roadprints_fuel:R.drawable.ic_nav_collections);
+    }
+
+    private java.util.concurrent.FutureTask<RailCollection> railTask;
+    private TextView railStatus, railStations;
+    private boolean railActive;
+    private long railRevision = -1;
+
+    private boolean railEnabled() {
+        return getSharedPreferences("rail-explorer",0).getBoolean("enabled",
+                MapLayerPreferences.visible(this,MapLayerPreferences.Layer.RAIL));
+    }
+
+    private void addRailCollection() {
+        LinearLayout card = panel();
+        card.setTag("rail_collection_card");
+        collectionHeading(card,"Rail Explorer",R.drawable.ic_nav_collections);
+        body.addView(card);
+        railStatus = text("Explore saved train journeys and confirm where you boarded or got off.",14,MUTED,false);
+        railStatus.setPadding(0,dp(10),0,dp(14));
+        card.addView(railStatus);
+        if (!railEnabled()) {
+            addAction(card,"Enable Rail Explorer",()->{
+                getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",true).apply();
+                MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,true);
+                render();
+                startRail();
+            });
+            return;
+        }
+        railStatus.setText("Checking saved train journeys…");
+        railStations = text("",14,TEAL,true);
+        railStations.setPadding(0,0,0,dp(12));
+        card.addView(railStations);
+        addAction(card,"Show on map",()->{
+            MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,true);
+            startActivity(new Intent(this,MapActivity.class).putExtra("show_rail",true));
+            finish();
+        });
+        TextView remove = text("Remove collection",14,0xFFFF8A8A,false);
+        remove.setGravity(Gravity.CENTER);
+        remove.setMinHeight(dp(48));
+        remove.setOnClickListener(v->{
+            stopRail();
+            getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",false).apply();
+            MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,false);
+            render();
+        });
+        card.addView(remove);
+        if (railActive) refreshRailCard();
+    }
+
+    private void startRail() {
+        if (!railEnabled() || railActive) return;
+        railActive=true;
+        RailwayTrialWorker.resume(this);
+        refreshRailCard();
+    }
+
+    private void stopRail() {
+        if (railActive) RailwayTrialWorker.pause();
+        railActive=false;
+        if (railTask != null) railTask.cancel(true);
+        railTask=null;
+    }
+
+    private void refreshRailCard() {
+        if (!railActive || railTask != null) return;
+        railRevision = RailwayTrialWorker.assessmentRevision();
+        railTask = new java.util.concurrent.FutureTask<>(()->RailCollection.load(getApplicationContext())) {
+            @Override protected void done() {
+                runOnUiThread(()->{
+                    if (this != railTask || !railActive || isDestroyed() || isFinishing()) return;
+                    railTask=null;
+                    RailCollection result;
+                    try { result=get(); }
+                    catch (Exception failed) {
+                        railStatus.setText("Couldn’t read rail journeys. Tap to retry.");
+                        railStatus.setOnClickListener(v->refreshRailCard());
+                        return;
+                    }
+                    railStatus.setOnClickListener(null);
+                    String info=result.status();
+                    if (result.mapped>0) info+="\n"+DistanceUnits.format(CollectionsActivity.this,result.travelled)
+                            +" inferred travel including repeats";
+                    if (result.partial>0) info+="\nPartial tracks appear on the map and don’t count towards distance.";
+                    if (result.pending>0 && RailwayTrialWorker.activityMessage()!=null)
+                        info+="\n"+RailwayTrialWorker.activityMessage();
+                    railStatus.setText(info);
+                    int count=result.stations.size();
+                    StringBuilder names=new StringBuilder(count+" unique stations · "+result.events+" confirmed events");
+                    if (count==0) names.append("\nConfirm boarding or alighting in journey details.");
+                    else {
+                        names.append(count>=50 ? "\n50 stations reached" : count>=25 ? "\nNext milestone 50"
+                                : count>=10 ? "\nNext milestone 25" : "\nNext milestone 10");
+                        result.stations.forEach((code,name)->names.append("\n").append(name).append(" (").append(code).append(")"));
+                    }
+                    railStations.setText(names);
+                });
+            }
+        };
+        new Thread(railTask,"rail-collection").start();
     }
 
     private TextView ncnStatus;
     private final Runnable ncnRefresh=new Runnable(){public void run(){
         if(isFinishing()||isDestroyed())return;
         if(ncnStatus!=null)ncnStatus.setText(NcnProgressStore.status());View retry=body.findViewWithTag("ncn_collection_retry");if(retry!=null)retry.setVisibility(NcnProgressStore.status().contains("could not")?View.VISIBLE:View.GONE);
+        if (railActive && railRevision!=RailwayTrialWorker.assessmentRevision()) refreshRailCard();
         body.postDelayed(this,1000);
     }};
-    @Override protected void onResume(){super.onResume();if(body!=null){body.removeCallbacks(ncnRefresh);body.post(ncnRefresh);}}
-    @Override protected void onPause(){if(body!=null)body.removeCallbacks(ncnRefresh);super.onPause();}
+    @Override protected void onResume(){super.onResume();startRail();if(body!=null){body.removeCallbacks(ncnRefresh);body.post(ncnRefresh);}}
+    @Override protected void onPause(){stopRail();if(body!=null)body.removeCallbacks(ncnRefresh);super.onPause();}
     private void collectionHeading(LinearLayout card,String title,int drawable){
         LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
         ImageView icon=RoadprintsIcons.image(this,drawable,NAVY,null);
