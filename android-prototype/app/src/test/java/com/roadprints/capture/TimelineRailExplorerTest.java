@@ -203,4 +203,53 @@ public class TimelineRailExplorerTest {
         java.nio.file.Files.write(file.toPath(),journey.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertEquals(1,RailCollection.load(app,filter).pending);
     }
+
+    @Test public void nationalDisplayReadsTrackAcrossSqlitePageWithoutStations() throws Exception {
+        var app=RuntimeEnvironment.getApplication();
+        var file=java.io.File.createTempFile("sections",".db",app.getCacheDir());
+        try (var db=android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file,
+                (android.database.sqlite.SQLiteDatabase.CursorFactory)null)) {
+            db.setVersion(1);
+            db.execSQL("CREATE TABLE edge(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,ax REAL,ay REAL,bx REAL,by REAL)");
+            db.beginTransaction();
+            try {
+                for (int i=0;i<4100;i++) {
+                    double x=500000+(i-4088)*100;
+                    db.execSQL("INSERT INTO edge VALUES(?,?,?,?,?,?,?)",new Object[]{
+                            i+1,10000000000L+i,10000000001L+i,x,5700000,x+100,5700000});
+                }
+                db.setTransactionSuccessful();
+            } finally { db.endTransaction(); }
+        }
+        try (var catalogue=new NationalRailwayCatalogue(file,"fixture")) {
+            var graph=catalogue.readSections(()->false);
+            var points=java.util.List.of(new RailwayMatcher.Fix(500050,5700000,0,0),
+                    new RailwayMatcher.Fix(500550,5700000,0,0),new RailwayMatcher.Fix(501150,5700000,0,0));
+            var map=new RailGeometry.Layer(20);
+            assertTrue(map.add(graph.project(points)));
+            assertEquals(1,map.lines.size());
+            assertEquals(11,map.lines.get(0).length());
+        }
+    }
+
+    @Test public void recordedFallbackRetainsInvalidFixBarrierAndRequiresEndpointFailure() throws Exception {
+        var app=RuntimeEnvironment.getApplication();
+        var file=JourneyStore.archiveFile(app,"boundary");
+        var samples=new JSONArray();
+        for (int i=0;i<5;i++) samples.put(new JSONArray().put(-3.0+i*.01).put(51.0)
+                .put(i==2?90:8).put(60000L*i).put(0).put("gps"));
+        var journey=new JSONObject().put("journey_id","boundary").put("mode","train")
+                .put("started_at","1970-01-01T00:00:00Z").put("ended_at","1970-01-01T00:04:00Z")
+                .put("raw_capture_samples",samples);
+        var original=journey.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(file.toPath(),original);
+        var fixes=RailwayTrialWorker.displayFixes(file);
+        assertEquals(5,fixes.size());
+        assertNull(fixes.get(2));
+        assertNotNull(fixes.get(3));
+        assertFalse(TimelineRailSections.missingEndpoint(null));
+        assertFalse(TimelineRailSections.missingEndpoint(new JSONObject().put("reason","multiple_rail_routes")));
+        assertTrue(TimelineRailSections.missingEndpoint(new JSONObject().put("reason","missing_station_attachment")));
+        assertArrayEquals(original,java.nio.file.Files.readAllBytes(file.toPath()));
+    }
 }

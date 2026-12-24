@@ -139,7 +139,7 @@ public class CollectionsActivity extends Activity {
                     String info=result.status();
                     if (result.mapped>0) info+="\n"+DistanceUnits.format(CollectionsActivity.this,result.travelled)
                             +" inferred travel including repeats";
-                    if (result.partial>0) info+="\nPartial Timeline sections appear on the map only.";
+                    if (result.partial>0) info+="\nPartial tracks appear on the map and don’t count towards distance.";
                     if (result.pending>0 && RailwayTrialWorker.activityMessage()!=null)
                         info+="\n"+RailwayTrialWorker.activityMessage();
                     railStatus.setText(info);

@@ -161,26 +161,31 @@ final class NationalRailwayCatalogue implements NationalRailway.Graph, AutoClose
         if (graph!=null) return graph;
         BooleanSupplier stop=()->Thread.currentThread().isInterrupted();
         try (var catalogue=open(app,stop)) {
-            int size=(int)android.database.DatabaseUtils.longForQuery(catalogue.db,"SELECT count(*) FROM edge",null);
-            graph=new NationalRailSections(size,stop);
-            // Keyset pages avoid Android cursor-window rescans on a national table.
-            long last=-1;
-            while (true) {
-                int rows=0;
-                try (Cursor c=catalogue.db.rawQuery("SELECT id,a,b,ax,ay,bx,by FROM edge WHERE id>? ORDER BY id LIMIT 4096",
-                        new String[]{Long.toString(last)})) {
-                    while (c.moveToNext()) {
-                        last=c.getLong(0);
-                        graph.add(c.getLong(1),c.getLong(2),c.getDouble(3),c.getDouble(4),c.getDouble(5),c.getDouble(6));
-                        rows++;
-                    }
-                }
-                if (rows<4096) break;
-            }
-            graph.index();
+            graph=catalogue.readSections(stop);
             shared=new java.lang.ref.WeakReference<>(graph);
             return graph;
         }
+    }
+
+    NationalRailSections readSections(BooleanSupplier stop) {
+        int size=(int)android.database.DatabaseUtils.longForQuery(db,"SELECT count(*) FROM edge",null);
+        var graph=new NationalRailSections(size,stop);
+        // Keyset pages avoid Android cursor-window rescans on a national table.
+        long last=-1;
+        while (true) {
+            int rows=0;
+            try (Cursor c=db.rawQuery("SELECT id,a,b,ax,ay,bx,by FROM edge WHERE id>? ORDER BY id LIMIT 4096",
+                    new String[]{Long.toString(last)})) {
+                while (c.moveToNext()) {
+                    last=c.getLong(0);
+                    graph.add(c.getLong(1),c.getLong(2),c.getDouble(3),c.getDouble(4),c.getDouble(5),c.getDouble(6));
+                    rows++;
+                }
+            }
+            if (rows<4096) break;
+        }
+        graph.index();
+        return graph;
     }
 
     @Override public void close() { db.close(); }

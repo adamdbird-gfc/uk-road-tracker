@@ -7,7 +7,7 @@ import java.util.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Read-only snapshot. Timeline sections never supply distances or station awards. */
+/** Read-only snapshot. Partial sections never supply distances or station awards. */
 final class RailCollection {
     final RailGeometry.Layer map;
     private RailCollection(int limit) { map = new RailGeometry.Layer(limit); }

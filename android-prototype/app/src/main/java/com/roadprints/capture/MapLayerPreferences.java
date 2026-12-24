@@ -6,7 +6,7 @@ final class MapLayerPreferences {
     static final String PREFS="roadprints_map_layers_v1";
     enum Layer {
         TRAVEL("Recorded travel",0xFF000000,"Matched travel traces, including roads and paths."),
-        RAIL("Rail journeys",0xFF7439B5,"Inferred tracks and partial Timeline sections. Only inferred routes count towards rail distance."),
+        RAIL("Rail journeys",0xFF7439B5,"Inferred tracks and partial sections. Only inferred routes count towards rail distance."),
         MOTORWAYS("Motorway coverage",0xFF005EB8,"Motorway sections you have covered."),
         A_ROADS("A-road coverage",0xFF25834A,"A-road sections you have covered."),
         REMAINING("Remaining major-road sections",0xFFD93A3A,"Motorway and A-road sections remaining in the reference coverage layer."),
