@@ -95,10 +95,37 @@ jobs:
           python3 android-prototype/tools/pack_classified.py
           test -s android-prototype/app/src/main/assets/lab511/physical/A226.bin
           du -sh android-prototype/app/src/main/assets/lab511/{physical,classified.bin}
+      - name: Resolve the three required Robolectric test fixtures before isolation
+        run: |
+          mkdir -p "$RUNNER_TEMP/robolectric-offline"
+          cat > "$RUNNER_TEMP/robolectric-fixtures.init.gradle" <<'GRADLE'
+          gradle.projectsEvaluated {
+              def app = gradle.rootProject.project(':app')
+              // Resolve each SDK separately; one configuration would select only the newest version.
+              def sdks = [
+                  'org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7',
+                  'org.robolectric:android-all-instrumented:13-robolectric-9030017-i7',
+                  'org.robolectric:android-all-instrumented:15-robolectric-12650502-i7'
+              ].collect { coordinate ->
+                  def files = app.configurations.detachedConfiguration(app.dependencies.create(coordinate))
+                  files.transitive = false
+                  files
+              }
+              app.tasks.register('prepareRobolectricOffline', Copy) {
+                  from(sdks)
+                  into(new File(System.getenv('RUNNER_TEMP'), 'robolectric-offline'))
+              }
+          }
+          GRADLE
+          for attempt in 1 2 3; do
+            gradle --no-daemon --stacktrace -p android-prototype -Pandroid.builder.sdkDownload=false --init-script "$RUNNER_TEMP/robolectric-fixtures.init.gradle" :app:prepareRobolectricOffline && break
+            sleep 10
+          done
+          test "$(find "$RUNNER_TEMP/robolectric-offline" -name '*.jar' | wc -l)" = 3
       - name: Check movement, venue and matching controls
         run: |
           echo "allprojects { tasks.withType(Test).configureEach { maxHeapSize = '3g' } }" > "$RUNNER_TEMP/map-test-heap.gradle"
-          gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" -p android-prototype :app:testDebugUnitTest --tests '*TimelineRailExplorerTest' --tests '*NationalRailwayTest' --tests '*NetworkFirstRailwayTest' --tests '*RailwayMileageTest' --tests '*ARoadProgressCalculatorTest' --tests '*Venue*Test' --tests '*DrivingJourneyPreparationTest' --tests '*RoadShapeTest' --tests '*MatchingCoordinator*Test' --tests '*MatchFailure*Test' --tests '*IntermediateVisit*' --tests '*ServiceStation*' --tests '*Walking*' --tests '*CaptureMovement*' --tests '*VehicleDeparture*'
+          gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" -p android-prototype -Drobolectric.offline=true -Drobolectric.dependency.dir="$RUNNER_TEMP/robolectric-offline" :app:testDebugUnitTest --tests '*TimelineRailExplorerTest' --tests '*NationalRailwayTest' --tests '*NetworkFirstRailwayTest' --tests '*RailwayMileageTest' --tests '*ARoadProgressCalculatorTest' --tests '*Venue*Test' --tests '*DrivingJourneyPreparationTest' --tests '*RoadShapeTest' --tests '*MatchingCoordinator*Test' --tests '*MatchFailure*Test' --tests '*IntermediateVisit*' --tests '*ServiceStation*' --tests '*Walking*' --tests '*CaptureMovement*' --tests '*VehicleDeparture*'
           python3 -c 'import glob,xml.etree.ElementTree as E; n=sum(int(E.parse(f).getroot().get("tests"))-int(E.parse(f).getroot().get("skipped","0")) for f in glob.glob("android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml")); print("Passed",n); assert n>0'
       - name: Require successful focused validation before signing
         run: |
