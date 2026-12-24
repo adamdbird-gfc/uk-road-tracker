@@ -131,4 +131,33 @@ public class TimelineRailExplorerTest {
             assertEquals(0,RailCollection.load(app).mapped);
         }
     }
+
+    @Test public void nationalBranchRegression() throws Exception {
+        var suite = new NationalRailwayTest();
+        suite.connectedRouteCrossesTunnelAndWorksInBothDirections();
+        suite.gapAcrossBranchKeepsMileageAmbiguous();
+        suite.parallelRoadCannotSupplyRailWitnesses();
+        suite.aMidJourneyCaptureBoundaryDoesNotInventAStationDeparture();
+        suite.branchAtLastWitnessIsAmbiguousAcrossGridOrigins();
+    }
+
+    @Test public void previousInferenceOnlyRollsBackForSameJourneyAndCatalogue() throws Exception {
+        String sha = "a".repeat(64);
+        var previous = new JSONObject().put("journey_id","old").put("distance_meters",6400)
+                .put("previous_distance_meters",5900).put("network_inference_version","national-search-r2")
+                .put("network_catalogue_sha256",sha);
+        var journey = new JSONObject().put("journey_id","old").put("mode","train")
+                .put("distance_meters",6400).put("railway_distance",previous);
+        var row = new JSONObject().put("confidence","ambiguous").put("journey_id","other")
+                .put("network_catalogue",NationalRailwayCatalogue.VERSION)
+                .put("network_source_sha256",NationalRailwayCatalogue.SOURCE_SHA256)
+                .put("network_catalogue_sha256",sha)
+                .put("network_inference_version",NationalRailway.INFERENCE_VERSION);
+        assertFalse(RailwayMileage.withdrawAmbiguous(journey,row));
+        row.put("journey_id","old");
+        assertFalse(RailwayMileage.withdrawAmbiguous(journey.put("distance_meters",6200),row));
+        assertTrue(RailwayMileage.withdrawAmbiguous(journey.put("distance_meters",6400),row));
+        assertEquals(5900,journey.getDouble("distance_meters"),0);
+        assertFalse(RailwayMileage.withdrawAmbiguous(journey,row));
+    }
 }

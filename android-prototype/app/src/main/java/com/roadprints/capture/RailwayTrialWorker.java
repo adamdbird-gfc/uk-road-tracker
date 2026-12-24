@@ -348,7 +348,7 @@ final class RailwayTrialWorker {
             }
             return new NationalResult(new NationalRailway(national).infer(fixes,start,end,stop),national.sha256);
         });
-        if (row == null || !RailwayMileage.qualifies(row)) return false;
+        if (row == null || !(RailwayMileage.qualifies(row) || RailwayMileage.reassessAmbiguity(row))) return false;
         long started = SystemClock.elapsedRealtime();
         boolean committed = JourneyStore.applyRailwayDistance(app, id, row, stop);
         if (committed) write(output, id, row.getString("fingerprint"), row, source,

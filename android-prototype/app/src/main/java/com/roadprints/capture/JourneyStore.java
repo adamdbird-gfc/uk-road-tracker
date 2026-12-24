@@ -183,7 +183,12 @@ public final class JourneyStore {
             throw new java.util.concurrent.CancellationException();
         JSONObject journey = read(source);
         if (journey == null || !id.equals(journey.optString("journey_id"))
-                || !RailwayMileage.apply(journey, result)) return false;
+                || !(RailwayMileage.apply(journey, result) || RailwayMileage.withdrawAmbiguous(journey, result)))
+            return false;
+        if (RailwayMileage.reassessAmbiguity(result)) {
+            result.put("baseline_m", journey.getDouble("distance_meters"))
+                    .put("proposed_m", journey.getDouble("distance_meters"));
+        }
         String committedToken = writeRailwayDistance(context, source, journey, result.getString("archive_token"), stop);
         result.put("archive_token", committedToken);
         return true;
