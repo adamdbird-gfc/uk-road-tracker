@@ -245,7 +245,7 @@ jobs:
           check walkingLimit
           check railExplorer
           check historicalTrainMap
-          check nationalDisplay
+          check nationalDisplay # measure physical span
           echo 'Passed install and service achievement replay'
       - name: Stage owner draft and verify GitHub asset digest
         run: |

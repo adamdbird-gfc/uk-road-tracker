@@ -767,7 +767,22 @@ public class OwnerUpgradeTest {
                 .put("route_geometry",new JSONObject().put("type","LineString").put("coordinates",points));
         var display=new TimelineRailSections(ctx);
         var path=display.project(journey);
-        assertTrue(path.length()>800);
+        // Verify the physical span and alignment, independent of edge subdivision.
+        var data=java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(path));
+        double metres=0;
+        while (data.hasRemaining()) {
+            double lon=data.getInt()/1e6,lat=data.getInt()/1e6;
+            double lon2=data.getInt()/1e6,lat2=data.getInt()/1e6;
+            assertTrue(lon>=-4.327 && lon<=-4.311 && lat>55.872 && lat<55.884);
+            assertTrue(lon2>=-4.327 && lon2<=-4.311 && lat2>55.872 && lat2<55.884);
+            var a=RailwayProjection.fix(lon,lat,0,0);
+            var b=RailwayProjection.fix(lon2,lat2,0,0);
+            metres+=Math.hypot(a.x()-b.x(),a.y()-b.y());
+        }
+        var report=new android.os.Bundle();
+        report.putString("stream","National graph display metres="+metres+" edges="+data.position()/16);
+        runner.sendStatus(0,report);
+        assertTrue("Expected roughly 1.16 km, got "+metres+" m",metres>=1000 && metres<=1300);
         assertTrue(new RailGeometry.Layer(500).add(path));
         assertEquals(path,display.project(journey));
         assertFalse(journey.has("railway_distance"));
