@@ -237,7 +237,9 @@ public class TimelineRailExplorerTest {
         var file=JourneyStore.archiveFile(app,"boundary");
         var samples=new JSONArray();
         for (int i=0;i<5;i++) samples.put(new JSONArray().put(-3.0+i*.01).put(51.0)
-                .put(i==2?90:8).put(60000L*i).put(0).put("gps"));
+                .put(8).put(60000L*i).put(0).put("gps").put(0).put(i==2?61000:0));
+        // A poor-precision reading does not replace a good fix or create a barrier.
+        samples.put(new JSONArray().put(-3.0).put(51.0).put(90).put(30000L).put(0).put("gps"));
         var journey=new JSONObject().put("journey_id","boundary").put("mode","train")
                 .put("started_at","1970-01-01T00:00:00Z").put("ended_at","1970-01-01T00:04:00Z")
                 .put("raw_capture_samples",samples);

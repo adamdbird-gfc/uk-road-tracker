@@ -8,7 +8,7 @@ import org.json.JSONObject;
 
 /** Reuse saved route points without inventing timestamps or GPS accuracy. */
 final class TimelineRailSections {
-    static final String CACHE = "rail-display-v2-"+NetworkFirstRailway.SHA256+"-"+NationalRailwayCatalogue.VERSION;
+    static final String CACHE = "rail-display-v3-"+NetworkFirstRailway.SHA256+"-"+NationalRailwayCatalogue.VERSION;
     private final Context app;
     private NetworkFirstRailway catalogue;
 
@@ -17,7 +17,7 @@ final class TimelineRailSections {
     private NationalRailSections national;
     private boolean unavailable;
 
-    private String national(java.util.List<RailwayMatcher.Fix> fixes) throws Exception {
+    private String national(java.util.List<RailwayMatcher.Fix> fixes,NetworkFirstRailway regional) throws Exception {
         if (unavailable || fixes.size()<3) return "";
         if (national==null) {
             try { national=NationalRailwayCatalogue.displayGraph(app); }
@@ -27,7 +27,7 @@ final class TimelineRailSections {
                 throw error;
             }
         }
-        return national.project(fixes);
+        return national.project(fixes,regional);
     }
 
     static boolean missingEndpoint(JSONObject row) {
@@ -39,7 +39,7 @@ final class TimelineRailSections {
     JSONObject sections(CompactJourneyCache cache,File file,boolean recorded) throws Exception {
         try {
             return cache.get(file,f -> {
-                String path=recorded ? national(RailwayTrialWorker.displayFixes(f)) :
+                String path=recorded ? national(RailwayTrialWorker.displayFixes(f),null) :
                         project(JourneyStore.readRailSource(f));
                 return unavailable && path.isEmpty()?null:new JSONObject().put("track_e6",path);
             });
@@ -72,6 +72,18 @@ final class TimelineRailSections {
         if (catalogue == null) catalogue = NetworkFirstRailway.open(
                 app.getAssets().open("railway/network-first-r1.bin.gzip"), thread::isInterrupted);
         String regional=catalogue.timelineSections(fixes,thread::isInterrupted);
-        return regional.isEmpty()?national(fixes):regional;
+        if (regional.isEmpty()) return national(fixes,null);
+        if (!catalogue.extendsBeyondRegion(fixes)) return regional;
+        try {
+            String extra=national(fixes,catalogue);
+            if (extra.isEmpty()) return regional;
+            var decoder=java.util.Base64.getDecoder();
+            byte[] base=decoder.decode(regional), more=decoder.decode(extra);
+            if (base.length+more.length>RailGeometry.MAX_EDGES*16) return regional;
+            byte[] all=java.util.Arrays.copyOf(base,base.length+more.length);
+            System.arraycopy(more,0,all,base.length,more.length);
+            return java.util.Base64.getEncoder().encodeToString(all);
+        } catch (java.util.concurrent.CancellationException cancelled) { throw cancelled; }
+        catch (Exception missingNational) { return regional; }
     }
 }

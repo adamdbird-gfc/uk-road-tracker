@@ -610,8 +610,12 @@ final class RailwayTrialWorker {
         var evidence=read(file,Thread.currentThread()::isInterrupted);
         if (!eligible(evidence.mode) || !JourneyStore.archiveId(file).equals(evidence.id)) return List.of();
         var points=new ArrayList<RailwayMatcher.Fix>();
-        for (var fix:evidence.fixes)
+        for (var fix:evidence.fixes) {
+            // Poor precision is missing evidence, as in a tunnel. Stale or
+            // conflicting observations (zero accuracy) still break continuity.
+            if (fix.accuracy()>RailwayMatcher.RADIUS && fix.time()>=evidence.start && fix.time()<=evidence.end) continue;
             points.add(NetworkFirstRailway.usable(fix,evidence.start,evidence.end)?fix:null);
+        }
         return points;
     }
 

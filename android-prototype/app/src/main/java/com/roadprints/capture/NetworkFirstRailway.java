@@ -13,7 +13,7 @@ final class NetworkFirstRailway {
     static final String VERSION = "north-kent-passenger-r1";
     static final String SHA256 = "80f4486253e94658b7128411b9c52b29e07e7dddd04c4f8392ae8af6afc5d340";
     private static final int CELL = 128;
-    private static final double SEARCH = 124;
+    static final double SEARCH = 124;
     private static final int MAX_ASSET_BYTES = 225006;
     private static final String[] BRANCHES = {"Sidcup", "Bexleyheath", "Woolwich and Greenwich"};
     private static final RailwayMatcher.Fix GRAVESEND = RailwayProjection.fix(.366990, 51.441029, 0, 0);
@@ -227,6 +227,20 @@ final class NetworkFirstRailway {
         return new Outcome("inferred", "network_route_inferred", BRANCHES[winner], "",
                 selected.route.metres, selected.evidence.witnesses, endpoints, selected.route.pathId,
                 candidateMs, evidenceMs, hypotheses.length, geometry.encode());
+    }
+
+    boolean covers(RailwayMatcher.Fix point) {
+        for (int p:grid.getOrDefault(key(cell(point.x()),cell(point.y())),EMPTY))
+            if (edges[p].hit(point).residual()<=24) return true;
+        return false;
+    }
+
+    boolean extendsBeyondRegion(List<RailwayMatcher.Fix> fixes) {
+        int outside=0;
+        for (var fix:fixes) {
+            if (!grid.containsKey(key(cell(fix.x()),cell(fix.y()))) && ++outside>=3) return true;
+        }
+        return false;
     }
 
     // Untimed Timeline points are display evidence only. A triple must progress

@@ -100,7 +100,11 @@ final class NationalRailSections {
     }
 
     private record Step(int node,double cost,Step prev,int via) implements Comparable<Step> {
-        public int compareTo(Step other) { return Double.compare(cost,other.cost); }
+        public int compareTo(Step other) {
+            int order=Double.compare(cost,other.cost);
+            if (order==0) order=Integer.compare(node,other.node);
+            return order!=0?order:Integer.compare(via,other.via);
+        }
     }
 
     private int node(int p) {
@@ -111,7 +115,7 @@ final class NationalRailSections {
 
     // Seed both ends of each witnessed track, excluding the boundary edges
     // themselves from display. A switch or crossing is traversable only by node ID.
-    private Map<Integer,Step> search(Anchor a,double limit) {
+    private Map<Integer,Step> search(Anchor a,Anchor targetAnchor,double limit) {
         var queue=new PriorityQueue<Step>();
         for (var h:a.hits) {
             int p=(int)h.edge().id();
@@ -123,8 +127,11 @@ final class NationalRailSections {
             check();
             Step s=queue.remove();
             if (s.cost>limit) break;
+            // Straight-line distance is a lower bound on remaining rail travel.
+            if (s.cost+Math.hypot(x[s.node]*.01-targetAnchor.fix.x(),
+                    y[s.node]*.01-targetAnchor.fix.y())>limit+1) continue;
             if (seen.putIfAbsent(s.node,s)!=null) continue;
-            if (seen.size()>4096) return null;
+            if (seen.size()>24000) return null;
             int p=s.node;
             do {
                 int target=node(p^1);
@@ -139,6 +146,33 @@ final class NationalRailSections {
         return Math.hypot(a.fix.x()-b.fix.x(),a.fix.y()-b.fix.y());
     }
 
+    private boolean reversal(int a,int b) {
+        return (double)(x[a^1]-x[a])*(x[b^1]-x[b])+(double)(y[a^1]-y[a])*(y[b^1]-y[b])<0;
+    }
+
+    private boolean forward(Step s) {
+        for (;s.prev!=null && s.prev.prev!=null;s=s.prev)
+            if (reversal(s.prev.via,s.via)) return false;
+        return true;
+    }
+
+    private boolean through(Step s,Step t) {
+        // A train cannot reverse through a switch to manufacture a diversion.
+        if (s.prev!=null && t.prev!=null && reversal(s.via,t.via^1)) return false;
+        if (!forward(s) || !forward(t)) return false;
+        var visited=new HashSet<Integer>();
+        for (Step p=s;p!=null;p=p.prev) visited.add(p.node);
+        for (Step p=t.prev;p!=null;p=p.prev) if (!visited.add(p.node)) return false;
+        return true;
+    }
+
+    private boolean nearSegment(int p,int v) {
+        double dx=x[p^1]-x[p],dy=y[p^1]-y[p];
+        double u=x[v]-x[p],w=y[v]-y[p];
+        double t=Math.max(0,Math.min(1,(u*dx+w*dy)/(dx*dx+dy*dy)));
+        return Math.hypot(u-t*dx,w-t*dy)<=5000;
+    }
+
     private List<Integer> connect(Anchor a,Anchor b) {
         // Resolve ties consistently when the same observations are reversed.
         if (a.fix.x()>b.fix.x() || (a.fix.x()==b.fix.x() && a.fix.y()>b.fix.y())) {
@@ -149,39 +183,52 @@ final class NationalRailSections {
             return reverse;
         }
         double chord=distance(a,b);
-        if (chord<50 || chord>10000) return null;
+        if (chord<50 || chord>40000) return null;
         double limit=chord*1.32+60;
-        var from=search(a,limit);
-        var to=search(b,limit);
+        if (a.fix.time()>0 && b.fix.time()>0) {
+            // Generous physical upper bound for high-speed trains including fix uncertainty.
+            limit=Math.min(limit,Math.abs(a.fix.time()-b.fix.time())*.10+80);
+            if (chord>limit) return null;
+        }
+        var from=search(a,b,limit);
+        var to=search(b,a,limit);
         if (from==null || to==null) return null;
         Step best=null;
         double cost=limit;
         for (var s:from.values()) {
+            check();
             var t=to.get(s.node);
-            if (t!=null && t.prev==null && s.cost+t.cost<cost) {
+            if (t!=null && t.prev==null && (s.cost+t.cost<cost ||
+                    (best!=null && s.cost+t.cost==cost && s.node<best.node))) {
                 best=s;
                 cost=s.cost+t.cost;
             }
         }
-        if (best==null || best.prev==null) return null;
+        if (best==null || best.prev==null || !forward(best)) return null;
         var path=new ArrayList<Integer>();
         for (Step s=best;s.prev!=null;s=s.prev) path.add(s.via);
         Collections.reverse(path);
         // Reject a competing through route. A dead end reached from the
         // same neighbour in both searches is not an alternative.
         for (var s:from.values()) {
+            check();
             var t=to.get(s.node);
             if (t==null || s.cost+t.cost>limit || (s.prev!=null && t.prev!=null && s.prev.node==t.prev.node)) continue;
             if (s.cost+t.cost>cost+Math.max(100,chord*.15)) continue;
             boolean close=false;
             for (int p:path) {
-                if (Math.hypot(x[p]-x[s.node],y[p]-y[s.node])<=5000 ||
-                        Math.hypot(x[p^1]-x[s.node],y[p^1]-y[s.node])<=5000) {
+                if (nearSegment(p,s.node)) {
                     close=true;
                     break;
                 }
             }
-            if (!close && s.cost>60 && t.cost>60) return null;
+            // Boundary edges are excluded from display, but they still
+            // belong to the corridor when challenging an alternative.
+            if (!close) {
+                for (var hit:a.hits) if (nearSegment((int)hit.edge().id(),s.node)) close=true;
+                for (var hit:b.hits) if (nearSegment((int)hit.edge().id(),s.node)) close=true;
+            }
+            if (!close && s.cost>60 && t.cost>60 && through(s,t)) return null;
         }
         return path;
     }
@@ -200,7 +247,16 @@ final class NationalRailSections {
         return false;
     }
 
+    private boolean supported(List<Integer> path,RailwayMatcher.Fix fix,double radius) {
+        for (int p:path) if (edge(p).hit(fix).residual()<=radius) return true;
+        return false;
+    }
+
     String project(List<RailwayMatcher.Fix> points) {
+        return project(points,null);
+    }
+
+    String project(List<RailwayMatcher.Fix> points,NetworkFirstRailway regional) {
         if (points.size()<3 || points.size()>RailwayMatcher.MAX_FIXES) return "";
         boolean reverse=reversed(points);
         if (reverse) {
@@ -210,13 +266,65 @@ final class NationalRailSections {
         var accepted=new LinkedHashMap<Integer,Integer>();
         Anchor a=null,b=null;
         List<Integer> previous=null;
+        boolean previousShown=false;
+        var missed=new ArrayList<RailwayMatcher.Fix>();
+        List<Integer> tentative=null;
         for (var fix:points) {
             check();
             Anchor c=fix==null?null:anchor(fix);
+            // Preserve explicit barriers. Unmatched samples must still agree
+            // with the proposed corridor before we can cross them.
+            if (fix!=null && c==null && missed.size()<16) {
+                missed.add(fix);
+                continue;
+            }
             if (b!=null && c!=null && distance(b,c)<50) continue;
             var current=b==null || c==null?null:connect(b,c);
-            if (previous!=null && current!=null && distance(a,c)>Math.max(distance(a,b),distance(b,c))) {
-                for (int p:previous) accepted.putIfAbsent(p>>1,p);
+            if (!missed.isEmpty() && b!=null && c!=null) {
+                for (var sample:missed) {
+                    if (current==null || !supported(current,sample,NetworkFirstRailway.SEARCH)) {
+                        b=null;
+                        current=null;
+                        previous=null;
+                        break;
+                    }
+                }
+            }
+            missed.clear();
+            boolean forward=a!=null && b!=null && c!=null &&
+                    distance(a,c)>Math.max(distance(a,b),distance(b,c));
+            boolean shown=false;
+            if (forward && tentative!=null && current!=null) {
+                for (int p:tentative) accepted.putIfAbsent(p>>1,p);
+                for (int p:current) accepted.putIfAbsent(p>>1,p);
+                shown=true;
+            }
+            tentative=null;
+            // A switch can make a local snap unusable. Try a wider interval
+            // with the middle fix as a witness, without redrawing either leg.
+            if (forward && !shown && (previous==null || current==null)) {
+                var span=connect(a,c);
+                if (span!=null) {
+                    int split=0;
+                    double nearest=Double.MAX_VALUE;
+                    for (int i=0;i<span.size();i++) {
+                        double d=edge(span.get(i)).hit(b.fix).residual();
+                        if (d<nearest) { split=i; nearest=d; }
+                    }
+                    var missing=previousShown?span.subList(split,span.size()):span;
+                    if (nearest<=24) {
+                        for (int p:missing) accepted.putIfAbsent(p>>1,p);
+                        shown=true;
+                    } else if (current==null && nearest<=NetworkFirstRailway.SEARCH) {
+                        // A disconnected nearby snap is not a witness.
+                        // Require a further connected observation.
+                        tentative=missing;
+                    }
+                }
+            }
+            if (forward && previous!=null && current!=null) {
+                if (!previousShown) for (int p:previous) accepted.putIfAbsent(p>>1,p);
+                shown=true;
                 // Fill a boundary only when the middle observation lies on
                 // the actual edge connecting both searches.
                 int end=node(previous.get(previous.size()-1)^1);
@@ -232,12 +340,15 @@ final class NationalRailSections {
                 }
                 if (bridge!=-1) accepted.putIfAbsent(bridge>>1,bridge);
                 for (int p:current) accepted.putIfAbsent(p>>1,p);
-                if (accepted.size()>RailGeometry.MAX_EDGES) return "";
             }
+            if (accepted.size()>RailGeometry.MAX_EDGES) return "";
             a=b;
             b=c;
             previous=current;
+            previousShown=shown;
         }
+        if (regional!=null) accepted.values().removeIf(p->regional.covers(
+                new RailwayMatcher.Fix((x[p]+x[p^1])*.005,(y[p]+y[p^1])*.005,0,0)));
         var geometry=new RailGeometry(accepted.size());
         var ordered=new ArrayList<>(accepted.values());
         if (reverse) Collections.reverse(ordered);

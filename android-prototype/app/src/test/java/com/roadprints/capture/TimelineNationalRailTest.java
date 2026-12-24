@@ -64,4 +64,40 @@ public class TimelineNationalRailTest {
     @Test(expected=CancellationException.class) public void cancellationStopsIndexLoad() {
         new NationalRailSections(1,()->true).add(1,2,500000,5700000,500100,5700000);
     }
+
+    @Test public void longTunnelUsesTrackGeometryWithoutIntermediateFixes() {
+        var g=new NationalRailSections(18,()->false);
+        for (int i=0;i<18;i++) g.add(i,i+1,500000+1000*i,5700000,501000+1000*i,5700000);
+        g.index();
+        var points=List.of(fix(500),fix(14500),fix(17500));
+        var data=java.nio.ByteBuffer.wrap(Base64.getDecoder().decode(g.project(points)));
+        assertEquals(16*16,data.remaining());
+        long end=0;
+        while (data.hasRemaining()) {
+            long start=data.getLong();
+            if (end!=0) assertEquals(end,start);
+            end=data.getLong();
+        }
+        assertEquals("",g.project(List.of(fix(500),fix(17500))));
+    }
+
+    @Test public void noisySampleNeedsCorridorSupport() {
+        var g=graph(false,false);
+        var noisy=new RailwayMatcher.Fix(500250,5700070,0,0);
+        var far=new RailwayMatcher.Fix(500250,5700900,0,0);
+        assertEquals(160,Base64.getDecoder().decode(g.project(List.of(fix(50),noisy,fix(550),fix(1150)))).length);
+        assertEquals("",g.project(List.of(fix(50),far,fix(550),fix(1150))));
+    }
+
+    @Test public void impossibleRecordedSpeedDoesNotBridge() {
+        var g=graph(false,false);
+        assertEquals("",g.project(List.of(new RailwayMatcher.Fix(500050,5700000,8,1000),
+                new RailwayMatcher.Fix(500550,5700000,8,2000),new RailwayMatcher.Fix(501150,5700000,8,3000))));
+    }
+
+    @Test public void intermediateWitnessSelectsBetweenRealBranches() {
+        var g=graph(false,true);
+        assertEquals("",g.project(List.of(fix(50),fix(550),fix(1150))));
+        assertEquals(160,Base64.getDecoder().decode(g.project(List.of(fix(50),fix(250),fix(550),fix(1150)))).length);
+    }
 }
