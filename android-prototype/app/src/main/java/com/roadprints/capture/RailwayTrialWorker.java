@@ -606,6 +606,15 @@ final class RailwayTrialWorker {
         }
     }
 
+    static List<RailwayMatcher.Fix> displayFixes(File file) throws Exception {
+        var evidence=read(file,Thread.currentThread()::isInterrupted);
+        if (!eligible(evidence.mode) || !JourneyStore.archiveId(file).equals(evidence.id)) return List.of();
+        var points=new ArrayList<RailwayMatcher.Fix>();
+        for (var fix:evidence.fixes)
+            points.add(NetworkFirstRailway.usable(fix,evidence.start,evidence.end)?fix:null);
+        return points;
+    }
+
     private static Evidence read(File file,BooleanSupplier stop) throws Exception {
         if (file.length() > MAX_BYTES) throw new Limit("input_bytes_8388608",0,0);
         List<Raw> raw = new ArrayList<>();

@@ -8,16 +8,45 @@ import org.json.JSONObject;
 
 /** Reuse saved route points without inventing timestamps or GPS accuracy. */
 final class TimelineRailSections {
-    static final String CACHE = "rail-display-v1-"+NetworkFirstRailway.SHA256;
+    static final String CACHE = "rail-display-v2-"+NetworkFirstRailway.SHA256+"-"+NationalRailwayCatalogue.VERSION;
     private final Context app;
     private NetworkFirstRailway catalogue;
 
     TimelineRailSections(Context app) { this.app = app; }
 
-    JSONObject read(File file) throws Exception {
-        JSONObject journey = JourneyStore.readRailSource(file);
-        return new JSONObject().put("track_e6",project(journey));
+    private NationalRailSections national;
+    private boolean unavailable;
+
+    private String national(java.util.List<RailwayMatcher.Fix> fixes) throws Exception {
+        if (unavailable || fixes.size()<3) return "";
+        if (national==null) {
+            try { national=NationalRailwayCatalogue.displayGraph(app); }
+            catch (java.util.concurrent.CancellationException cancelled) { throw cancelled; }
+            catch (Exception error) {
+                unavailable=true;
+                throw error;
+            }
+        }
+        return national.project(fixes);
     }
+
+    static boolean missingEndpoint(JSONObject row) {
+        if (row==null) return false;
+        String reason=row.optString("reason");
+        return "missing_station_attachment".equals(reason) || "missing_endpoint_observation".equals(reason);
+    }
+
+    JSONObject sections(CompactJourneyCache cache,File file,boolean recorded) throws Exception {
+        try {
+            return cache.get(file,f -> {
+                String path=recorded ? national(RailwayTrialWorker.displayFixes(f)) :
+                        project(JourneyStore.readRailSource(f));
+                return unavailable && path.isEmpty()?null:new JSONObject().put("track_e6",path);
+            });
+        } catch (java.util.concurrent.CancellationException cancelled) { throw cancelled; }
+        catch (Exception unavailableSource) { return null; }
+    }
+
 
     String project(JSONObject journey) throws Exception {
         if (journey == null || !"train".equals(journey.optString("mode"))) return "";
@@ -42,6 +71,7 @@ final class TimelineRailSections {
         var thread = Thread.currentThread();
         if (catalogue == null) catalogue = NetworkFirstRailway.open(
                 app.getAssets().open("railway/network-first-r1.bin.gzip"), thread::isInterrupted);
-        return catalogue.timelineSections(fixes,thread::isInterrupted);
+        String regional=catalogue.timelineSections(fixes,thread::isInterrupted);
+        return regional.isEmpty()?national(fixes):regional;
     }
 }

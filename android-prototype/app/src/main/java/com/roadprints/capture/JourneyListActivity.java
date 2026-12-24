@@ -1123,8 +1123,19 @@ public class JourneyListActivity extends Activity {
             var layer = new RailGeometry.Layer(RailGeometry.MAX_EDGES);
             if (row != null && layer.add(row.optString("track_e6")))
                 return new JourneyPreview(null, layer.lines, "Inferred railway route");
-            if (layer.add(new TimelineRailSections(getApplicationContext()).project(journey)))
-                return new JourneyPreview(null, layer.lines, "Partial Timeline route · display only");
+            String id=journey.optString("journey_id");
+            JSONObject source=journey.optJSONObject("source");
+            String type=source==null?"":source.optString("type");
+            boolean recorded="android_activity_capture".equals(type);
+            if ("timeline_import".equals(type) || (recorded &&
+                    TimelineRailSections.missingEndpoint(RailwayTrialWorker.currentAssessment(this,id)))) {
+                try (var cache=new CompactJourneyCache(this,TimelineRailSections.CACHE)) {
+                    var sections=new TimelineRailSections(getApplicationContext())
+                            .sections(cache,JourneyStore.archiveFile(this,id),recorded);
+                    if (sections!=null && layer.add(sections.optString("track_e6")))
+                        return new JourneyPreview(null, layer.lines, "Partial rail route · display only");
+                }
+            }
         } catch (Exception invalid) { /* Keep the endpoint preview. */ }
         return null;
     }

@@ -64,8 +64,10 @@ final class RailCollection {
                 }
                 if (!shown) {
                     JSONObject source = summary.optJSONObject("source");
-                    if (source != null && "timeline_import".equals(source.optString("type"))) {
-                        JSONObject sections = projections.get(file, display::read);
+                    boolean recorded=source!=null && "android_activity_capture".equals(source.optString("type"));
+                    if ((source != null && "timeline_import".equals(source.optString("type")))
+                            || (recorded && TimelineRailSections.missingEndpoint(row))) {
+                        JSONObject sections = display.sections(projections,file,recorded);
                         if (sections != null && result.map.add(sections.optString("track_e6"))) result.partial++;
                     } else if (row == null) result.pending++;
                 }
