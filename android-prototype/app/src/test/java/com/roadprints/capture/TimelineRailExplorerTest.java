@@ -87,4 +87,48 @@ public class TimelineRailExplorerTest {
         journey.put("mode","walking");
         assertTrue(RailVisits.candidates(journey,catalog).isEmpty());
     }
+
+    @Test public void collectionHonoursFiltersAndRejectsChangedOrDeletedEvidence() throws Exception {
+        var app = RuntimeEnvironment.getApplication();
+        assertFalse(MapLayerPreferences.visible(app,MapLayerPreferences.Layer.RAIL));
+        String asset = "railway/network-first-r1.bin.gzip";
+        var network = NetworkFirstRailway.open(app.getAssets().open(asset),()->false);
+        var fixes = NetworkFirstRailwayTest.publicGeometryFixture(app.getAssets().open(asset));
+        JSONArray samples = new JSONArray();
+        for (var fix : fixes) {
+            var point = new RailGeometry(1);
+            point.append(new RailwayMatcher.Edge(1,1,2,fix.x(),fix.y(),fix.x()+1,fix.y(),1,"",true),true);
+            var data = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(point.encode()));
+            samples.put(new JSONArray().put(data.getInt()/1e6).put(data.getInt()/1e6)
+                    .put(8).put(fix.time()).put(0).put("gps"));
+        }
+        long start = 1_790_000_000_000L;
+        var journey = new JSONObject().put("mode","train").put("distance_meters",40000)
+                .put("started_at",java.time.Instant.ofEpochMilli(start).toString())
+                .put("ended_at",java.time.Instant.ofEpochMilli(start+3600000).toString())
+                .put("raw_capture_samples",samples);
+        var dir = new java.io.File(app.getFilesDir(),"railway-comparisons");
+        dir.mkdirs();
+        try (var graph = RegionalRailwayCatalogue.open(app,app.getFilesDir(),()->false)) {
+            for (String id : new String[]{"first","repeat"}) {
+                var file = JourneyStore.archiveFile(app,id);
+                java.nio.file.Files.writeString(file.toPath(),journey.put("journey_id",id).toString());
+                var receipt = RailwayTrialWorker.assess(file,dir,id,
+                        ()->new RailwayMatcher(graph,()->false),()->false,(points,a,b)->network);
+                assertTrue(RailwayMileage.qualifies(receipt));
+                assertNotNull(RailwayTrialWorker.currentRoute(app,id));
+            }
+            var result = RailCollection.load(app);
+            assertEquals(2,result.mapped);
+            assertEquals(1,result.map.lines.size());
+            assertEquals(0,result.events);
+            assertEquals(78456,result.travelled,300);
+            assertEquals(0,RailCollection.load(app,new JourneyFilters(1,"all",JourneyDateFilter.all())).mapped);
+            var first = JourneyStore.archiveFile(app,"first");
+            java.nio.file.Files.writeString(first.toPath(),journey.put("mode","walking").toString());
+            assertNull(RailwayTrialWorker.currentRoute(app,"first"));
+            java.nio.file.Files.delete(JourneyStore.archiveFile(app,"repeat").toPath());
+            assertEquals(0,RailCollection.load(app).mapped);
+        }
+    }
 }

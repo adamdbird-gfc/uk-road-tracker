@@ -400,6 +400,21 @@ public class RoutePreviewView extends View {
         invalidate();
     }
 
+    private final Paint railPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private List<JSONArray> railSections = Collections.emptyList();
+
+    void setRailSections(List<JSONArray> lines) {
+        if (railSections == lines) return;
+        renderGeometry.invalidateLayer(railSections);
+        railSections = lines;
+        railPaint.setColor(MapLayerPreferences.Layer.RAIL.color);
+        railPaint.setStyle(Paint.Style.STROKE);
+        railPaint.setStrokeWidth(dp(4));
+        railPaint.setStrokeCap(Paint.Cap.ROUND);
+        railPaint.setStrokeJoin(Paint.Join.ROUND);
+        invalidate();
+    }
+
     public void setFerrySegments(List<JSONArray> routes) {
         renderGeometry.invalidateLayer(ferrySegments);
         ferrySegments.clear();
@@ -868,12 +883,13 @@ public class RoutePreviewView extends View {
                     drawEndpoint(canvas, endRoute, endRoute.length() - 1,
                             Color.rgb(190, 55, 55), "E");
             }
-        } else if (discoveryReplay == null) {
+        } else if (discoveryReplay == null && railSections.isEmpty()) {
             if (showEmptyMessage) { if (!overviewLoading && ncnOverlay==null && mapLocation==null) drawEmptyMessage(canvas); }
             else drawMessage(canvas, "Not enough GPS points for a route preview");
         }
 
         if (roadsLayer >= 0) canvas.restoreToCount(roadsLayer);
+        if (!railSections.isEmpty() && discoveryReplay == null) drawRoadLayer(canvas, railSections, railPaint);
         long roadsFinished=android.os.SystemClock.elapsedRealtime();
         drawNcn(canvas);
         long ncnFinished=android.os.SystemClock.elapsedRealtime();

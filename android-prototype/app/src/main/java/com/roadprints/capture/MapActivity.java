@@ -325,6 +325,7 @@ public class MapActivity extends Activity {
     protected void onPause() {
         RailwayTrialWorker.pause();
         active = false;
+        clearRailLayer();
         // Screen transitions must not leave a costly cumulative scan running
         // behind Progress/Journeys, nor occupy the single Map lane on return.
         // Completed per-journey contributions are transactionally cached.
@@ -468,6 +469,7 @@ public class MapActivity extends Activity {
         String selected=CollectionAccessStore.selected(this);
         boolean townMap=getIntent().hasExtra("settlement_code");
         if(townMap)return;
+        refreshRailLayer();
         loadMileposts();
         refreshVenuePins(selected);
         NcnMapOverlay.apply(this,mapView);
@@ -476,6 +478,55 @@ public class MapActivity extends Activity {
             if(CollectionAccessStore.SERVICES.equals(CollectionAccessStore.selected(this)))
                 showServiceStationCard(venue,displayedVenueVisits.contains(venue.optString("id")));
             else if(CollectionAccessStore.known(CollectionAccessStore.selected(this)))showPubCard(venue);
+        });
+    }
+
+    private java.util.concurrent.Future<?> railLoad;
+    private int railGeneration;
+    private String railKey;
+    private RoutePreviewView railTarget;
+
+    private void clearRailLayer() {
+        railGeneration++;
+        if (railLoad != null) railLoad.cancel(true);
+        if (railTarget != null) railTarget.setRailSections(java.util.Collections.emptyList());
+        railTarget = null;
+        railLoad = null;
+        railKey = null;
+    }
+
+    private void refreshRailLayer() {
+        JourneyFilters filter = displayedFilters;
+        if (!active || !mapReady || mapView == null || getIntent().hasExtra("settlement_code")
+                || !MapLayerPreferences.visible(this, MapLayerPreferences.Layer.RAIL)
+                || filter.mode != 0 && !"train".equals(JourneyFilters.FILTER_VALUES[filter.mode])) {
+            clearRailLayer();
+            return;
+        }
+        String key = filterKey(filter)+"|"+JourneyStore.dataRevision(this);
+        if (mapView == railTarget && key.equals(railKey)) return;
+        clearRailLayer();
+        railTarget = mapView;
+        railKey = key;
+        int generation = railGeneration;
+        Context app = getApplicationContext();
+        railLoad = recapIo.submit(() -> {
+            try {
+                RailCollection rail = RailCollection.load(app,filter);
+                mainHandler.post(() -> {
+                    if (!active || generation != railGeneration || mapView != railTarget) return;
+                    railTarget.setRailSections(rail.map.lines);
+                    if (rail.map.limited) android.widget.Toast.makeText(this,
+                            "Rail layer limited to 30,000 sections. Narrow the date filter to see more.",
+                            android.widget.Toast.LENGTH_LONG).show();
+                });
+            } catch (Exception error) {
+                mainHandler.post(() -> {
+                    if (!active || generation != railGeneration) return;
+                    railKey = null;
+                    android.widget.Toast.makeText(this,"Rail layer unavailable",android.widget.Toast.LENGTH_SHORT).show();
+                });
+            }
         });
     }
 
@@ -720,6 +771,7 @@ public class MapActivity extends Activity {
 
     private void setMapReady(boolean ready) {
         mapReady=ready;
+        refreshRailLayer();
         updateMapStatus();
         updateMapControls();
         if(recapCard!=null)recapCard.setVisibility(View.VISIBLE);

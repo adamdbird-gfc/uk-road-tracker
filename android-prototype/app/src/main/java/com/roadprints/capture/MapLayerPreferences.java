@@ -6,6 +6,7 @@ final class MapLayerPreferences {
     static final String PREFS="roadprints_map_layers_v1";
     enum Layer {
         TRAVEL("Recorded travel",0xFF000000,"Matched travel traces, including roads and paths."),
+        RAIL("Rail journeys",0xFF7439B5,"Inferred railway tracks. Point-to-point journeys are excluded."),
         MOTORWAYS("Motorway coverage",0xFF005EB8,"Motorway sections you have covered."),
         A_ROADS("A-road coverage",0xFF25834A,"A-road sections you have covered."),
         REMAINING("Remaining major-road sections",0xFFD93A3A,"Motorway and A-road sections remaining in the reference coverage layer."),
@@ -17,6 +18,6 @@ final class MapLayerPreferences {
         return CollectionAccessStore.NCN.equals(CollectionAccessStore.selected(c))
                 && MilepostCatalogue.READY;
     }
-    static boolean visible(Context c,Layer layer){return c.getSharedPreferences(PREFS,0).getBoolean(layer.name(),true);}
+    static boolean visible(Context c,Layer layer){return c.getSharedPreferences(PREFS,0).getBoolean(layer.name(),layer!=Layer.RAIL);}
     static void set(Context c,Layer layer,boolean visible){c.getSharedPreferences(PREFS,0).edit().putBoolean(layer.name(),visible).apply();}
 }

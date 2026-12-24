@@ -538,7 +538,9 @@ final class RailwayTrialWorker {
     static JSONObject currentRoute(Context context, String id) {
         try {
             File source = JourneyStore.archiveFile(context, id);
-            JSONObject row = previous(resultFile(results(context), id));
+            AtomicFile receipt = resultFile(results(context), id);
+            if (!receipt.getBaseFile().isFile()) return null;
+            JSONObject row = previous(receipt);
             if (row != null && id.equals(row.optString("journey_id"))
                     && row.optString("fingerprint").startsWith(KEY + ":")
                     && RailwayMileage.qualifies(row) && source.isFile()
