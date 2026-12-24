@@ -53,7 +53,85 @@ public class CollectionsActivity extends Activity {
         body.removeAllViews();
         summary.setText("Choose the collections you want to explore. Beta access is free.");
         addNcnCollection();
+        addRailCollection();
         for(VenueCollection.Definition collection:VenueCollection.all())addCollection(collection.id,collection.description,collection.siteStop?R.drawable.ic_roadprints_fuel:R.drawable.ic_nav_collections);
+    }
+
+    private java.util.concurrent.FutureTask<RailCollection> railTask;
+
+    @Override protected void onDestroy() {
+        if (railTask != null) railTask.cancel(true);
+        super.onDestroy();
+    }
+
+    private void addRailCollection() {
+        LinearLayout card = panel();
+        collectionHeading(card,"Rail Explorer",R.drawable.ic_nav_collections);
+        TextView status = text("Explore inferred railway routes and stations you’ve confirmed in journey details.",14,MUTED,false);
+        status.setPadding(0,dp(10),0,dp(14));
+        card.addView(status);
+        addAction(card,"Explore rail journeys",() -> {
+            if (railTask != null && !railTask.isDone()) return;
+            status.setText("Reading saved train journeys…");
+            railTask = new java.util.concurrent.FutureTask<>(() -> RailCollection.load(getApplicationContext())) {
+                @Override protected void done() {
+                    runOnUiThread(() -> {
+                        if (isCancelled() || isFinishing() || isDestroyed() || !card.isAttachedToWindow()) return;
+                        RailCollection result;
+                        try { result = get(); }
+                        catch (Exception failed) {
+                            status.setText("Rail journeys couldn’t be loaded. Tap to retry.");
+                            return;
+                        }
+                        status.setText(result.mapped+" mapped journeys · "+result.stations.size()+" stations");
+                        if (!hasWindowFocus()) return;
+                        showRailCollection(result);
+                    });
+                }
+            };
+            new Thread(railTask,"rail-collection").start();
+        });
+        body.addView(card);
+    }
+
+    private void showRailCollection(RailCollection result) {
+        android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setBackgroundColor(NAVY);
+        content.setPadding(dp(16),dp(16),dp(16),dp(12));
+        content.addView(text("Rail Explorer",25,Color.WHITE,true));
+        TextView total = text(DistanceUnits.format(this,result.travelled)+" travelled · "+result.mapped
+                +" mapped train journeys",15,TEAL,true);
+        total.setPadding(0,dp(8),0,dp(8));
+        content.addView(total);
+        if (!result.map.lines.isEmpty()) {
+            RoutePreviewView map = new RoutePreviewView(this,result.map.lines,true);
+            map.setContentDescription("Inferred railway routes. Pinch to zoom and drag to explore.");
+            content.addView(map,new LinearLayout.LayoutParams(-1,0,3));
+        } else content.addView(text("No inferred tracks yet. Point-to-point previews are excluded.",14,MUTED,false));
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout details = new LinearLayout(this);
+        details.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(details);
+        content.addView(scroll,new LinearLayout.LayoutParams(-1,0,2));
+        details.addView(text("Distance includes repeat journeys."+(result.map.limited
+                ? " Map limited to 60,000 track sections." : ""),13,MUTED,false));
+        TextView heading = text(result.stations.size()+" unique stations · "+result.events+" confirmed events",17,Color.WHITE,true);
+        heading.setPadding(0,dp(14),0,dp(8));
+        details.addView(heading);
+        if (result.stations.isEmpty()) details.addView(text("Open a train journey to confirm where you boarded or got off. Passing through does not count.",14,MUTED,false));
+        else {
+            int count = result.stations.size();
+            details.addView(text(count>=50 ? "50 stations reached" : count>=25 ? "25 stations reached · Next 50"
+                    : count>=10 ? "10 stations reached · Next 25" : count+" of 10 stations towards your first milestone",14,GOLD,true));
+            StringBuilder names = new StringBuilder();
+            result.stations.forEach((code,name) -> names.append("\n").append(name).append(" (").append(code).append(")"));
+            details.addView(text(names.toString(),15,Color.WHITE,false));
+        }
+        addAction(content,"Back to collections",dialog::dismiss);
+        dialog.setContentView(content);
+        dialog.show();
     }
 
     private TextView ncnStatus;

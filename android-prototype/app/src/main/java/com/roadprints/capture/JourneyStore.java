@@ -184,7 +184,8 @@ public final class JourneyStore {
         JSONObject journey = read(source);
         if (journey == null || !id.equals(journey.optString("journey_id"))
                 || !RailwayMileage.apply(journey, result)) return false;
-        writeRailwayDistance(context, source, journey, result.getString("archive_token"), stop);
+        String committedToken = writeRailwayDistance(context, source, journey, result.getString("archive_token"), stop);
+        result.put("archive_token", committedToken);
         return true;
     }
 
@@ -197,7 +198,7 @@ public final class JourneyStore {
         return true;
     }
 
-    private static void writeRailwayDistance(Context context, File source, JSONObject journey,
+    private static String writeRailwayDistance(Context context, File source, JSONObject journey,
                                              String token, java.util.function.BooleanSupplier stop) throws Exception {
         if (stop.getAsBoolean()) throw new java.util.concurrent.CancellationException();
         recoverRailwayWrite(context);
@@ -220,6 +221,7 @@ public final class JourneyStore {
                         throw new IOException("Could not prepare railway distance update");
                     replaceArchiveFile(temporary, source, source.lastModified());
                     completeRailwayWrite(context, preferences, id);
+                    return fileToken(source);
                 } catch (IOException failure) {
                     railwayWriteRecovered = false;
                     throw failure;
@@ -868,6 +870,7 @@ public final class JourneyStore {
             mapInputs.edit().remove(journeyId).apply();
             JourneyReconciliation.forget(context, journeyId);
             RailwayTrialWorker.deleteResult(context, journeyId);
+            RailVisits.forget(context, journeyId);
             ServiceStationStore.forgetJourney(context,journeyId);
             VenueVisitStore.forgetJourney(context,journeyId);
             PlaceAnchorStore.forget(context,journeyId);
@@ -933,6 +936,7 @@ public final class JourneyStore {
             throw new IllegalStateException("Could not clear legacy journey data");
         JourneyReconciliation.forget(context, null);
         RailwayTrialWorker.clearResults(context);
+        RailVisits.store(context).edit().clear().apply();
         ServiceStationStore.clearOnDeleteAll(context);
         PlaceAnchorStore.clear(context);
         ReturnRecapStore.clear(context);

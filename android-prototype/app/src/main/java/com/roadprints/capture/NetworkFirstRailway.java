@@ -21,7 +21,14 @@ final class NetworkFirstRailway {
 
     record Outcome(String confidence, String reason, String branch, String alternatives,
                    double metres, int witnesses, String endpoints, String pathId,
-                   long candidateMs, long evidenceMs, int paths) {}
+                   long candidateMs, long evidenceMs, int paths, String geometry) {
+        Outcome(String confidence, String reason, String branch, String alternatives,
+                double metres, int witnesses, String endpoints, String pathId,
+                long candidateMs, long evidenceMs, int paths) {
+            this(confidence, reason, branch, alternatives, metres, witnesses, endpoints, pathId,
+                    candidateMs, evidenceMs, paths, "");
+        }
+    }
     private record Stop(long id, double x, double y) {}
     private record Route(int branch, boolean qualified, int start, int end, short[] order,
                          double[] offset, double metres, String pathId) {}
@@ -209,9 +216,15 @@ final class NetworkFirstRailway {
         Score selected = reverse ? null : qualified[winner];
         if (selected == null) return new Outcome("partial", "network_catalogue_held", BRANCHES[winner], "",
                 0, plausible[winner].evidence.witnesses, endpoints, "", candidateMs, evidenceMs, hypotheses.length);
+        Route route = selected.route;
+        var ordered = new RailwayMatcher.Edge[route.offset.length];
+        for (int i = 0; i < route.order.length; i++)
+            if (route.order[i] >= 0) ordered[route.order[i]] = edges[i];
+        RailGeometry geometry = new RailGeometry(ordered.length);
+        for (var edge : ordered) geometry.append(edge, true);
         return new Outcome("inferred", "network_route_inferred", BRANCHES[winner], "",
                 selected.route.metres, selected.evidence.witnesses, endpoints, selected.route.pathId,
-                candidateMs, evidenceMs, hypotheses.length);
+                candidateMs, evidenceMs, hypotheses.length, geometry.encode());
     }
 
     private static long elapsed(long start) { return (System.nanoTime()-start)/1_000_000; }

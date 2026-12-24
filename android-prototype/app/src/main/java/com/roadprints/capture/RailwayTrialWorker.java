@@ -351,6 +351,8 @@ final class RailwayTrialWorker {
         if (row == null || !RailwayMileage.qualifies(row)) return false;
         long started = SystemClock.elapsedRealtime();
         boolean committed = JourneyStore.applyRailwayDistance(app, id, row, stop);
+        if (committed) write(output, id, row.getString("fingerprint"), row, source,
+                row.getString("archive_token"), stop);
         if (committed) PerformanceDiagnostics.timing("railway_archive_commit",
                 SystemClock.elapsedRealtime() - started, "revision=" + JourneyStore.dataRevision(app));
         return committed;
@@ -396,6 +398,9 @@ final class RailwayTrialWorker {
         String token = JourneyStore.fileToken(source);
         AtomicFile result = resultFile(output, id);
         JSONObject previous = previous(result);
+        // Recompute pre-map inferred receipts once, without changing mileage fingerprints.
+        if (previous != null && RailwayMileage.qualifies(previous) && !previous.has("track_e6"))
+            previous = null;
         if (previous != null && token.equals(previous.optString("archive_token"))
                 && previous.optString("fingerprint").startsWith(KEY + ":")) {
             return token.equals(JourneyStore.fileToken(source)) ? previous : null;
@@ -512,7 +517,7 @@ final class RailwayTrialWorker {
                     .put("candidate_ms", inference.candidateMs())
                     .put("network_evidence_ms", inference.evidenceMs());
             if ("inferred".equals(inference.confidence())) {
-                row.put("inferred_m", inference.metres())
+                row.put("track_e6", inference.geometry()).put("inferred_m", inference.metres())
                         .put("network_path_sha256", inference.pathId())
                         .put("distance_provenance", "inferred_physical_rail_path");
             }
@@ -528,6 +533,18 @@ final class RailwayTrialWorker {
                 + matchCpuMs + " fixes=" + evidence.fixes.size()
                 + " confidence=" + match.confidence());
         write(output, id, fingerprint, row, source, token, stop);
+    }
+
+    static JSONObject currentRoute(Context context, String id) {
+        try {
+            File source = JourneyStore.archiveFile(context, id);
+            JSONObject row = previous(resultFile(results(context), id));
+            if (row != null && id.equals(row.optString("journey_id"))
+                    && row.optString("fingerprint").startsWith(KEY + ":")
+                    && RailwayMileage.qualifies(row) && source.isFile()
+                    && JourneyStore.fileToken(source).equals(row.optString("archive_token"))) return row;
+        } catch (Exception unavailable) { /* Fall back to endpoints. */ }
+        return null;
     }
 
     private static JSONObject previous(AtomicFile file) {

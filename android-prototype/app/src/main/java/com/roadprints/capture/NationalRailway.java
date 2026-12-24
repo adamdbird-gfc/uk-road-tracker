@@ -306,6 +306,7 @@ final class NationalRailway {
     private static NetworkFirstRailway.Outcome result(String confidence,String reason,Path path,int witnesses,
                                                        long started,long candidateMs,int paths) throws Exception {
         String endpoints = "", digest = "", refs = "";
+        RailGeometry geometry = new RailGeometry(path == null ? 0 : path.tracks().size());
         double metres = 0;
         if (path != null) {
             var hash = MessageDigest.getInstance("SHA-256");
@@ -313,6 +314,7 @@ final class NationalRailway {
             long node = path.from().node();
             for (var track : path.tracks()) {
                 var edge = track.edge();
+                geometry.append(edge, node == edge.a());
                 hash.update((edge.id()+":"+node+",").getBytes(StandardCharsets.US_ASCII));
                 if (!edge.ref().isEmpty()) lines.add(edge.ref());
                 node = node==edge.a() ? edge.b() : edge.a();
@@ -323,7 +325,7 @@ final class NationalRailway {
             metres = path.metres();
         }
         return new NetworkFirstRailway.Outcome(confidence,reason,refs,"",metres,witnesses,endpoints,digest,
-                candidateMs,Math.max(0,elapsed(started)-candidateMs),paths);
+                candidateMs,Math.max(0,elapsed(started)-candidateMs),paths,geometry.encode());
     }
 
     private static long elapsed(long start) { return (System.nanoTime()-start)/1_000_000; }
