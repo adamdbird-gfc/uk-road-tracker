@@ -3,6 +3,10 @@ import unittest
 from matched_path_evidence import build_matched_path_evidence, public_way_reference, source_geometry_digest, geometry_digest
 
 
+def topology_tags(nodes, **tags):
+    return {**tags, "_roadprints_topology_v2": {"nodes": nodes, "passable": [True] * len(nodes)}}
+
+
 class MatchedPathEvidenceTests(unittest.TestCase):
     def feature(self, identity='42', coords=None, source='osm_region_a'):
         coords = coords or [[0,51],[.001,51],[.002,51]]
@@ -52,9 +56,9 @@ class MatchedPathEvidenceTests(unittest.TestCase):
         import database
         connection=MagicMock();connection.__enter__.return_value=connection
         cursor=connection.cursor.return_value.__enter__.return_value
-        cursor.fetchall.return_value=[('osm_geofabrik_trial','latest','42','path',{'name':'Trial path','foot':'yes'},
+        cursor.fetchall.return_value=[('osm_geofabrik_trial','latest','42','path',topology_tags([1, 2, 3], name='Trial path', foot='yes'),
                                       json.dumps({'type':'LineString','coordinates':[[0,51],[.001,51],[.002,51]]})),
-                                      ('osm_geofabrik_trial','latest','unused','path',{},json.dumps({'type':'LineString','coordinates':[[.01,51],[.02,51]]}))]
+                                      ('osm_geofabrik_trial','latest','unused','path',topology_tags([4, 5]),json.dumps({'type':'LineString','coordinates':[[.01,51],[.02,51]]}))]
         with patch.object(database,'DATABASE_URL','trial'), patch.dict(database.database_state,status='ready'), \
                 patch.object(database.psycopg,'connect',return_value=connection), \
                 patch.object(database,'public_way_reference',wraps=database.public_way_reference) as references:
@@ -92,8 +96,8 @@ class MatchedPathEvidenceTests(unittest.TestCase):
         connection=MagicMock();connection.__enter__.return_value=connection
         cursor=connection.cursor.return_value.__enter__.return_value
         cursor.fetchall.return_value=[
-            ('osm_trial','latest','main','footway',{},json.dumps({'type':'LineString','coordinates':main})),
-            ('osm_trial','latest','ncn-spur','footway',{'ncn_ref':'42'},json.dumps({'type':'LineString','coordinates':spur}))]
+            ('osm_trial','latest','main','footway',topology_tags([1, 2, 3]),json.dumps({'type':'LineString','coordinates':main})),
+            ('osm_trial','latest','ncn-spur','footway',topology_tags([2, 4], ncn_ref='42'),json.dumps({'type':'LineString','coordinates':spur}))]
         for trace,accuracies,expected in [(drift,[3,10,25,25,25,10,3],False),(visit,[1]*5,True)]:
             with self.subTest(genuine_visit=expected), patch.object(database,'DATABASE_URL','trial'), \
                     patch.dict(database.database_state,status='ready'), \
