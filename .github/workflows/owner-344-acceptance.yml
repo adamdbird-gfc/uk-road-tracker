@@ -31,10 +31,10 @@ jobs:
       - name: Verify tested revision, workflow and reserved release
         run: |
           set -euo pipefail
-          tested=a3e7f826a63c53eee7b17cdace3846a63c39f7ff
+          tested=6981bdcb179aadb558ccc3eaee41a462de962533
           git merge-base --is-ancestor "$tested" HEAD
           git diff --exit-code "$tested" HEAD -- . ':!android-prototype/app/src/androidTest/java/com/roadprints/capture/OwnerUpgradeTest.java' ':!android-prototype/app/build.gradle.kts' ':!.github/workflows/owner-344-acceptance.yml'
-          gh api "repos/$GH_REPO/actions/runs/51585960346" | jq -e --arg sha "$tested" '.head_sha==$sha and .conclusion=="success"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/51590012278" | jq -e --arg sha "$tested" '.head_sha==$sha' >/dev/null
           gh api "repos/$GH_REPO/releases?per_page=100" | jq -e --arg tag "$TAG" 'all(.[]; .tag_name != $tag)' >/dev/null
           if git rev-parse -q --verify "refs/tags/$TAG"; then exit 1; fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -100,6 +100,15 @@ jobs:
           echo "allprojects { tasks.withType(Test).configureEach { maxHeapSize = '3g' } }" > "$RUNNER_TEMP/map-test-heap.gradle"
           gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" -p android-prototype :app:testDebugUnitTest --tests '*TimelineRailExplorerTest' --tests '*NationalRailwayTest' --tests '*NetworkFirstRailwayTest' --tests '*RailwayMileageTest' --tests '*ARoadProgressCalculatorTest' --tests '*Venue*Test' --tests '*DrivingJourneyPreparationTest' --tests '*RoadShapeTest' --tests '*MatchingCoordinator*Test' --tests '*MatchFailure*Test' --tests '*IntermediateVisit*' --tests '*ServiceStation*' --tests '*Walking*' --tests '*CaptureMovement*' --tests '*VehicleDeparture*'
           python3 -c 'import glob,xml.etree.ElementTree as E; n=sum(int(E.parse(f).getroot().get("tests"))-int(E.parse(f).getroot().get("skipped","0")) for f in glob.glob("android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml")); print("Passed",n); assert n>0'
+      - name: Require successful focused validation before signing
+        run: |
+          set -euo pipefail
+          for i in {1..60}; do
+            state=$(gh api "repos/$GH_REPO/actions/runs/51590012278" --jq '.status')
+            if [ "$state" = completed ]; then break; fi
+            sleep 12
+          done
+          gh api "repos/$GH_REPO/actions/runs/51590012278" | jq -e --arg sha "6981bdcb179aadb558ccc3eaee41a462de962533" '.head_sha==$sha and .conclusion=="success"' >/dev/null
       - name: Build and verify same-signer integrated APK
         id: package
         env:

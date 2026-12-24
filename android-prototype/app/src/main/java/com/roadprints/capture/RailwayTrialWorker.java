@@ -350,9 +350,10 @@ final class RailwayTrialWorker {
         });
         if (row == null || !(RailwayMileage.qualifies(row) || RailwayMileage.reassessAmbiguity(row))) return false;
         long started = SystemClock.elapsedRealtime();
-        boolean committed = JourneyStore.applyRailwayDistance(app, id, row, stop);
-        if (committed) write(output, id, row.getString("fingerprint"), row, source,
-                row.getString("archive_token"), stop);
+        JSONObject saved = JourneyStore.commitRailwayDistance(app, id, row, stop);
+        boolean committed = saved != null;
+        if (committed) write(output, id, saved.getString("fingerprint"), saved, source,
+                saved.getString("archive_token"), stop);
         if (committed) PerformanceDiagnostics.timing("railway_archive_commit",
                 SystemClock.elapsedRealtime() - started, "revision=" + JourneyStore.dataRevision(app));
         return committed;

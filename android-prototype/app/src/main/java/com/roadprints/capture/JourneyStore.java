@@ -178,20 +178,30 @@ public final class JourneyStore {
 
     static boolean applyRailwayDistance(Context context, String id, JSONObject result,
                                                         java.util.function.BooleanSupplier stop) throws Exception {
+        return commitRailwayDistance(context, id, result, stop) != null;
+    }
+
+    /** Keep the input bound to its original archive token, even after a successful write. */
+    static JSONObject commitRailwayDistance(Context context, String id, JSONObject result,
+                                              java.util.function.BooleanSupplier stop) throws Exception {
         File source = archiveFile(context, id);
         if (!source.isFile() || !fileToken(source).equals(result.optString("archive_token")))
             throw new java.util.concurrent.CancellationException();
         JSONObject journey = read(source);
         if (journey == null || !id.equals(journey.optString("journey_id"))
                 || !(RailwayMileage.apply(journey, result) || RailwayMileage.withdrawAmbiguous(journey, result)))
-            return false;
+            return null;
+        JSONObject committed = new JSONObject();
+        for (java.util.Iterator<String> it = result.keys(); it.hasNext();) {
+            String key = it.next();
+            committed.put(key, result.get(key));
+        }
         if (RailwayMileage.reassessAmbiguity(result)) {
-            result.put("baseline_m", journey.getDouble("distance_meters"))
+            committed.put("baseline_m", journey.getDouble("distance_meters"))
                     .put("proposed_m", journey.getDouble("distance_meters"));
         }
         String committedToken = writeRailwayDistance(context, source, journey, result.getString("archive_token"), stop);
-        result.put("archive_token", committedToken);
-        return true;
+        return committed.put("archive_token", committedToken);
     }
 
     static boolean restoreRailwayDistance(Context context, String id) throws Exception {
