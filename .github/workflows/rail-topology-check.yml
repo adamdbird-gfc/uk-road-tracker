@@ -1,0 +1,41 @@
+name: Inspect pinned railway topology (no build)
+on:
+  push:
+    branches: [feat/rail-timeline-evidence-301]
+    paths: ['.github/workflows/rail-topology-check.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check public reference and export track topology for offline regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download roadprints-0.25.268-314 --pattern Roadprints-0.25.268-314.apk --output reference.apk
+          echo "e91f83346adfe0f37e78c4cdc4af7f9e8b0d9886467446dbbe965e153612e4a0  reference.apk" | sha256sum -c -
+          python - <<'PY'
+          import zipfile, gzip, sqlite3, hashlib, json, struct
+          archive = zipfile.ZipFile('reference.apk')
+          manifest = json.loads(archive.read('assets/railway/national.json'))
+          data = gzip.decompress(archive.read('assets/railway/national.sqlite.gzip'))
+          assert hashlib.sha256(data).hexdigest() == manifest['sha256']
+          open('graph.db','wb').write(data)
+          db = sqlite3.connect('file:graph.db?mode=ro',uri=True)
+          print(db.execute('SELECT sql FROM sqlite_master').fetchall())
+          print(db.execute('SELECT count(*),max(id),max(metres) FROM edge').fetchone())
+          with open('tracks.bin','wb') as out:
+              for row in db.execute('SELECT id,a,b,ax,ay,bx,by,metres FROM edge ORDER BY id'):
+                  out.write(struct.pack('>qqqddddd',*row))
+          open('NOTICE.txt','w').write('Railway topology © OpenStreetMap contributors, ODbL 1.0 https://www.openstreetmap.org/copyright\n'+manifest['sha256'])
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-rail-topology
+          path: |
+            tracks.bin
+            NOTICE.txt
+          retention-days: 1
