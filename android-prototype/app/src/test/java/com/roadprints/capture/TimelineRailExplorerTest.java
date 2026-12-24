@@ -112,7 +112,7 @@ public class TimelineRailExplorerTest {
         try (var graph = RegionalRailwayCatalogue.open(app,app.getFilesDir(),()->false)) {
             for (String id : new String[]{"first","repeat"}) {
                 var file = JourneyStore.archiveFile(app,id);
-                java.nio.file.Files.writeString(file.toPath(),journey.put("journey_id",id).toString());
+                java.nio.file.Files.write(file.toPath(),journey.put("journey_id",id).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 var receipt = RailwayTrialWorker.assess(file,dir,id,
                         ()->new RailwayMatcher(graph,()->false),()->false,(points,a,b)->network);
                 assertTrue(RailwayMileage.qualifies(receipt));
@@ -125,7 +125,7 @@ public class TimelineRailExplorerTest {
             assertEquals(78456,result.travelled,300);
             assertEquals(0,RailCollection.load(app,new JourneyFilters(1,"all",JourneyDateFilter.all())).mapped);
             var first = JourneyStore.archiveFile(app,"first");
-            java.nio.file.Files.writeString(first.toPath(),journey.put("mode","walking").toString());
+            java.nio.file.Files.write(first.toPath(),journey.put("mode","walking").toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             assertNull(RailwayTrialWorker.currentRoute(app,"first"));
             java.nio.file.Files.delete(JourneyStore.archiveFile(app,"repeat").toPath());
             assertEquals(0,RailCollection.load(app).mapped);
@@ -142,7 +142,7 @@ public class TimelineRailExplorerTest {
     }
 
     @Test public void previousInferenceOnlyRollsBackForSameJourneyAndCatalogue() throws Exception {
-        String sha = "a".repeat(64);
+        String sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         var previous = new JSONObject().put("journey_id","old").put("distance_meters",6400)
                 .put("previous_distance_meters",5900).put("network_inference_version","national-search-r2")
                 .put("network_catalogue_sha256",sha);
