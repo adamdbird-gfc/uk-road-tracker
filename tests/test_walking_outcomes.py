@@ -98,6 +98,7 @@ class WalkingTemporalBudgetTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data['matchings'],[])
             self.assertEqual(failures[0]['detail'],'pedestrian_upstream_timeout')
             self.assertEqual(work.calls,1)
+            self.assertEqual(work.summary()['upstream_timeouts'],1)
         finally: walking_work.reset(token)
 
     async def test_call_limit_avoids_duplicate_upstream_work(self):
@@ -107,6 +108,21 @@ class WalkingTemporalBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await work.call(operation),'ok')
         with self.assertRaises(WalkingWorkLimit):await work.call(operation)
         self.assertEqual(operation.await_count,1)
+        self.assertTrue(work.summary()['call_limit'])
+        self.assertEqual(work.summary()['upstream_timeouts'],0)
+
+    async def test_expired_budget_does_not_contact_router(self):
+        from walking_work import WalkingWorkBudget, WalkingWorkLimit
+        work = WalkingWorkBudget(seconds=0)
+        operation = AsyncMock()
+        with self.assertRaises(WalkingWorkLimit):
+            await work.call(operation)
+        operation.assert_not_awaited()
+        stats = work.summary()
+        self.assertTrue(stats['time_limit'])
+        self.assertFalse(stats['call_limit'])
+        self.assertEqual(stats['upstream_timeouts'], 0)
+        self.assertEqual(stats['router_calls'], 0)
 
     async def test_request_local_state_is_cleared_after_error(self):
         from walking_work import walking_work
