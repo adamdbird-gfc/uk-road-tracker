@@ -14,6 +14,21 @@ final class TimelineSourceEvidence {
 
     private TimelineSourceEvidence() {}
 
+    static String activityType(JSONObject activity, boolean semantic) {
+        JSONObject candidate = semantic ? activity.optJSONObject("topCandidate") : null;
+        if (candidate != null) return candidate.optString("type", "");
+        return activity.optString(semantic ? "topCandidate" : "activityType", "");
+    }
+
+    // Version 1 envelopes already carry the literal label. No archive rewrite needed.
+    static String railLabel(JSONObject journey) {
+        if (!"train".equals(journey.optString("mode"))) return null;
+        JSONObject source = journey.optJSONObject("timeline_source_evidence");
+        if (source == null) return null;
+        TimelineTransport.Rail rail = TimelineTransport.rail(source.optString("original_activity_type", ""));
+        return rail == null ? null : rail.label;
+    }
+
     static JSONObject preserve(JSONObject segment, String mode, JSONArray times,
                                int routePoints, int sourcePoints, boolean endAppended)
             throws org.json.JSONException {
@@ -39,6 +54,10 @@ final class TimelineSourceEvidence {
                     semantic ? "topCandidate" : "activityType");
             copy(result, "activity_probability", activity, "probability");
             copy(result, "source_confidence", activity, "confidence");
+        }
+        if ("train".equals(mode)) {
+            TimelineTransport.Rail rail = TimelineTransport.rail(result.optString("original_activity_type", ""));
+            if (rail != null) result.put("rail_subtype", rail.key);
         }
         String status = !semantic ? "unavailable_in_imported_legacy_path"
                 : routePoints > MAX_POINTS ? "point_limit_exceeded"

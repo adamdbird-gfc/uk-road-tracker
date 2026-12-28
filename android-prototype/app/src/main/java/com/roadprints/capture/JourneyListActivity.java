@@ -934,6 +934,7 @@ public class JourneyListActivity extends Activity {
                 loaded = null;
             }
             JSONObject journey = loaded;
+            JourneyPreview railPreview = railPreview(journey);
             mainHandler.post(() -> {
                 if (!listActive || isFinishing() || request != detailRequest
                         || (detailsDialog != null && detailsDialog.isShowing())) return;
@@ -943,7 +944,7 @@ public class JourneyListActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                     return;
                 }
-                showDetails(journey);detailsTrace.event("ready", "geometry=loaded");
+                showDetails(journey, railPreview);detailsTrace.event("ready", "geometry=loaded");
             });
         });
     }
@@ -1115,7 +1116,60 @@ public class JourneyListActivity extends Activity {
                         ? View.VISIBLE : View.GONE);
     }
 
-    private void showDetails(JSONObject journey) {
+    private JourneyPreview railPreview(JSONObject journey) {
+        if (journey == null || !"train".equals(journey.optString("mode"))) return null;
+        JSONObject row = RailwayTrialWorker.currentRoute(this, journey.optString("journey_id"));
+        try {
+            var layer = new RailGeometry.Layer(RailGeometry.MAX_EDGES);
+            if (row != null && layer.add(row.optString("track_e6")))
+                return new JourneyPreview(null, layer.lines, "Inferred railway route");
+            String id=journey.optString("journey_id");
+            JSONObject source=journey.optJSONObject("source");
+            String type=source==null?"":source.optString("type");
+            boolean recorded="android_activity_capture".equals(type);
+            if ("timeline_import".equals(type) || (recorded &&
+                    TimelineRailSections.missingEndpoint(RailwayTrialWorker.currentAssessment(this,id)))) {
+                try (var cache=new CompactJourneyCache(this,TimelineRailSections.CACHE)) {
+                    var sections=new TimelineRailSections(getApplicationContext())
+                            .sections(cache,JourneyStore.archiveFile(this,id),recorded);
+                    if (sections!=null && layer.add(sections.optString("track_e6")))
+                        return new JourneyPreview(null, layer.lines, "Partial rail route · display only");
+                }
+            }
+        } catch (Exception invalid) { /* Keep the endpoint preview. */ }
+        return null;
+    }
+
+    private void stationActions(LinearLayout fields, JSONObject journey) {
+        var store = RailVisits.store(this);
+        for (var candidate : RailVisits.candidates(journey, placeStationCatalog)) {
+            TextView action = new TextView(this);
+            action.setTextColor(0xFF67D5CC);
+            action.setMinHeight(dp(48));
+            action.setGravity(Gravity.CENTER_VERTICAL);
+            String station = candidate.name()+" ("+candidate.code()+")";
+            String role = candidate.boarding() ? "Boarded at " : "Alighted at ";
+            Runnable refresh = () -> action.setText(RailVisits.confirmed(store,candidate)
+                    ? role+station+" · Undo" : "Confirm "+(candidate.boarding()?"boarding":"alighting")+" at "+station);
+            refresh.run();
+            action.setOnClickListener(v -> {
+                if (RailVisits.confirmed(store,candidate)) {
+                    store.edit().remove(candidate.key()).apply();
+                    refresh.run();
+                    return;
+                }
+                String question = "Did you "+(candidate.boarding()?"board":"get off")+" at "+station+"?";
+                RoadprintsDialog.show(this, question, "Only confirm if you used this station. Staying on the train does not count.",
+                        null, "Confirm", () -> {
+                            store.edit().putString(candidate.key(),candidate.evidence()).apply();
+                            refresh.run();
+                        }, "Cancel", null);
+            });
+            fields.addView(action);
+        }
+    }
+
+    private void showDetails(JSONObject journey, JourneyPreview railPreview) {
         JSONObject geometry = journey.optJSONObject("route_geometry");
         JSONArray coordinates = geometry == null ? null : geometry.optJSONArray("coordinates");
         double metres = journey.optDouble("distance_meters", 0);
@@ -1156,11 +1210,10 @@ public class JourneyListActivity extends Activity {
         previewLabel.setPadding(side, dp(8), side, dp(10));
         body.addView(previewLabel);
 
-        // Flights and trains are shown as a simple endpoint-to-endpoint connection,
-        // matching the POC. Their detailed Timeline trace remains saved in the journey.
+        // Unresolved trains retain their point-to-point fallback.
         String journeyMode = journey.optString("mode", "unknown").trim().toLowerCase();
         boolean pointToPoint = isPointToPointMode(journeyMode);
-        JourneyPreview route = journeyPreview(journey);
+        JourneyPreview route = railPreview == null ? journeyPreview(journey) : railPreview;
         if(!pointToPoint&&hasStoredMatch(journey)&&!route.matches.isEmpty())
             DiscoveryReplayCache.request(getApplicationContext(),java.util.Collections.singleton(journey.optString("journey_id")),null);
         RoutePreviewView preview = new RoutePreviewView(this, route.coordinates, route.matches);
@@ -1202,9 +1255,23 @@ public class JourneyListActivity extends Activity {
                 JourneyCardHeader.distanceLabel(this, journey));
         TextView distanceValue = (TextView) distanceRow.getChildAt(1);
         fields.addView(distanceRow);
+        String railLabel = TimelineSourceEvidence.railLabel(journey);
+        if (railLabel != null) fields.addView(detailRow("Timeline activity", railLabel));
         java.util.function.Consumer<JSONObject> railwayObserver = saved -> {
-            if (saved != null) distanceValue.setText(JourneyCardHeader.distanceLabel(this, saved));
+            if (saved == null || !listActive) return;
+            distanceValue.setText(JourneyCardHeader.distanceLabel(this, saved));
+            int request = detailRequest;
+            processor.execute(() -> {
+                JourneyPreview update = railPreview(journey);
+                mainHandler.post(() -> {
+                    if (!listActive || request != detailRequest || !preview.isAttachedToWindow()) return;
+                    JourneyPreview latest = update == null ? journeyPreview(journey) : update;
+                    preview.setRouteData(latest.coordinates, latest.matches);
+                    routeLegend.setText(latest.legend);
+                });
+            });
         };
+        if (railwayEligible) stationActions(fields, journey);
         if (!railwayEligible) {
             fields.addView(detailRow("GPS route points", DistanceUnits.formatPointCount(points)));
             if (journey.optJSONArray("raw_capture_samples") != null)

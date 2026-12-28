@@ -23,7 +23,7 @@ final class NationalRailway {
     private record Segment(Track track, double offset, boolean forward) {}
     private record Point(double residual, double offset, boolean tunnel) {}
     private record Scored(Path path, NetworkFirstRailway.EvidenceScore evidence) {}
-    static final String INFERENCE_VERSION = "national-search-r2";
+    static final String INFERENCE_VERSION = "national-search-r3";
     private static final int MAX_NODES = 60_000;
     private static final int MAX_SEARCHES = 12;
     private static final int GRID = 256;
@@ -75,7 +75,7 @@ final class NationalRailway {
             // Exclude all nearby parallel tracks in the diversion window so a
             // second platform or running track cannot hide a different branch.
             var primary = candidates.get(0);
-            var diversionCells = diversionWindows(primary,observed,stop);
+            var diversionCells = diversionWindows(primary,fixes,start,end,stop);
             if (diversionCells.size() > MAX_SEARCHES-2)
                 return result("ambiguous","route_alternative_search_limit",null,0,started,0,candidates.size());
             for (var excluded : diversionCells)
@@ -197,48 +197,62 @@ final class NationalRailway {
         return null;
     }
 
-    private List<Set<Cell>> diversionWindows(Path path,Set<Cell> observed,BooleanSupplier stop) {
+    private List<Set<Cell>> diversionWindows(Path path,List<RailwayMatcher.Fix> fixes,
+                                              long start,long end,BooleanSupplier stop) {
+        // Grid cells accelerate lookup, but a fix at a switch cannot establish
+        // which outgoing edge was used. Bound gaps with actual along-track offsets.
+        var grid = index(path);
+        var witnessed = new TreeMap<Double,Double>();
+        for (var fix : fixes) {
+            check(stop);
+            if (!NetworkFirstRailway.usable(fix,start,end)) continue;
+            Point point = nearest(grid,fix);
+            if (point.residual() <= fix.accuracy())
+                witnessed.merge(point.offset(),fix.accuracy(),Math::min);
+        }
         List<Set<Cell>> result = new ArrayList<>();
         Set<Long> pathNodes = new HashSet<>();
         path.tracks().forEach(t -> { pathNodes.add(t.edge().a()); pathNodes.add(t.edge().b()); });
-        // Only challenge gaps large enough to conceal a distinct physical
-        // route. A GPS witness on both sides of a switch disambiguates that switch.
+        witnessed.putIfAbsent(0.0,0.0);
+        witnessed.putIfAbsent(path.metres(),0.0);
+        // Advance monotonically through the path. A witness at a junction
+        // bounds a gap but does not establish the outgoing or incoming arm.
         long node = path.from().node();
-        int gapStart = 0;
-        double gapMetres = 0;
-        boolean branches = false;
-        for (int i=0; i<path.tracks().size(); i++) {
-            check(stop);
-            var edge = path.tracks().get(i).edge();
-            if (observed.contains(midpoint(edge))) {
-                addDiversionWindow(path,gapStart,i,gapMetres,branches,result);
-                gapStart = i+1;
-                gapMetres = 0;
-                branches = false;
-            } else {
-                gapMetres += edge.length();
-                branches |= graph.adjacent(node).stream().anyMatch(t ->
-                        !pathNodes.contains(t.edge().a()) || !pathNodes.contains(t.edge().b()));
-            }
-            node = edge.a()==node ? edge.b() : edge.a();
-        }
-        addDiversionWindow(path,gapStart,path.tracks().size(),gapMetres,branches,result);
-        return result;
-    }
-
-    private static void addDiversionWindow(Path path,int start,int end,double metres,boolean branches,
-                                           List<Set<Cell>> result) {
-        if (!branches || metres < 400) return;
-        Set<Cell> window = new HashSet<>();
         double offset = 0;
-        for (int i=start; i<end; i++) {
-            var edge = path.tracks().get(i).edge();
-            offset += edge.length();
-            if (offset < metres*.25) continue;
-            window.add(midpoint(edge));
-            if (offset >= metres*.75) break;
+        int edgeIndex = 0;
+        var left = witnessed.firstEntry();
+        for (var right : witnessed.entrySet()) {
+            double length = right.getKey()-left.getKey();
+            if (length >= 400) {
+                boolean branches = false;
+                Set<Cell> window = new HashSet<>();
+                double low = left.getKey()-left.getValue();
+                while (edgeIndex < path.tracks().size()) {
+                    check(stop);
+                    var edge = path.tracks().get(edgeIndex).edge();
+                    if (offset+edge.length() >= low) break;
+                    offset += edge.length();
+                    node = edge.a()==node ? edge.b() : edge.a();
+                    edgeIndex++;
+                }
+                double position = offset;
+                long current = node;
+                for (int i=edgeIndex; i<path.tracks().size() && position<=right.getKey()+right.getValue(); i++) {
+                    check(stop);
+                    var edge = path.tracks().get(i).edge();
+                    if (!branches && position >= low)
+                        branches = graph.adjacent(current).stream().anyMatch(t ->
+                                !pathNodes.contains(t.edge().a()) || !pathNodes.contains(t.edge().b()));
+                    if (position < right.getKey()-length*.25 && position+edge.length() > left.getKey()+length*.25)
+                        window.add(midpoint(edge));
+                    position += edge.length();
+                    current = edge.a()==current ? edge.b() : edge.a();
+                }
+                if (branches && !window.isEmpty()) result.add(window);
+            }
+            left = right;
         }
-        if (!window.isEmpty()) result.add(window);
+        return result;
     }
 
     private NetworkFirstRailway.EvidenceScore score(Path path,List<RailwayMatcher.Fix> fixes,long start,long end,
@@ -298,7 +312,7 @@ final class NationalRailway {
             var e = track.edge();
             var middle = new RailwayMatcher.Fix((e.ax()+e.bx())/2,(e.ay()+e.by())/2,0,0);
             if (nearest(other,middle).residual()>30) separated += e.length();
-            if (separated>=150) break;
+            if (separated>=250) break;
         }
         return separated;
     }
@@ -306,6 +320,7 @@ final class NationalRailway {
     private static NetworkFirstRailway.Outcome result(String confidence,String reason,Path path,int witnesses,
                                                        long started,long candidateMs,int paths) throws Exception {
         String endpoints = "", digest = "", refs = "";
+        RailGeometry geometry = new RailGeometry(path == null ? 0 : path.tracks().size());
         double metres = 0;
         if (path != null) {
             var hash = MessageDigest.getInstance("SHA-256");
@@ -313,6 +328,7 @@ final class NationalRailway {
             long node = path.from().node();
             for (var track : path.tracks()) {
                 var edge = track.edge();
+                geometry.append(edge, node == edge.a());
                 hash.update((edge.id()+":"+node+",").getBytes(StandardCharsets.US_ASCII));
                 if (!edge.ref().isEmpty()) lines.add(edge.ref());
                 node = node==edge.a() ? edge.b() : edge.a();
@@ -323,7 +339,7 @@ final class NationalRailway {
             metres = path.metres();
         }
         return new NetworkFirstRailway.Outcome(confidence,reason,refs,"",metres,witnesses,endpoints,digest,
-                candidateMs,Math.max(0,elapsed(started)-candidateMs),paths);
+                candidateMs,Math.max(0,elapsed(started)-candidateMs),paths,geometry.encode());
     }
 
     private static long elapsed(long start) { return (System.nanoTime()-start)/1_000_000; }
