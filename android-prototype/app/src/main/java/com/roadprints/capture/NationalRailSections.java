@@ -86,6 +86,16 @@ final class NationalRailSections {
         return new RailwayMatcher.Edge(p,0,0,x[p]*.01,y[p]*.01,x[p^1]*.01,y[p^1]*.01,length(p),"",true);
     }
 
+    // Proximity is a veto for automatic road classification, never proof of train travel.
+    boolean nearTrack(RailwayMatcher.Fix fix) {
+        long k=key(cell(fix.x()),cell(fix.y()));
+        int start=Arrays.binarySearch(cells,k);
+        for(int i=start<0?~start:start;i<cells.length && cells[i]<=k+MASK;i++){
+            if(edge((int)cells[i]&MASK).hit(fix).residual()<=24)return true;
+        }
+        return false;
+    }
+
     private record Anchor(RailwayMatcher.Fix fix,List<RailwayMatcher.Hit> hits) {}
     private Anchor anchor(RailwayMatcher.Fix f) {
         long k=key(cell(f.x()),cell(f.y()));

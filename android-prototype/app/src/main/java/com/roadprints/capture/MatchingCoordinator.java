@@ -108,7 +108,36 @@ public final class MatchingCoordinator {
 
     public synchronized boolean rematch(String journeyId) { return start(journeyId, true); }
 
-    synchronized boolean startCaptured(String journeyId) {return start(journeyId,false,"capture_saved");}
+    private int repairedRecordings,skippedReviews;
+    private final java.util.LinkedHashSet<String> pendingCaptures=new java.util.LinkedHashSet<>();
+    synchronized boolean startCaptured(String id) {
+        if(start(id,false,"capture_saved"))return true;
+        pendingCaptures.add(id);
+        return true;
+    }
+
+    synchronized boolean reviewCaptures(){return start(null,false,"review_captures");}
+
+    private void collect(JSONObject j, CaptureReview.Offline ref,List<String> road,List<String> foot,List<String> cycle,
+                         Map<String,String> modes,boolean force,boolean review) {
+        if(ref!=null && (CaptureReview.eligible(j)||CaptureReview.repairable(j))){
+            try {
+                JSONArray records=CaptureReview.review(app,j,ref);
+                if(records!=null){
+                    repairedRecordings++;
+                    for(int i=0;i<records.length();i++)enqueueIfMatchable(records.getJSONObject(i),road,foot,cycle,modes,false);
+                    return;
+                }
+            } catch(Exception error){
+                skippedReviews++;
+                android.util.Log.w("Roadprints","Capture review skipped: "+error.getClass().getSimpleName());
+                j=JourneyStore.get(app,j.optString("journey_id"));
+                if(j==null)return;
+            }
+        }
+        if(!review||j.optJSONObject("source")!=null&&"android_activity_capture".equals(j.optJSONObject("source").optString("type")))
+            enqueueIfMatchable(j,road,foot,cycle,modes,force);
+    }
     private synchronized boolean start(String journeyId, boolean forceRematch) {
         return start(journeyId,forceRematch,forceRematch?"user_rematch":journeyId==null?"batch_request":"journey_request");
     }
@@ -144,18 +173,31 @@ public final class MatchingCoordinator {
             Map<String, String> queuedModes = new HashMap<>();
             boolean qualityHeld=false;
             String sizeReview=null;
+            boolean review="review_captures".equals(trigger);
+            repairedRecordings=skippedReviews=0;
+            if(review)message="Checking saved recordings…";
+            RoadReference opened=null;
+            if(review||"capture_saved".equals(trigger))try{opened=RoadContinuity.open(app);}
+            catch(Exception unavailable){if(review)throw new IllegalStateException("Offline road data unavailable");}
+            try(RoadReference network=opened){
+            CaptureReview.Offline ref=network==null?null:new CaptureReview.Offline(app,network);
             if (journeyId != null) {
                 // A per-journey request must not parse every large archived journey.
                 JSONObject journey = JourneyStore.get(app, journeyId);
                 if (journey != null) {
-                    enqueueIfMatchable(journey, road, foot, cycle, queuedModes, forceRematch);
+                    collect(journey,ref,road,foot,cycle,queuedModes,forceRematch,false);
                     if(JourneySizeGuard.requiresReview(journey))sizeReview=JourneySizeGuard.message(journey);
                     else qualityHeld=MatchRetryPolicy.qualityBlocked(journey);
                 }
             } else {
                 // Keep only IDs in the work queue; full GeoJSON stays on disk until a
                 // worker needs that journey, avoiding a heap-sized archive snapshot.
-                JourneyStore.forEach(app, journey -> enqueueIfMatchable(journey, road, foot, cycle, queuedModes, false));
+                JourneyStore.forEach(app, journey -> {
+                    if(review&&pauseRequested)return;
+                    collect(journey,ref,road,foot,cycle,queuedModes,false,review);
+                    if(review)message="Checking saved recordings · "+repairedRecordings+" updated";
+                });
+            }
             }
             roadTotal = road.size();
             footTotal = foot.size();
@@ -163,9 +205,10 @@ public final class MatchingCoordinator {
             total = roadTotal + footTotal + cycleTotal;
             checked.set(0); matched.set(0); failed.set(0);
             roadChecked.set(0); roadMatched.set(0); footChecked.set(0); footMatched.set(0); cycleChecked.set(0); cycleMatched.set(0);
+            String reviewStatus=review?" · "+repairedRecordings+" recordings updated · "+skippedReviews+" errors":"";
             if (total == 0) {
                 state = State.COMPLETE;
-                message = sizeReview!=null?sizeReview:qualityHeld?"GPS quality review required · original recording preserved":"No journeys currently eligible for matching";
+                message = review?"Review finished"+reviewStatus:sizeReview!=null?sizeReview:qualityHeld?"GPS quality review required · original recording preserved":"No journeys currently eligible for matching";
                 return;
             }
             state = State.RUNNING;
@@ -224,11 +267,18 @@ public final class MatchingCoordinator {
                 message = "Remaining journeys are ready to resume";
             } else {
                 state = State.COMPLETE;
-                message = failed.get() == 0 ? "Map growth complete" : "Matching finished · some journeys need retry";
+                message = (failed.get() == 0 ? "Map growth complete" : "Matching finished · some journeys need retry")+reviewStatus;
             }
         } catch (Exception error) {
             state = State.ERROR;
             message = "Matching stopped: " + safeMessage(error);
+        } finally {
+            synchronized(this){
+                if(!pendingCaptures.isEmpty()&&!workers.isShutdown()&&!pauseRequested){
+                    String next=pendingCaptures.iterator().next();
+                    if(start(next,false,"capture_saved"))pendingCaptures.remove(next);
+                }
+            }
         }
     }
 
@@ -281,6 +331,8 @@ public final class MatchingCoordinator {
                     prior.optString("error").toLowerCase(java.util.Locale.ROOT).contains("walking search work limit reached");
             journey.put("last_match_attempt",new JSONObject().put("previous_walk_limit",exhausted).put("attempt_id",java.util.UUID.randomUUID().toString())
                     .put("started_at_utc",Instant.now().toString()));
+            if(prior!=null&&prior.has("walking_progress"))
+                journey.getJSONObject("last_match_attempt").put("walking_progress",prior.get("walking_progress"));
             String stage = matchingStage(journey.optString("mode", "unknown"));
             journey.remove("walking_outcome");
             journey.put("processing_status", "processing");
@@ -329,11 +381,11 @@ public final class MatchingCoordinator {
                 JSONObject saved = JourneyStore.get(app, journey.optString("journey_id"));
                 if (saved != null) { saved.put("recording_quality", quality); JourneyStore.save(app, saved); }
             }
-            if (!quality.optBoolean("resolved")) throw new CaptureEvidenceFailure(
+            if (!quality.optBoolean("resolved") && (walking==null||walking.breaks.isEmpty())) throw new CaptureEvidenceFailure(
                     "This app recording contains unreliable GPS fixes or a gap while moving. Full matching is blocked; your original recording is preserved. Use Debug Journey to report this capture issue.");
         }
         if (walking != null) points = walking.points;
-        if (foot) points=WalkingTraceSimplifier.simplify(points);
+        if (foot && walking.breaks.isEmpty()) points=WalkingTraceSimplifier.simplify(points);
         if (points.length() < 2) throw new IllegalStateException("Not enough reliable GPS points to match this walk. The original recording is preserved.");
         if (cycle) {
             double[][] fixes = new double[points.length()][2];
@@ -374,7 +426,10 @@ public final class MatchingCoordinator {
         JSONObject result;
         boolean acceptedEndpointPartial = false;
         if (road == null) {
-            if(foot && walking!=null && walking.validated && attempt.optBoolean("previous_walk_limit")){
+            boolean partitioned=foot&&walking.validated&&(!walking.breaks.isEmpty()
+                    ||attempt.has("walking_progress")
+                    ||attempt.optBoolean("previous_walk_limit")&&requestPoints.length()>=6);
+            if(foot && walking.validated && !partitioned && attempt.optBoolean("previous_walk_limit")){
                 JSONArray reduced=WalkingTraceSimplifier.lighter(walking.points,requestPoints.length());
                 if(reduced!=null) {
                     attempt.put("walking_initial_points",requestPoints.length())
@@ -398,7 +453,13 @@ public final class MatchingCoordinator {
                 JourneyStore.save(app,current);
             }
             try {
-                result = matcher != null ? matcher.match(endpointPath, payload)
+                if(partitioned){
+                    attempt.put("walking_recovery_reason",walking.breaks.isEmpty()?"bounded_requests":"moving_gps_gap");
+                    result=WalkingSections.match(requestPoints,walking.breaks,attempt,section->{
+                        JSONObject body=new JSONObject().put("points",section).put("walking_recovery",true);
+                        return matcher!=null?matcher.match(endpointPath,body):postWithRetry(API_BASE_URL+endpointPath,body,attempt);
+                    },()->persistAttempt(journey,attempt));
+                }else result = matcher != null ? matcher.match(endpointPath, payload)
                         : postWithRetry(API_BASE_URL + endpointPath, payload, attempt);
             } catch(MatchFailure limit) {
                 if(attempt.has("walking_recovery_reason") || !foot || walking==null || !walking.validated || !WalkingFallback.exhausted(limit)
@@ -481,6 +542,12 @@ public final class MatchingCoordinator {
                 results.add(sectionResult);
             }
             result = TimelineRoadPreparation.merge(results);
+            if(capturedDrive&&"driving".equals(mode)&&!journey.has("journey_corrections")&&result.has("road_geojson")&&hasRoute(result)){
+                try(RoadReference ref=RoadContinuity.open(app)){
+                    int repairs=RoadContinuity.repair(ref,result,journey.optJSONArray("capture_route_samples"));
+                    road.details.put("repaired_seams",repairs);
+                }catch(java.io.IOException unavailable){road.details.put("offline_reference_unavailable",true);}
+            }
         }
         if (road != null && timelineImport && road.changed) {
             result.put("timeline_partial_match", true).put("partial_match_reason", "incomplete_timeline_data");
@@ -536,7 +603,9 @@ public final class MatchingCoordinator {
         int serverInput = result.optInt("input_points", points.length());
         int serverMatched = result.optInt("matched_tracepoints", serverInput);
         if (serverMatched < serverInput) attempt.put("partial_match", true);
-        boolean walkingPartial=foot && WalkingMatchOutcome.verifiedPartial(result,requestPoints.length());
+        boolean walkingPartial=foot && (WalkingMatchOutcome.verifiedPartial(result,requestPoints.length())
+                || result.has("independent_sections")&&result.optBoolean("walking_partial_match")
+                &&serverInput==serverMatched&&serverInput==requestPoints.length());
         if(walkingPartial) {
             double evidence=walking!=null && walking.validated ? walking.distance : journey.optDouble("distance_meters",0);
             if(evidence<=0)for(int i=1;i<requestPoints.length();i++)evidence+=TimelineRoadPreparation.distance(requestPoints.getJSONObject(i-1),requestPoints.getJSONObject(i));
@@ -571,6 +640,7 @@ public final class MatchingCoordinator {
         processing.put(stage, "complete"); stored.put("processing", processing);
         JourneyCorrectionUtils.reconcileMatchedRemovals(stored,result);
         stored.put("processing_result", result);
+        stored.put("partial_route",walkingPartial||result.optBoolean("capture_partial_match")||result.optBoolean("timeline_partial_match"));
         if(foot)stored.put("walking_outcome",walkingPartial?"partial":"matched");
         if (road != null && road.changed && !capturedDrive) {
             double distance = result.optDouble("matched_distance_m", -1);

@@ -24,7 +24,16 @@ final class CaptureQualityValidator {
         if(samples!=null) for(int i=0;i<samples.length();i++) {
             FootTraceValidator.Sample b=sample(samples.getJSONArray(i),i);
             FootTraceValidator.Sample a=i==0?null:sample(samples.getJSONArray(i-1),i-1);
-            if(!reliable(a,b,foot)) issues.put(new JSONObject().put("point_index",i).put("reason","unreliable_fix"));
+            if(!reliable(a,b,foot)) {
+                JSONObject issue=new JSONObject().put("point_index",i).put("reason","unreliable_fix")
+                        .put("cause",b.time<=0 || a!=null && b.time<=a.time ? "timing"
+                                : !Double.isFinite(b.accuracy)||b.accuracy<=0||b.accuracy>(foot?50:100)
+                                ? "accuracy" : "position_or_motion");
+                if(Double.isFinite(b.accuracy))issue.put("accuracy_m",Math.round(b.accuracy));
+                if(a!=null)issue.put("duration_ms",b.time-a.time)
+                        .put("displacement_m",Math.round(FootTraceValidator.metres(a,b)));
+                issues.put(issue);
+            }
             if(a!=null && b.time-a.time>120000 && FootTraceValidator.metres(a,b)>
                     Math.max(foot?75:300, a.accuracy+b.accuracy))
                 issues.put(new JSONObject().put("point_index",i).put("reason","moving_gps_gap")

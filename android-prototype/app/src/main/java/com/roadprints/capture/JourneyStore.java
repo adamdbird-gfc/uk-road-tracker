@@ -322,7 +322,7 @@ public final class JourneyStore {
         files.sort((left, right) -> Long.compare(right.lastModified(), left.lastModified()));
         List<JSONObject> summaries = new ArrayList<>();
         long started=android.os.SystemClock.elapsedRealtime();
-        try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v1")) {
+        try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v2")) {
             for(File file:files)try{JSONObject row=cache.get(file,JourneyStore::readSummary);if(row!=null)summaries.add(row);}
             catch(Exception invalid){/* Skip only the malformed source. */}
             PerformanceDiagnostics.timing("journeys_archive",android.os.SystemClock.elapsedRealtime()-started,"rows="+summaries.size()+" reads="+cache.reads+" reused="+cache.hits);
@@ -344,7 +344,7 @@ public final class JourneyStore {
     /** Reliable recent saved rows for first display, before the complete chronological list. */
     static List<JSONObject> firstSummaries(Context context,int limit) {
         migrateLegacy(context);List<File> files=archiveFiles(context);files.sort((a,b)->Long.compare(b.lastModified(),a.lastModified()));
-        List<JSONObject> rows=new ArrayList<>();try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v1")){
+        List<JSONObject> rows=new ArrayList<>();try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v2")){
             for(File source:files){if(rows.size()>=limit)break;try{JSONObject row=cache.get(source,JourneyStore::readSummary);if(row!=null)rows.add(row);}catch(Exception invalid){}}
         }return rows;
     }
@@ -366,7 +366,7 @@ public final class JourneyStore {
                 switch (name) {
                     case "journey_id": case "started_at": case "ended_at":
                     case "distance_meters": case "gps_point_count": case "mode": case "title":
-                    case "processing_status": case "error_summary": case "walking_outcome":
+                    case "partial_route": case "processing_status": case "error_summary": case "walking_outcome":
                         summary.put(name, readScalar(reader));
                         break;
                     case "source": case "capture_quality":
@@ -377,7 +377,7 @@ public final class JourneyStore {
                         routePointCount = readRouteGeometry(reader);
                         break;
                     case "processing_result":
-                        hasStoredMatch = readProcessingResult(reader);
+                        hasStoredMatch = readProcessingResult(reader,summary);
                         break;
                     default:
                         reader.skipValue();
@@ -466,13 +466,17 @@ public final class JourneyStore {
         return count;
     }
 
-    private static boolean readProcessingResult(JsonReader reader) throws IOException {
+    private static boolean readProcessingResult(JsonReader reader,JSONObject summary) throws IOException,org.json.JSONException {
         if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); return false; }
         boolean found = false;
         reader.beginObject();
         while (reader.hasNext()) {
             String name = reader.nextName();
             if ("geojson".equals(name)) found = readGeoJson(reader);
+            else if (("capture_partial_match".equals(name)||"timeline_partial_match".equals(name)||"walking_partial_match".equals(name))
+                    &&reader.peek()==JsonToken.BOOLEAN) {
+                if(reader.nextBoolean())summary.put("partial_route",true);
+            }
             else reader.skipValue();
         }
         reader.endObject();

@@ -6,7 +6,7 @@ import java.time.Instant;
 /** Only material input/rule changes reopen a deterministic GPS-quality rejection. */
 final class MatchRetryPolicy {
     // Increment when capture/foot preparation rules change, never for a UI-only release.
-    static final int QUALITY_RULES_VERSION=1;
+    static final int QUALITY_RULES_VERSION=2;
     static String input(JSONObject journey) {
         JSONObject evidence=new JSONObject();
         try {for(String key:new String[]{"journey_id","mode","source","started_at","ended_at","route_geometry","capture_route_samples",

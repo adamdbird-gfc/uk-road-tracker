@@ -77,6 +77,7 @@ public class JourneyListActivity extends Activity {
     private volatile RailStationCatalog placeStationCatalog;
     private final ExecutorService processor = Executors.newFixedThreadPool(3);
     private final ExecutorService journeyEdits = Executors.newSingleThreadExecutor();
+    private final Handler matchObserver = new Handler(Looper.getMainLooper());
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final String[] FILTER_LABELS = JourneyFilters.FILTER_LABELS;
     private static final String[] FILTER_VALUES = JourneyFilters.FILTER_VALUES;
@@ -175,6 +176,7 @@ public class JourneyListActivity extends Activity {
         listActive = false;
         mainHandler.removeCallbacks(observeJourneyChanges);
         refreshGeneration++;
+        matchObserver.removeCallbacksAndMessages(null);
         processor.shutdownNow();
         journeyEdits.shutdown();
         super.onDestroy();
@@ -346,7 +348,13 @@ public class JourneyListActivity extends Activity {
         content.addView(brandRow);
         content.addView(headingRow);
         content.addView(intro);
-        content.addView(readinessSummary);
+        LinearLayout reviewRow=new LinearLayout(this);
+        reviewRow.setGravity(Gravity.CENTER_VERTICAL);
+        reviewRow.addView(readinessSummary,new LinearLayout.LayoutParams(0,-2,1));
+        TextView matching=actionButton("MATCHING",0xFF0B1C50,0xFF67D5CC);
+        matching.setOnClickListener(v->startActivity(new Intent(this,GrowingActivity.class)));
+        reviewRow.addView(matching,new LinearLayout.LayoutParams(-2,dp(48)));
+        content.addView(reviewRow);
         content.addView(filters);
         content.addView(filterSummary);
         if (!recapJourneyIds.isEmpty()) {
@@ -1632,7 +1640,10 @@ public class JourneyListActivity extends Activity {
         dialogRef[0] = dialog;
         detailsDialog = dialog;
         dialog.setOnDismissListener(d -> {
-            if (detailsDialog == dialog) detailsDialog = null;
+            if (detailsDialog == dialog) {
+                matchObserver.removeCallbacksAndMessages(null);
+                detailsDialog = null;
+            }
             if (railwayEligible) RailwayTrialWorker.removeObserver(railwayObserver);
             NavigationTrace back = new NavigationTrace("journey_return");
             back.resume(this);
@@ -1898,17 +1909,21 @@ public class JourneyListActivity extends Activity {
                 titleInput, transport, transportModes, savedTitle, savedMode, saveEdits, forceRematch);
     }
 
+    static boolean matchObserverActive(boolean finishing, boolean destroyed, ExecutorService executor, boolean showing) {
+        return showing && !finishing && !destroyed && !executor.isShutdown();
+    }
+
     private void watchSingleJourneyMatch(
             JSONObject journey, Button action, TextView status, AlertDialog[] dialogRef,
             EditText titleInput, Spinner transport, String[] transportModes,
             String[] savedTitle, String[] savedMode, Consumer<Runnable> saveEdits, boolean forceRematch) {
         AlertDialog dialog = dialogRef[0];
-        if (dialog == null || !dialog.isShowing()) return;
+        if (!matchObserverActive(isFinishing(), isDestroyed(), processor, dialog != null && dialog.isShowing())) return;
         MatchingCoordinator.Snapshot snapshot = MatchingCoordinator.get(this).snapshot();
         if (snapshot.state == MatchingCoordinator.State.PREPARING
                 || snapshot.state == MatchingCoordinator.State.RUNNING
                 || snapshot.state == MatchingCoordinator.State.PAUSING) {
-            mainHandler.postDelayed(
+            matchObserver.postDelayed(
                     () -> watchSingleJourneyMatch(journey, action, status, dialogRef,
                             titleInput, transport, transportModes, savedTitle, savedMode, saveEdits, forceRematch), 1000L);
             return;
@@ -1922,8 +1937,8 @@ public class JourneyListActivity extends Activity {
                 latest = null;
             }
             JSONObject saved = latest;
-            mainHandler.post(() -> {
-                if (dialogRef[0] == null || !dialogRef[0].isShowing()) return;
+            matchObserver.post(() -> {
+                if (!matchObserverActive(isFinishing(), isDestroyed(), processor, dialogRef[0] == dialog && dialog.isShowing())) return;
                 if (saved == null) {
                     status.setText("Journey status could not be refreshed. Retry matching.");
                     action.setText("RETRY MATCHING");
@@ -1961,7 +1976,7 @@ public class JourneyListActivity extends Activity {
                             saveEdits,
                             () -> showMatchedRefinement(journey, dialogRef)));
                 } else if ("processing".equals(saved.optString("processing_status"))) {
-                    mainHandler.postDelayed(
+                    matchObserver.postDelayed(
                             () -> watchSingleJourneyMatch(journey, action, status, dialogRef,
                                     titleInput, transport, transportModes, savedTitle, savedMode, saveEdits, forceRematch), 1000L);
                 } else {
@@ -2074,7 +2089,7 @@ public class JourneyListActivity extends Activity {
         }
         if ("complete".equals(status)) {
             if (!hasStoredMatch(journey)) return "Processed, but no matched route was saved";
-            return isPartialMatchResult(journey.optJSONObject("processing_result"))
+            return journey.optBoolean("partial_route") || isPartialMatchResult(journey.optJSONObject("processing_result"))
                     ? "Partially matched · rematch available" : "Processed by Roadprints";
         }
         if ("processing".equals(status)) return "Processing journey…";
