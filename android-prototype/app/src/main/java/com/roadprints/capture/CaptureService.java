@@ -1617,7 +1617,7 @@ public class CaptureService extends Service {
                 MovementDiagnostics.recordEvent(getApplicationContext(), "journey_saved",
                         "Mode: " + savedMode + "; GPS points: " + savedGpsPointCount
                                 + "; distance_m: " + Math.round(routeDistance));
-                if (roadMode(persistedMode) || "walking".equals(persistedMode) || "running".equals(persistedMode) || MatchingCoordinator.isCycle(persistedMode)) {
+                if ("unknown".equals(persistedMode) || roadMode(persistedMode) || "walking".equals(persistedMode) || "running".equals(persistedMode) || MatchingCoordinator.isCycle(persistedMode)) {
                     MatchingCoordinator.get(getApplicationContext()).startCaptured(savedJourneyId);
                 }
                 }

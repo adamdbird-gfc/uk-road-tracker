@@ -73,12 +73,15 @@ public class JourneyMapEditorActivity extends Activity {
         buildScreen(routes);
     }
 
-    // Walking edits address matched edges. GPS-derived extensions are not
+    // Captured driving and walking edits address matched edges. GPS-derived extensions are not
     // matched evidence and can reintroduce rejected tails or false connectors.
     // Correction splicing still reads the preserved route_geometry explicitly.
     static JSONArray editorSourceCoordinates(JSONObject journey) {
         String mode = journey.optString("mode", "");
-        if (MatchingCoordinator.isFoot(mode)
+        JSONObject source = journey.optJSONObject("source");
+        boolean capturedDrive = "driving".equals(mode) && source != null
+                && "android_activity_capture".equals(source.optString("type"));
+        if ((capturedDrive || MatchingCoordinator.isFoot(mode))
                 && !matchedRouteSegments(journey.optJSONObject("processing_result")).isEmpty()) return null;
         JSONObject geometry = journey.optJSONObject("route_geometry");
         return geometry == null ? null : geometry.optJSONArray("coordinates");

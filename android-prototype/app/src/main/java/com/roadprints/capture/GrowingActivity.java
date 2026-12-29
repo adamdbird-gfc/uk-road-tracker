@@ -35,7 +35,7 @@ public class GrowingActivity extends Activity {
     };
     private TextView overall, roadDetails, footDetails, cycleDetails, message;
     private ProgressBar overallBar, roadBar, footBar, cycleBar;
-    private Button action;
+    private Button action,review;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -133,6 +133,13 @@ public class GrowingActivity extends Activity {
         TextView hint = text("Matching continues while you explore the app.", 13, MUTED, false);
         hint.setPadding(0, dp(12), 0, dp(4));
         content.addView(hint);
+        review=new Button(this);
+        review.setText("Review saved recordings");
+        review.setOnClickListener(v->new android.app.AlertDialog.Builder(this)
+                .setTitle("Review saved recordings?")
+                .setMessage("Check automatic recordings for missed drives, split supported walks and drives, repair road gaps and retry eligible matches. Original recordings and manual choices are kept.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Review",(dialog,which)->MatchingCoordinator.get(this).reviewCaptures()).show());
+        content.addView(review);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         View nav = RoadprintsNavigation.create(this, -1);
@@ -164,6 +171,7 @@ public class GrowingActivity extends Activity {
         cycleDetails.setText(summary(s.cycleChecked, s.cycleTotal, s.cycleMatched, s.cycleChecked - s.cycleMatched));
         cycleBar.setMax(Math.max(1, s.cycleTotal)); cycleBar.setProgress(s.cycleChecked);
         message.setText(s.message);
+        review.setEnabled(!s.isGrowing());
         if (s.state == MatchingCoordinator.State.RUNNING) { action.setEnabled(true); action.setText("PAUSE GROWING"); }
         else if (s.state == MatchingCoordinator.State.PAUSING) { action.setText("PAUSING…"); action.setEnabled(false); }
         else if (s.state == MatchingCoordinator.State.PREPARING) { action.setText("PREPARING…"); action.setEnabled(false); }

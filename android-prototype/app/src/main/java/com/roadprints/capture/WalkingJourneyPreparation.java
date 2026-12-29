@@ -15,6 +15,7 @@ final class WalkingJourneyPreparation {
         final JSONArray points=new JSONArray(), recoveredSamples=new JSONArray();
         final JSONObject details=new JSONObject();
         boolean validated;
+        final List<Integer> breaks=new ArrayList<>();
         final JSONArray validatedSamples=new JSONArray();
         JSONObject quality;
         double distance;
@@ -111,7 +112,23 @@ final class WalkingJourneyPreparation {
         }
         for(FootTraceValidator.Sample point:result.samples) prepared.validatedSamples.put(sampleJson(point));
         prepared.quality=CaptureQualityValidator.inspect(prepared.validatedSamples,true);
-        if(prepared.validated && !prepared.quality.optBoolean("resolved")) throw new CaptureEvidenceFailure(
+        if(prepared.validated && !prepared.quality.optBoolean("resolved") && result.samples.size()<=500){
+            int start=0;
+            boolean valid=true;
+            for(int i=1;i<=result.samples.size();i++){
+                if(i<result.samples.size()&&!CaptureMovementEvidence.footSamplingGap(result.samples.get(i-1),result.samples.get(i)))continue;
+                JSONArray section=new JSONArray();
+                for(int k=start;k<i;k++)section.put(prepared.validatedSamples.get(k));
+                if(section.length()<3||!CaptureQualityValidator.inspect(section,true).optBoolean("resolved"))valid=false;
+                if(i<result.samples.size())prepared.breaks.add(i);
+                start=i;
+            }
+            if(valid&&!prepared.breaks.isEmpty()){
+                prepared.details.put("unmatched_breaks",new JSONArray(prepared.breaks));
+                prepared.quality.put("sections_validated",true);
+            }else prepared.breaks.clear();
+        }
+        if(prepared.validated && prepared.breaks.isEmpty() && !prepared.quality.optBoolean("resolved")) throw new CaptureEvidenceFailure(
                 "This walking recording has a moving GPS gap or unreliable route evidence. Your original recording is preserved.");
         if(prepared.validated) for(FootTraceValidator.Sample point:samples) prepared.recoveredSamples.put(sampleJson(point));
         prepared.details.put("version",1).put("timing_available",result.timed)

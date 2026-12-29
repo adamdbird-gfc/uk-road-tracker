@@ -35,19 +35,25 @@ final class DrivingJourneyPreparation {
         out.details.put("version",2).put("evidence_status","android_capture_available")
                 .put("uncorroborated_fix_indices",new JSONArray())
                 .put("redundant_point_indices",new JSONArray()).put("original_geometry_preserved",true);
+        int parked = DrivingArrival.parkedIndex(journey);
+        int limit = parked < 0 ? samples.length() : parked + 1;
+        if (parked >= 0) {
+            out.changed = true;
+            out.details.put("parked_index", parked).put("excluded_arrival_points", samples.length()-limit);
+        }
         int start = 0;
         for (IntermediateVisit visit : visits) {
             int end = start;
-            while (end < samples.length() && samples.getJSONArray(end).optLong(3) <= visit.parked) end++;
+            while (end < limit && samples.getJSONArray(end).optLong(3) <= visit.parked) end++;
             int next = end;
-            while (next < samples.length() && samples.getJSONArray(next).optLong(3) < visit.resumed) next++;
+            while (next < limit && samples.getJSONArray(next).optLong(3) < visit.resumed) next++;
             if (next == end) continue;
             // Separate matcher requests, never join across the excluded pedestrian interval.
             appendSection(out, samples, points, start, end);
             excluded.put(new JSONArray().put(end).put(next));
             start = next;
         }
-        appendSection(out, samples, points, start, points.length());
+        appendSection(out, samples, points, start, limit);
         if (out.sections.isEmpty()) throw new IllegalStateException("No supported driving section remains.");
         if (excluded.length() > 0) {
             out.changed = true;
