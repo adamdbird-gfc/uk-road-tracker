@@ -60,6 +60,7 @@ public class CollectionsActivity extends Activity {
     private java.util.concurrent.FutureTask<RailCollection> railTask;
     private TextView railStatus, railStations;
     private boolean railActive;
+    private RailExplorerDialog explorer;
     private long railRevision = -1;
 
     private boolean railEnabled() {
@@ -88,6 +89,12 @@ public class CollectionsActivity extends Activity {
         railStations = text("",14,TEAL,true);
         railStations.setPadding(0,0,0,dp(12));
         card.addView(railStations);
+        addAction(card,"Explore stations",()->{
+            if(explorer!=null) return;
+            explorer=new RailExplorerDialog(this);
+            explorer.setOnDismissListener(dialog->explorer=null);
+            explorer.show();
+        });
         addAction(card,"Show on map",()->{
             MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,true);
             startActivity(new Intent(this,MapActivity.class).putExtra("show_rail",true));
@@ -114,6 +121,7 @@ public class CollectionsActivity extends Activity {
     }
 
     private void stopRail() {
+        if(explorer!=null) explorer.dismiss();
         if (railActive) RailwayTrialWorker.pause();
         railActive=false;
         if (railTask != null) railTask.cancel(true);
@@ -144,14 +152,8 @@ public class CollectionsActivity extends Activity {
                         info+="\n"+RailwayTrialWorker.activityMessage();
                     railStatus.setText(info);
                     int count=result.stations.size();
-                    StringBuilder names=new StringBuilder(count+" unique stations · "+result.events+" confirmed events");
-                    if (count==0) names.append("\nConfirm boarding or alighting in journey details.");
-                    else {
-                        names.append(count>=50 ? "\n50 stations reached" : count>=25 ? "\nNext milestone 50"
-                                : count>=10 ? "\nNext milestone 25" : "\nNext milestone 10");
-                        result.stations.forEach((code,name)->names.append("\n").append(name).append(" (").append(code).append(")"));
-                    }
-                    railStations.setText(names);
+                    railStations.setText(count+" stations visited · "+result.events+" confirmed events"
+                            +(count==0?"\nConfirm boarding or alighting in journey details.":""));
                 });
             }
         };
@@ -187,7 +189,13 @@ public class CollectionsActivity extends Activity {
             TextView installed=text("Installed · beta access",13,TEAL,true);installed.setPadding(0,0,0,dp(12));card.addView(installed);
             ncnStatus=text(NcnProgressStore.status(),13,MUTED,false);ncnStatus.setPadding(0,0,0,dp(12));card.addView(ncnStatus);
             TextView retry=text("Retry download or assessment",14,GOLD,true);retry.setTag("ncn_collection_retry");retry.setVisibility(NcnProgressStore.status().contains("could not")?View.VISIBLE:View.GONE);retry.setMinHeight(dp(48));retry.setGravity(Gravity.CENTER_VERTICAL);retry.setOnClickListener(v->NcnProgressStore.retry(this));card.addView(retry);
-            addAction(card,"Show on map",()->{CollectionAccessStore.select(this,CollectionAccessStore.NCN);startActivity(new Intent(this,MapActivity.class).putExtra("collection_id",CollectionAccessStore.NCN));finish();});
+            addAction(card,"Explore stations",()->{
+            if(explorer!=null) return;
+            explorer=new RailExplorerDialog(this);
+            explorer.setOnDismissListener(dialog->explorer=null);
+            explorer.show();
+        });
+        addAction(card,"Show on map",()->{CollectionAccessStore.select(this,CollectionAccessStore.NCN);startActivity(new Intent(this,MapActivity.class).putExtra("collection_id",CollectionAccessStore.NCN));finish();});
             addAction(card,"View progress",()->{startActivity(new Intent(this,ProgressActivity.class).putExtra("progress_section","ncn"));finish();});
             TextView remove=text("Remove collection",14,0xFFFF8A8A,false);remove.setTag("ncn_remove");remove.setGravity(Gravity.CENTER);remove.setMinHeight(dp(48));remove.setPadding(dp(12),dp(14),dp(12),dp(8));
             remove.setOnClickListener(v->RoadprintsDialog.show(this,"Remove National Cycle Network?","The collection will be hidden from your map and progress. Your journeys and downloaded catalogue will be kept.",null,"Remove collection",()->{NcnProgressStore.activate(this,false);render();},"Cancel",null));card.addView(remove);
@@ -211,7 +219,13 @@ public class CollectionsActivity extends Activity {
             });
         } else {
             TextView status=text("Installed · beta access",13,TEAL,true);status.setPadding(0,0,0,dp(12));card.addView(status);
-            addAction(card,"Show on map",()->{
+            addAction(card,"Explore stations",()->{
+            if(explorer!=null) return;
+            explorer=new RailExplorerDialog(this);
+            explorer.setOnDismissListener(dialog->explorer=null);
+            explorer.show();
+        });
+        addAction(card,"Show on map",()->{
                 CollectionAccessStore.select(this,id);
                 startActivity(new Intent(this,MapActivity.class).putExtra("collection_id",id));finish();
             });

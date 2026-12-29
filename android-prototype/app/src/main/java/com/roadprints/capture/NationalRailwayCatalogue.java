@@ -188,5 +188,20 @@ final class NationalRailwayCatalogue implements NationalRailway.Graph, AutoClose
         return graph;
     }
 
+    void linkPlatforms(RailExplorer explorer) {
+        String sql="SELECT s.name,s.x,s.y,"
+                +"coalesce((SELECT ax FROM edge WHERE a=t.node LIMIT 1),(SELECT bx FROM edge WHERE b=t.node LIMIT 1)),"
+                +"coalesce((SELECT ay FROM edge WHERE a=t.node LIMIT 1),(SELECT by FROM edge WHERE b=t.node LIMIT 1)),"
+                +"(SELECT count(*) FROM edge WHERE a=t.node)+(SELECT count(*) FROM edge WHERE b=t.node)"
+                +" FROM attachment t JOIN station s ON s.id=t.station";
+        try(Cursor c=db.rawQuery(sql,null)) {
+            while(c.moveToNext()) {
+                if(Thread.currentThread().isInterrupted()) throw new CancellationException();
+                if(!c.isNull(3) && !c.isNull(4))
+                    explorer.attach(c.getString(0),c.getDouble(1),c.getDouble(2),c.getDouble(3),c.getDouble(4),c.getInt(5)==1);
+            }
+        }
+    }
+
     @Override public void close() { db.close(); }
 }

@@ -22,6 +22,10 @@ final class RailGeometry {
 
     // Invert the same pinned UTM approximation used to select the edge.
     private void put(double x, double y) {
+        bytes.putLong(pointKey(x,y));
+    }
+
+    static long pointKey(double x,double y) {
         double lat = y / 111000, lon = -3;
         for (int i = 0; i < 7; i++) {
             var p = RailwayProjection.fix(lon, lat, 0, 0);
@@ -31,7 +35,7 @@ final class RailGeometry {
         }
         var check = RailwayProjection.fix(lon, lat, 0, 0);
         if (!(Math.hypot(check.x()-x, check.y()-y) < .1)) lat = 0;
-        bytes.putInt((int)Math.round(lon*SCALE)).putInt((int)Math.round(lat*SCALE));
+        return (Math.round(lon*SCALE)<<32) | (Math.round(lat*SCALE)&0xffffffffL);
     }
 
     String encode() {
@@ -48,7 +52,7 @@ final class RailGeometry {
 
         Layer(int limit) { this.limit = limit; }
 
-        private static boolean valid(long point) {
+        static boolean valid(long point) {
             int lon = (int)(point >> 32), lat = (int)point;
             return lon >= -10*SCALE && lon <= 4*SCALE && lat >= 48*SCALE && lat <= 62*SCALE;
         }

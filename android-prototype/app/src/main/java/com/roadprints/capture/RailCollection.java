@@ -27,6 +27,10 @@ final class RailCollection {
     static RailCollection load(Context app) throws Exception { return load(app, null); }
 
     static RailCollection load(Context app, JourneyFilters filter) throws Exception {
+        return load(app,filter,null);
+    }
+
+    static RailCollection load(Context app, JourneyFilters filter, RailExplorer explorer) throws Exception {
         RailCollection result = new RailCollection(filter == null ? 60000 : 30000);
         var zone = java.time.ZoneId.systemDefault();
         var today = java.time.LocalDate.now(zone);
@@ -52,6 +56,10 @@ final class RailCollection {
                 if (filter != null && !filter.matches(summary,today,zone)) continue;
                 result.trains++;
                 JSONObject row = RailwayTrialWorker.currentAssessment(app,id);
+                if(explorer!=null) {
+                    try { explorer.track(id,java.time.Instant.parse(summary.getString("started_at")),row); }
+                    catch(java.time.DateTimeException | org.json.JSONException invalid) { result.unreadable++; }
+                }
                 boolean shown = false;
                 if (row != null && RailwayMileage.qualifies(row)) {
                     String path = row.optString("network_path_sha256");
@@ -71,14 +79,19 @@ final class RailCollection {
                         if (sections != null && result.map.add(sections.optString("track_e6"))) result.partial++;
                     } else if (row == null) result.pending++;
                 }
-                if (filter != null || !(decisions.contains("from:"+id) || decisions.contains("to:"+id))) continue;
+                if (filter != null || explorer==null && !(decisions.contains("from:"+id) || decisions.contains("to:"+id))) continue;
                 if (catalog == null) {
                     try (var input = new InputStreamReader(app.getAssets().open("rail-stations/stations.csv"),
                             StandardCharsets.UTF_8)) {
                         catalog = RailStationCatalog.read(input);
                     }
                 }
-                for (var candidate : RailVisits.candidates(JourneyStore.readRailSource(file),catalog)) {
+                JSONObject journey=JourneyStore.readRailSource(file);
+                if(journey==null || !id.equals(journey.optString("journey_id"))) { result.unreadable++; continue; }
+                for (var candidate : RailVisits.candidates(journey,catalog)) {
+                    if(explorer!=null) explorer.endpoint(id,java.time.Instant.parse(
+                            journey.optString(candidate.boarding()?"started_at":"ended_at")),candidate,
+                            RailVisits.confirmed(decisions,candidate));
                     if (!RailVisits.confirmed(decisions,candidate)) continue;
                     result.stations.put(candidate.code(),candidate.name());
                     result.events++;

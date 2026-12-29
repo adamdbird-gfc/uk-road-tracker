@@ -367,4 +367,75 @@ final class NationalRailSections {
         for (int p:ordered) geometry.append(edge(p),!reverse);
         return geometry.encode();
     }
+    // Track coverage is tied to this graph, independent of travel direction.
+    double trackMetres() {
+        double total=0;
+        for(int p=0;p<count;p+=2) total+=length(p);
+        return total;
+    }
+
+    private boolean samePoint(int p,RailwayMatcher.Fix f) {
+        // Allow only microdegree and centimetre encoding round-off.
+        return Math.hypot(x[p]*.01-f.x(),y[p]*.01-f.y())<.10;
+    }
+
+    int identify(RailwayMatcher.Fix a,RailwayMatcher.Fix b) {
+        long k=key(cell(a.x()),cell(a.y()));
+        int start=Arrays.binarySearch(cells,k), found=-1;
+        for(int i=start<0?~start:start;i<cells.length && cells[i]<=k+MASK;i++) {
+            int p=(int)cells[i]&MASK;
+            if(samePoint(p,a)&&samePoint(p+1,b) || samePoint(p,b)&&samePoint(p+1,a)) {
+                if(found!=-1) return -1;
+                found=p;
+            }
+        }
+        return found;
+    }
+
+    boolean connected(int p,int q,RailwayMatcher.Fix junction) {
+        if(p<0 || q<0 || p==q) return false;
+        int start=samePoint(p,junction)?p:p^1;
+        int end=samePoint(q,junction)?q:q^1;
+        if(!samePoint(start,junction) || !samePoint(end,junction)) return false;
+        for(int i=next[start];i!=start;i=next[i]) if(i==end) return true;
+        return false;
+    }
+
+    double credit(BitSet explored,int p) {
+        if(p<0 || explored.get(p)) return 0;
+        explored.set(p);
+        return length(p);
+    }
+
+    RailGeometry.Layer remaining(BitSet explored, MapCorridorGeometry.Bounds bounds) throws Exception {
+        var layer=new RailGeometry.Layer(12000);
+        double left=Double.MAX_VALUE,right=-left,bottom=left,top=-left;
+        if(bounds.west()>bounds.east() || bounds.east()-bounds.west()>4) return layer;
+        for(double lon:new double[]{bounds.west(),bounds.east()}) {
+            for(double lat:new double[]{bounds.north(),bounds.south()}) {
+                var f=RailwayProjection.fix(lon,lat,0,0);
+                left=Math.min(left,f.x()); right=Math.max(right,f.x());
+                bottom=Math.min(bottom,f.y()); top=Math.max(top,f.y());
+            }
+        }
+        BitSet visible=new BitSet();
+        for(int col=cell(left-250);col<=cell(right+250);col++) {
+            check();
+            long low=key(col,cell(bottom-250)),high=key(col,cell(top+250))+MASK;
+            int start=Arrays.binarySearch(cells,low);
+            for(int i=start<0?~start:start;i<cells.length && cells[i]<=high;i++) {
+                int p=(int)cells[i]&MASK;
+                if(!explored.get(p)) visible.set(p);
+            }
+        }
+        int size=visible.cardinality();
+        if(size>12000) { layer.limited=true; return layer; }
+        RailGeometry buffer=new RailGeometry(size);
+        for(int p=visible.nextSetBit(0);p>=0;p=visible.nextSetBit(p+1)) {
+            check();
+            buffer.append(edge(p),true);
+        }
+        layer.add(buffer.encode());
+        return layer;
+    }
 }
