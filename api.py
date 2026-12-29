@@ -671,8 +671,9 @@ async def match_walking_activity(payload: MatchRequest):
     finally:
         if budget:
             summary = budget.summary()
-            logger.info("walking_work points=%s calls=%s limited=%s elapsed_ms=%s outcome=%s",
-                        len(payload.points), summary['router_calls'], summary['limited_calls'], summary['elapsed_ms'], status)
+            logger.info("walking_work points=%s calls=%s limited=%s elapsed_ms=%s outcome=%s timeouts=%s call_limit=%s time_limit=%s",
+                        len(payload.points), summary['router_calls'], summary['limited_calls'], summary['elapsed_ms'], status,
+                        summary['upstream_timeouts'], summary['call_limit'], summary['time_limit'])
         walking_work.reset(token)
 
 

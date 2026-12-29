@@ -17,6 +17,7 @@ class WalkingWorkBudget:
         self.call_seconds = call_seconds
         self.calls = 0
         self.limited = 0
+        self.timeouts = 0
 
     def remaining(self):
         return max(0.0, self.deadline - time.monotonic())
@@ -33,11 +34,13 @@ class WalkingWorkBudget:
             return await asyncio.wait_for(operation(), timeout=min(self.call_seconds, self.remaining()))
         except asyncio.TimeoutError as exc:
             self.limited += 1
+            self.timeouts += 1
             raise WalkingWorkLimit('pedestrian_upstream_timeout') from exc
 
     def summary(self):
         return {'policy_version': 2, 'router_calls': self.calls, 'limited_calls': self.limited,
-                'elapsed_ms': int((time.monotonic()-self.started)*1000)}
+                'upstream_timeouts': self.timeouts, 'call_limit': self.calls >= self.max_calls,
+                'time_limit': self.remaining() <= 0, 'elapsed_ms': int((time.monotonic()-self.started)*1000)}
 
 
 walking_work = ContextVar('walking_work', default=None)

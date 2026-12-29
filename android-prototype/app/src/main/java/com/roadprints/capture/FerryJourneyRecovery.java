@@ -37,6 +37,16 @@ final class FerryJourneyRecovery {
         } catch(Exception e){throw new IllegalStateException("Journey correction needs recovery; original evidence retained",e);}
         finally {replaying=false;}
     }
+    // Reuse the store's replayable multi-file transaction, keeping the source outside map history.
+    static void commitCaptureReview(Context c,JSONObject source,JSONArray records)throws Exception {
+        if(!Thread.holdsLock(JourneyStore.class))throw new IllegalStateException("Journey store lock required");
+        resume(c);
+        String key=source.getString("journey_id")+"-r"+source.optInt("revision",1);
+        File backup=new File(c.getFilesDir(),"capture_original_"+key+".json");
+        if(!backup.exists())write(backup,source);
+        write(journal(c),new JSONObject().put("records",records));
+        resume(c);
+    }
     static int split(Context c,String id,int expectedRevision) throws Exception {
         synchronized(JourneyStore.class) {
             JSONObject source=JourneyStore.get(c,id);

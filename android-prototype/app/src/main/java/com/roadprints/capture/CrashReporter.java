@@ -304,8 +304,8 @@ public final class CrashReporter {
                     JSONObject issue = issues.optJSONObject(i); if (issue == null) continue;
                     output.append("Capture issue: ").append(issue.optString("reason"))
                             .append(" at point ").append(issue.optInt("point_index"))
-                            .append("; gap_ms=").append(issue.optLong("duration_ms", 0))
-                            .append("; displacement_m=").append(issue.optLong("displacement_m", 0)).append('\n');
+                            .append(" ").append(issue.optString("cause")).append("; gap_ms=").append(issue.optString("duration_ms", "unknown"))
+                            .append("; displacement_m=").append(issue.optString("displacement_m", "unknown")).append('\n');
                 }
             }
             String summary = sanitizeDiagnosticError(journey.optString("error_summary", ""));

@@ -205,7 +205,8 @@ final class CanonicalRoadAttribution {
         }
         if (winner == null) return new Leg(List.of(), "no_connected_alignment");
         if (alternative != null && alternative.cost - winner.cost < .75
-                && materiallyDifferent(winner, alternative, length))
+                && materiallyDifferent(winner, alternative, length)
+                && !uniqueContinuation(winner, alternative, length, best, second))
             return new Leg(List.of(), "competing_alignment");
         List<Alignment> result = new ArrayList<>();
         for (Chain chain = winner; chain != null; chain = chain.previous) {
@@ -217,6 +218,49 @@ final class CanonicalRoadAttribution {
     }
 
     private record Chain(LocalRoadNetwork.Candidate candidate, Chain previous, double cost) {}
+
+    // A shorter chain can finish just inside the join tolerance on the same
+    // way. Require the identical shared candidates and one connected end edge.
+    // A competing fork beyond the runner-up must still veto the attribution.
+    private static boolean uniqueContinuation(Chain winner, Chain alternative, double length,
+                                              Chain[] best, Chain[] second) {
+        if (!endSubset(winner, alternative, length)) return false;
+        for (Chain[] choices : new Chain[][]{best, second}) {
+            for (Chain other : choices) {
+                if (other == null || other.candidate == winner.candidate && other.previous == winner.previous)
+                    continue;
+                double remainder = 1 - other.candidate.end();
+                if (remainder * length <= JOIN_GAP && other.cost + remainder * 5 - winner.cost < .75
+                        && !endSubset(winner, other, length)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean endSubset(Chain full, Chain shorter, double length) {
+        if (full.previous == null) return false;
+        if (full.candidate != shorter.candidate) {
+            return full.previous.candidate == shorter.candidate && full.previous.previous == shorter.previous
+                    && continuation(full.candidate, shorter.candidate, length);
+        }
+        while (full.candidate == shorter.candidate) {
+            if (shorter.previous == null) {
+                return full.previous != null && full.previous.previous == null
+                        && continuation(full.previous.candidate, full.candidate, length);
+            }
+            if (full.previous == null) return false;
+            full = full.previous;
+            shorter = shorter.previous;
+        }
+        return false;
+    }
+
+    private static boolean continuation(LocalRoadNetwork.Candidate extra, LocalRoadNetwork.Candidate adjacent,
+                                        double length) {
+        return extra.edge().way == adjacent.edge().way && extra.edge().eligible && adjacent.edge().eligible
+                && !extra.edge().footOnly && !adjacent.edge().footOnly
+                && (extra.end() - extra.start()) * length <= JOIN_GAP;
+    }
 
     private static boolean materiallyDifferent(Chain first, Chain second, double length) {
         Set<LocalRoadNetwork.Edge> firstEdges = new HashSet<>(), secondEdges = new HashSet<>();

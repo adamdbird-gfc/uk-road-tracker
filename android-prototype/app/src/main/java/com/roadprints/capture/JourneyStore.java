@@ -178,14 +178,30 @@ public final class JourneyStore {
 
     static boolean applyRailwayDistance(Context context, String id, JSONObject result,
                                                         java.util.function.BooleanSupplier stop) throws Exception {
+        return commitRailwayDistance(context, id, result, stop) != null;
+    }
+
+    /** Keep the input bound to its original archive token, even after a successful write. */
+    static JSONObject commitRailwayDistance(Context context, String id, JSONObject result,
+                                              java.util.function.BooleanSupplier stop) throws Exception {
         File source = archiveFile(context, id);
         if (!source.isFile() || !fileToken(source).equals(result.optString("archive_token")))
             throw new java.util.concurrent.CancellationException();
         JSONObject journey = read(source);
         if (journey == null || !id.equals(journey.optString("journey_id"))
-                || !RailwayMileage.apply(journey, result)) return false;
-        writeRailwayDistance(context, source, journey, result.getString("archive_token"), stop);
-        return true;
+                || !(RailwayMileage.apply(journey, result) || RailwayMileage.withdrawAmbiguous(journey, result)))
+            return null;
+        JSONObject committed = new JSONObject();
+        for (java.util.Iterator<String> it = result.keys(); it.hasNext();) {
+            String key = it.next();
+            committed.put(key, result.get(key));
+        }
+        if (RailwayMileage.reassessAmbiguity(result)) {
+            committed.put("baseline_m", journey.getDouble("distance_meters"))
+                    .put("proposed_m", journey.getDouble("distance_meters"));
+        }
+        String committedToken = writeRailwayDistance(context, source, journey, result.getString("archive_token"), stop);
+        return committed.put("archive_token", committedToken);
     }
 
     static boolean restoreRailwayDistance(Context context, String id) throws Exception {
@@ -197,7 +213,7 @@ public final class JourneyStore {
         return true;
     }
 
-    private static void writeRailwayDistance(Context context, File source, JSONObject journey,
+    private static String writeRailwayDistance(Context context, File source, JSONObject journey,
                                              String token, java.util.function.BooleanSupplier stop) throws Exception {
         if (stop.getAsBoolean()) throw new java.util.concurrent.CancellationException();
         recoverRailwayWrite(context);
@@ -220,6 +236,7 @@ public final class JourneyStore {
                         throw new IOException("Could not prepare railway distance update");
                     replaceArchiveFile(temporary, source, source.lastModified());
                     completeRailwayWrite(context, preferences, id);
+                    return fileToken(source);
                 } catch (IOException failure) {
                     railwayWriteRecovered = false;
                     throw failure;
@@ -305,7 +322,7 @@ public final class JourneyStore {
         files.sort((left, right) -> Long.compare(right.lastModified(), left.lastModified()));
         List<JSONObject> summaries = new ArrayList<>();
         long started=android.os.SystemClock.elapsedRealtime();
-        try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v1")) {
+        try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v2")) {
             for(File file:files)try{JSONObject row=cache.get(file,JourneyStore::readSummary);if(row!=null)summaries.add(row);}
             catch(Exception invalid){/* Skip only the malformed source. */}
             PerformanceDiagnostics.timing("journeys_archive",android.os.SystemClock.elapsedRealtime()-started,"rows="+summaries.size()+" reads="+cache.reads+" reused="+cache.hits);
@@ -327,7 +344,7 @@ public final class JourneyStore {
     /** Reliable recent saved rows for first display, before the complete chronological list. */
     static List<JSONObject> firstSummaries(Context context,int limit) {
         migrateLegacy(context);List<File> files=archiveFiles(context);files.sort((a,b)->Long.compare(b.lastModified(),a.lastModified()));
-        List<JSONObject> rows=new ArrayList<>();try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v1")){
+        List<JSONObject> rows=new ArrayList<>();try(CompactJourneyCache cache=new CompactJourneyCache(context,"summaries-v2")){
             for(File source:files){if(rows.size()>=limit)break;try{JSONObject row=cache.get(source,JourneyStore::readSummary);if(row!=null)rows.add(row);}catch(Exception invalid){}}
         }return rows;
     }
@@ -349,7 +366,7 @@ public final class JourneyStore {
                 switch (name) {
                     case "journey_id": case "started_at": case "ended_at":
                     case "distance_meters": case "gps_point_count": case "mode": case "title":
-                    case "processing_status": case "error_summary": case "walking_outcome":
+                    case "partial_route": case "processing_status": case "error_summary": case "walking_outcome":
                         summary.put(name, readScalar(reader));
                         break;
                     case "source": case "capture_quality":
@@ -360,7 +377,7 @@ public final class JourneyStore {
                         routePointCount = readRouteGeometry(reader);
                         break;
                     case "processing_result":
-                        hasStoredMatch = readProcessingResult(reader);
+                        hasStoredMatch = readProcessingResult(reader,summary);
                         break;
                     default:
                         reader.skipValue();
@@ -449,13 +466,17 @@ public final class JourneyStore {
         return count;
     }
 
-    private static boolean readProcessingResult(JsonReader reader) throws IOException {
+    private static boolean readProcessingResult(JsonReader reader,JSONObject summary) throws IOException,org.json.JSONException {
         if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); return false; }
         boolean found = false;
         reader.beginObject();
         while (reader.hasNext()) {
             String name = reader.nextName();
             if ("geojson".equals(name)) found = readGeoJson(reader);
+            else if (("capture_partial_match".equals(name)||"timeline_partial_match".equals(name)||"walking_partial_match".equals(name))
+                    &&reader.peek()==JsonToken.BOOLEAN) {
+                if(reader.nextBoolean())summary.put("partial_route",true);
+            }
             else reader.skipValue();
         }
         reader.endObject();
@@ -868,6 +889,7 @@ public final class JourneyStore {
             mapInputs.edit().remove(journeyId).apply();
             JourneyReconciliation.forget(context, journeyId);
             RailwayTrialWorker.deleteResult(context, journeyId);
+            RailVisits.forget(context, journeyId);
             ServiceStationStore.forgetJourney(context,journeyId);
             VenueVisitStore.forgetJourney(context,journeyId);
             PlaceAnchorStore.forget(context,journeyId);
@@ -933,6 +955,7 @@ public final class JourneyStore {
             throw new IllegalStateException("Could not clear legacy journey data");
         JourneyReconciliation.forget(context, null);
         RailwayTrialWorker.clearResults(context);
+        RailVisits.store(context).edit().clear().apply();
         ServiceStationStore.clearOnDeleteAll(context);
         PlaceAnchorStore.clear(context);
         ReturnRecapStore.clear(context);
@@ -1183,6 +1206,11 @@ public final class JourneyStore {
             evidence.put("processing_result", geometry);
         }
         return MapEvidenceFingerprint.digest(evidence);
+    }
+
+    /** Read without upgrading or rewriting the source when deriving rail overlays. */
+    static JSONObject readRailSource(File file) {
+        return file.length() <= 8*1024*1024 ? read(file) : null;
     }
 
     private static JSONObject read(File file) {
