@@ -1,0 +1,35 @@
+name: Publish verified owner APK 350
+on:
+  push:
+    branches: [owner/rail-stations-350]
+    paths: [.github/workflows/publish-owner-350.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: be6145e734ffe9e89bba36481b60c07327e52cf2
+      TAG: roadprints-0.25.304-350
+      APK: Roadprints-0.25.304-350.apk
+      SHA: e96b98ca2f484158eba21b551ec0a580cc035ec6bb228000c0634b06841db043
+    steps:
+      - name: Confirm rehearsal, draft identity, signature-checked APK bytes and owner release
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          gh api "$repo/actions/runs/52599643217" | jq -e --arg source "$SOURCE" '.head_sha==$source and .conclusion=="success"'
+          gh api "$repo/releases/502940417" | jq -e --arg source "$SOURCE" --arg tag "$TAG" --arg apk "$APK" --arg sha "$SHA" '.draft and .prerelease and .tag_name==$tag and .target_commitish==$source and (.assets|length)==2 and any(.assets[]; .id==967147457 and .size==1054676901 and .name==$apk and .digest==("sha256:"+$sha)) and any(.assets[]; .name==($apk+".sha256"))'
+          gh api "$repo/releases/assets/967147457" -H "Accept: application/octet-stream" > "$APK"
+          echo "$SHA  $APK" | sha256sum -c -
+          gh api --method PATCH "$repo/releases/502940417" -F draft=false -F prerelease=true -f make_latest=false --jq '.html_url'
+          gh api "$repo/git/ref/tags/$TAG" | jq -e --arg sha "$SOURCE" '.object.sha==$sha'
+          url="https://github.com/$GH_REPO/releases/download/$TAG/$APK"
+          curl --retry 5 --retry-all-errors -fsSL "$url" -o public.apk
+          echo "$SHA  public.apk" | sha256sum -c -
+          curl --retry 5 --retry-all-errors -fsSL "$url.sha256" | grep -Fx "$SHA  $APK"
+          echo "$url"
