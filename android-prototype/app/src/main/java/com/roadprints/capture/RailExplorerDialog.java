@@ -33,6 +33,13 @@ final class RailExplorerDialog extends Dialog {
     private String query="";
     private int mode;
     private boolean closed;
+    private AlertDialog stationDialog;
+    private EditText search;
+    private Spinner filters;
+    private TextView resultInfo;
+    private LinearLayout controls;
+    private TextView key;
+    private ScrollView progress;
 
     RailExplorerDialog(Activity owner) {
         super(owner,android.R.style.Theme_Material_NoActionBar);
@@ -79,6 +86,7 @@ final class RailExplorerDialog extends Dialog {
 
     @Override protected void onStop() {
         closed=true;
+        if(stationDialog!=null) stationDialog.dismiss();
         if(overlay!=null) overlay.toggle(false);
         worker.shutdownNow();
         super.onStop();
@@ -116,7 +124,7 @@ final class RailExplorerDialog extends Dialog {
         root.addView(tabs);
         content=new FrameLayout(owner);
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
-        ScrollView progress=new ScrollView(owner);
+        progress=new ScrollView(owner);
         LinearLayout stats=column();
         progress.addView(stats);
         content.addView(progress);
@@ -127,7 +135,7 @@ final class RailExplorerDialog extends Dialog {
         tabs.addView(button("Stations",()->browse(false)),weight());
         tabs.addView(button("Map",()->browse(true)),weight());
         dashboard(stats);
-        EditText search=new EditText(owner);
+        search=new EditText(owner);
         search.setHint("Search station or code");
         search.setHintTextColor(0xffb9c5d8);
         search.setTextColor(WHITE);
@@ -138,10 +146,12 @@ final class RailExplorerDialog extends Dialog {
             public void afterTextChanged(Editable s) { query=s.toString().trim().toLowerCase(Locale.UK); filter(); }
         });
         browser.addView(search);
-        Spinner filters=new Spinner(getContext());
+        filters=new Spinner(getContext());
         filters.setAdapter(new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"All stations","Visited","Passed through","Undiscovered","Awaiting confirmation"}));
         browser.addView(filters);
+        resultInfo=label("",13,TEAL,false);
+        browser.addView(resultInfo);
         list=new ListView(owner);
         list.setAdapter(new BaseAdapter() {
             public int getCount() { return rows.size(); }
@@ -183,8 +193,8 @@ final class RailExplorerDialog extends Dialog {
         bar.setMax(data.directory.size()); bar.setProgress(n); stats.addView(bar);
         stats.addView(label("Confirm boarding or alighting in journey details. At a change, either confirmed leg counts. A pass is inferred from the track and never counts as a visit.",14,WHITE,false));
         if(checks>0) stats.addView(button("Review "+checks+" possible visits",()->{
-            ((Spinner)browser.getChildAt(1)).setSelection(4);
-            ((EditText)browser.getChildAt(0)).setText("");
+            filters.setSelection(4);
+            search.setText("");
             browse(false);
         }));
         stats.addView(label(DistanceUnits.format(owner,data.metres)+" unique track · "+
@@ -222,6 +232,8 @@ final class RailExplorerDialog extends Dialog {
             if(!query.isEmpty() && !e.title().toLowerCase(Locale.UK).contains(query)) continue;
             rows.add(e);
         }
+        resultInfo.setVisibility(list.getVisibility()==View.VISIBLE || rows.isEmpty()?View.VISIBLE:View.GONE);
+        resultInfo.setText(rows.isEmpty()?"No stations match this search":rows.size()+" stations");
         ((BaseAdapter)list.getAdapter()).notifyDataSetChanged();
         list.setSelection(0);
         if(overlay!=null) {
@@ -233,7 +245,7 @@ final class RailExplorerDialog extends Dialog {
     }
 
     private void browse(boolean showMap) {
-        content.getChildAt(0).setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);
         browser.setVisibility(View.VISIBLE);
         if(showMap && map==null) {
             map=RoutePreviewView.overview(owner);
@@ -241,14 +253,14 @@ final class RailExplorerDialog extends Dialog {
             map.setRailSections(routes.map.lines);
             if(routes.map.lines.isEmpty()) map.restoreCameraState(-2.5,54.4,5.5);
             else map.fitRoadGeometry(routes.map.lines);
-            LinearLayout controls=new LinearLayout(owner);
+            controls=new LinearLayout(owner);
             CheckBox remaining=new CheckBox(getContext());
             remaining.setText("Remaining track");
             controls.addView(remaining,weight());
             controls.addView(button(" − ",map::zoomOut));
             controls.addView(button(" + ",map::zoomIn));
             browser.addView(controls);
-            TextView key=label("",12,WHITE,false);
+            key=label("",12,WHITE,false);
             browser.addView(key);
             browser.addView(map,new LinearLayout.LayoutParams(-1,0,1));
             overlay=new RailStationOverlay(map,data,worker,this::detail,s->key.setText(
@@ -259,7 +271,13 @@ final class RailExplorerDialog extends Dialog {
             filter();
         }
         list.setVisibility(showMap?View.GONE:View.VISIBLE);
-        for(int i=3;i<browser.getChildCount();i++) browser.getChildAt(i).setVisibility(showMap?View.VISIBLE:View.GONE);
+        resultInfo.setVisibility(showMap && !rows.isEmpty()?View.GONE:View.VISIBLE);
+        if(map!=null) {
+            int state=showMap?View.VISIBLE:View.GONE;
+            controls.setVisibility(state);
+            key.setVisibility(state);
+            map.setVisibility(state);
+        }
     }
 
     private void focus(Entry e) { map.restoreCameraState(e.station.longitude,e.station.latitude,14); }
@@ -273,7 +291,7 @@ final class RailExplorerDialog extends Dialog {
         for(int i=0;i<items.length;i++) items[i]=date(history.get(i))+" · "+history.get(i).kind();
         String title=e.title()+"\n"+e.status().label;
         if(!e.visits.isEmpty()) title+="\nFirst "+date(e.visits.get(e.visits.size()-1))+" · Latest "+date(e.visits.get(0));
-        new AlertDialog.Builder(getContext()).setTitle(title).setItems(items,(dialog,i)->{
+        stationDialog=new AlertDialog.Builder(getContext()).setTitle(title).setItems(items,(dialog,i)->{
             dismiss();
             owner.startActivity(new Intent(owner,JourneyListActivity.class).putExtra("service_journey_id",history.get(i).journey()));
         }).setNeutralButton("Locate",(dialog,i)->{ browse(true); focus(e); })

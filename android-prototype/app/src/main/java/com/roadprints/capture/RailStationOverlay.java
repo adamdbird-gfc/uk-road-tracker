@@ -20,6 +20,7 @@ final class RailStationOverlay {
     private final BitSet cells=new BitSet();
     private List<RailExplorer.Entry> entries=Collections.emptyList();
     private double[] last;
+    private int width,height;
     private Future<?> pending;
     private int generation;
     private boolean enabled;
@@ -61,7 +62,13 @@ final class RailStationOverlay {
     private void query() {
         if(!enabled || worker.isShutdown()) return;
         int request=generation;
-        var bounds=view.visibleGeometryWindow();
+        if(!view.isShown() || view.getWidth()<=0 || view.getHeight()<=0) {
+            last=null;
+            return;
+        }
+        MapCorridorGeometry.Bounds bounds;
+        try { bounds=view.visibleGeometryWindow(); }
+        catch(IllegalArgumentException invalid) { message.accept("Zoom in for remaining tracks"); return; }
         pending=worker.submit(()->{
             try {
                 var layer=explorer.graph.remaining(explorer.explored,bounds);
@@ -78,7 +85,9 @@ final class RailStationOverlay {
 
     void draw(Canvas canvas) {
         double[] camera=view.cameraState();
-        if(enabled && !Arrays.equals(camera,last)) {
+        if(enabled && (!Arrays.equals(camera,last) || width!=view.getWidth() || height!=view.getHeight())) {
+            width=view.getWidth();
+            height=view.getHeight();
             last=camera;
             reset();
             if(camera[2]>=11) view.postDelayed(refresh,220);
