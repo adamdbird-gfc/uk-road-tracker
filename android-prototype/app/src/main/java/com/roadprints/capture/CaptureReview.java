@@ -227,7 +227,8 @@ final class CaptureReview {
         JSONObject result=j.optJSONObject("processing_result"),src=j.optJSONObject("source");
         return src!=null&&"android_activity_capture".equals(src.optString("type"))
                 &&"driving".equals(j.optString("mode"))&&"complete".equals(j.optString("processing_status"))
-                &&result!=null&&!j.has("journey_corrections")&&!j.has("continuity_version")
+                &&result!=null&&!j.has("journey_corrections")&&(!j.has("continuity_version")
+                    || j.has("activity_recognition_history") && !result.has("arrival_review"))
                 &&result.has("geojson")&&result.has("road_geojson")&&j.has("capture_route_samples")
                 &&!j.has("ferry_recovery");
     }
@@ -241,9 +242,10 @@ final class CaptureReview {
         JSONArray records;
         if(repairable(j)){
             JSONObject result=j.getJSONObject("processing_result");
-            int repaired=RoadContinuity.repair(offline.ref,result,j.getJSONArray("capture_route_samples"));
-            if(repaired==0)return null;
-            j.put("partial_route",result.optBoolean("capture_partial_match")).put("continuity_version",1).put("repaired_seams",repaired).put("revision",j.optInt("revision")+1);
+            boolean arrival=DrivingArrival.repair(j);
+            int repaired=j.has("continuity_version") ? 0 : RoadContinuity.repair(offline.ref,result,j.getJSONArray("capture_route_samples"));
+            if(repaired==0 && !arrival)return null;
+            j.put("partial_route",result.optBoolean("capture_partial_match")).put("continuity_version",1).put("repaired_seams",j.optInt("repaired_seams")+repaired).put("revision",j.optInt("revision")+1);
             if("validated_road_sections".equals(j.optString("distance_source")))
                 j.put("distance_meters",result.getDouble("matched_distance_m"));
             records=new JSONArray().put(j);

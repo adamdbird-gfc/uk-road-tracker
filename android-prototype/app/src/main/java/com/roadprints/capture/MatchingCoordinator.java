@@ -511,6 +511,11 @@ public final class MatchingCoordinator {
                     attempt.put("distance_integrity",integrity);
                     persistAttempt(journey,attempt);
                     DrivingJourneyPreparation.validateDistance(sectionResult,submitted);
+                    if ("driving".equals(mode) && !journey.has("journey_corrections")) {
+                        DrivingArrival.validate(sectionResult,submitted);
+                        if (sectionResult.has("excluded_detour_m"))
+                            integrity.put("excluded_detour_m",sectionResult.getDouble("excluded_detour_m"));
+                    }
                 }
                 sectionDiagnostics.put(TimelineRoadPreparation.diagnostics(sectionResult)
                         .put("section_index", index).put("submitted_points", submitted));
@@ -542,6 +547,8 @@ public final class MatchingCoordinator {
                 results.add(sectionResult);
             }
             result = TimelineRoadPreparation.merge(results);
+            if (capturedDrive && road.details.has("parked_index"))
+                result.put("capture_partial_match",true).put("partial_match_reason","walking_after_parking_excluded");
             if(capturedDrive&&"driving".equals(mode)&&!journey.has("journey_corrections")&&result.has("road_geojson")&&hasRoute(result)){
                 try(RoadReference ref=RoadContinuity.open(app)){
                     int repairs=RoadContinuity.repair(ref,result,journey.optJSONArray("capture_route_samples"));
