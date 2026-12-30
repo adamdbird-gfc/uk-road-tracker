@@ -27,6 +27,7 @@ final class RailExplorer {
     private final Map<String,List<Entry>> names=new HashMap<>();
     private final Map<Long,String> platforms=new HashMap<>();
     private final Map<Integer,String> stationNodes=new HashMap<>();
+    RailGeometry.Layer travelled;
     final BitSet explored=new BitSet();
     final NationalRailSections graph;
     final double total;

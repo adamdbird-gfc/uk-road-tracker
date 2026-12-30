@@ -83,11 +83,7 @@ public class CollectionsActivity extends Activity {
         TextView installed=text("Installed · beta access",13,TEAL,true);
         installed.setPadding(0,0,0,dp(12));
         card.addView(installed);
-        addAction(card,"Show on map",()->{
-            MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,true);
-            startActivity(new Intent(this,MapActivity.class).putExtra("show_rail",true));
-            finish();
-        });
+        addAction(card,"Show on map",()->RailExplorerDialog.openMap(this));
         addAction(card,"View progress",()->{
             startActivity(new Intent(this,ProgressActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP)

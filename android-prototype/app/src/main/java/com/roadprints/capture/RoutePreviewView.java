@@ -418,6 +418,11 @@ public class RoutePreviewView extends View {
         invalidate();
     }
 
+    void setRailCollectionSections(List<JSONArray> lines) {
+        setRailSections(lines);
+        railPaint.setColor(0xff008343);
+    }
+
     void setRailSections(List<JSONArray> lines) {
         if (railSections == lines) return;
         renderGeometry.invalidateLayer(railSections);

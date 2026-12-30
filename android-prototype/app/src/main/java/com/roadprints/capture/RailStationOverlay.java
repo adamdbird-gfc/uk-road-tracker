@@ -35,7 +35,7 @@ final class RailStationOverlay {
         this.message=message;
         dp=view.getResources().getDisplayMetrics().density;
         track.setStyle(Paint.Style.STROKE);
-        track.setColor(0xff667587);
+        track.setColor(0xff000000);
         track.setStrokeWidth(2*dp);
     }
 
@@ -75,7 +75,7 @@ final class RailStationOverlay {
                 view.post(()->{
                     if(request!=generation) return;
                     view.remainingTracks(layer.lines);
-                    message.accept(layer.limited?"Zoom in for remaining tracks":"Grey · remaining track");
+                    message.accept(layer.limited?"Zoom in for remaining tracks":"");
                 });
             } catch(Exception failure) {
                 view.post(()->{ if(request==generation) message.accept("Remaining tracks unavailable"); });
@@ -106,10 +106,9 @@ final class RailStationOverlay {
             cells.set(cell);
             visible.add(e);
             float radius=(e.status()==RailExplorer.Status.NEW?3:5)*dp;
-            pin.setColor(0xff0b1c50);
+            pin.setColor(0xffffffff);
             canvas.drawCircle(x,y,radius+1.5f*dp,pin);
-            pin.setColor(e.status()==RailExplorer.Status.VISITED?0xffffc447:
-                    e.status()==RailExplorer.Status.PASSED?0xff53d7c9:0xffffffff);
+            pin.setColor(e.status()==RailExplorer.Status.VISITED?0xff008343:0xff000000);
             canvas.drawCircle(x,y,radius,pin);
         }
     }

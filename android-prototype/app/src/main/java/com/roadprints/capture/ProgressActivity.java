@@ -805,28 +805,37 @@ public class ProgressActivity extends Activity {
         if(summary==null) {
             railLine(railFailed?"Couldn’t load station history. Reopen Progress to retry.":"Checking saved train journeys…");
         } else {
-            addRoadSummaryRow(railPanel,"Stations visited",summary.visited());
+            if(summary.networkMm()>0) {
+                railMeter(DistanceUnits.format(this,summary.coveredMm()/1000.0)+" of "+
+                        DistanceUnits.format(this,summary.networkMm()/1000.0)+" explored",summary.coveredMm(),summary.networkMm());
+            } else railLine("Railway mileage unavailable for this network.");
+            railMeter(formatCount(summary.visited())+" of "+formatCount(summary.total())+" stations visited",
+                    summary.visited(),summary.total());
             addRoadSummaryRow(railPanel,"Passed through",summary.passed());
             addRoadSummaryRow(railPanel,"Undiscovered",summary.remaining());
-            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-            bar.setMax(summary.total());
-            bar.setProgress(summary.visited());
-            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TEAL));
-            railPanel.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));
-            railLine(summary.visited()+" of "+formatCount(summary.total())+" GB stations visited");
-            if(!summary.frequent().isEmpty()) railLine("Most frequent · "+summary.frequent());
+            if(!summary.frequent().isEmpty()) railLine("Most visited · "+summary.frequent());
             if(!summary.recent().isEmpty()) railLine("Recent discoveries · "+summary.recent());
-            if(summary.networkMm()>0) {
-                railLine(DistanceUnits.format(this,summary.coveredMm()/1000.0)+" explored · "+
-                        String.format(java.util.Locale.UK,"%.2f%% of the bundled GB rail network",
-                                100.0*summary.coveredMm()/summary.networkMm()));
-                railLine("Equivalent parallel tracks count once. Connected sections from "+summary.recovered()+" partial journeys included.");
-            } else railLine("Railway mileage unavailable for this network.");
-            railLine(summary.routes());
-            railLine(summary.automatic()+" automatic boardings or alightings. Confirm or exclude visits in journey details. Passing through doesn’t count.");
-            if(summary.checks()>0) railAction("Review "+summary.checks()+" possible visits",true);
+            if(summary.checks()>0) railAction("Review "+formatCount(summary.checks())+" possible visits",true);
         }
         railAction("View stations",false);
+    }
+
+    private void railMeter(String title,long value,long total) {
+        double fraction=total>0?(double)value/total:0;
+        TextView label=new TextView(this);
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(16);
+        label.setTypeface(null,android.graphics.Typeface.BOLD);
+        label.setText(title+String.format(java.util.Locale.UK," · %.2f%%",100*fraction));
+        label.setPadding(0,dp(10),0,dp(6));
+        railPanel.addView(label);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(10000);
+        bar.setProgress((int)Math.round(fraction*10000));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TEAL));
+        var layout=new LinearLayout.LayoutParams(-1,dp(10));
+        layout.bottomMargin=dp(10);
+        railPanel.addView(bar,layout);
     }
 
     private void railLine(String message) {
@@ -841,7 +850,8 @@ public class ProgressActivity extends Activity {
     private void railAction(String title,boolean review) {
         TextView button=new TextView(this);
         button.setText(title);
-        button.setTextColor(TEAL);
+        button.setBackground(roundRect(review?GOLD:0xff263f75,dp(14)));
+        button.setTextColor(review?NAVY:Color.WHITE);
         button.setTypeface(null,android.graphics.Typeface.BOLD);
         button.setGravity(Gravity.CENTER_VERTICAL);
         button.setMinHeight(dp(48));
@@ -852,7 +862,10 @@ public class ProgressActivity extends Activity {
             stations.setOnDismissListener(dialog->stations=null);
             stations.show();
         });
-        railPanel.addView(button);
+        button.setGravity(Gravity.CENTER);
+        var params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(8);
+        railPanel.addView(button,params);
     }
 
     private void addRoadSummaryRow(LinearLayout parent, String labelText, int value) {

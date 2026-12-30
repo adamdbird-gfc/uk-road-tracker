@@ -117,6 +117,7 @@ final class RailStationProgress {
             }
         }
         var routes=RailCollection.load(app,null,data);
+        data.travelled=data.graph.travelled(data.explored);
         data.finish();
         var summary=summarise(data.directory.values(),routes.status()).withCoverage(data);
         var result=new Snapshot(data,routes,summary);

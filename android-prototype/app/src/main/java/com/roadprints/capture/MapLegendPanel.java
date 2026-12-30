@@ -78,6 +78,13 @@ final class MapLegendPanel {
                 for(String m:new String[]{"combined","cycling","on_foot"}){RadioButton choice=new RadioButton(activity);choice.setId(View.generateViewId());choice.setText(NcnProgressUi.label(m));choice.setTextColor(Color.WHITE);choice.setMinHeight(dp(activity,48));choice.setButtonTintList(ColorStateList.valueOf(0xFF67D5CC));activities.addView(choice);if(m.equals(NcnProgressStore.mode(activity)))activities.check(choice.getId());choice.setOnClickListener(v->{NcnProgressStore.mode(activity,m);changed.run();});}ncn.addView(activities);
                 body.addView(ncn);
             }
+            if(RailStationProgress.installed(activity)) {
+                TextView rail=text(activity,"UK Rail Network  ›",15,0xFFF7C450,true);
+                rail.setMinHeight(dp(activity,48));
+                rail.setGravity(Gravity.CENTER_VERTICAL);
+                rail.setOnClickListener(v->RailExplorerDialog.openMap(activity));
+                body.addView(rail);
+            }
             TextView manage=text(activity,"Manage collections",15,0xFFF7C450,true);manage.setMinHeight(dp(activity,48));manage.setGravity(Gravity.CENTER_VERTICAL);
             manage.setOnClickListener(v->activity.startActivity(new Intent(activity,CollectionsActivity.class)));body.addView(manage);
             body.addView(text(activity,"COLLECTION PINS",14,0xFF67D5CC,true));

@@ -454,6 +454,26 @@ final class NationalRailSections {
         return length(p);
     }
 
+    RailGeometry.Layer travelled(BitSet physical) throws org.json.JSONException {
+        var layer=new RailGeometry.Layer(60000);
+        for(int p=physical.nextSetBit(0);p>=0;) {
+            check();
+            int count=0;
+            int end=p;
+            while(end>=0 && count<4096) {
+                end=physical.nextSetBit(end+1);
+                count++;
+            }
+            RailGeometry buffer=new RailGeometry(count);
+            while(p!=end) {
+                buffer.append(edge(p),true);
+                p=physical.nextSetBit(p+1);
+            }
+            if(!layer.add(buffer.encode())) { layer.limited=true; break; }
+        }
+        return layer;
+    }
+
     RailGeometry.Layer remaining(BitSet explored, MapCorridorGeometry.Bounds bounds) throws Exception {
         var layer=new RailGeometry.Layer(12000);
         double left=Double.MAX_VALUE,right=-left,bottom=left,top=-left;

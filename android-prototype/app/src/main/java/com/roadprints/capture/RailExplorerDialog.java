@@ -19,9 +19,9 @@ final class RailExplorerDialog extends Dialog {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final LinearLayout root;
     private final TextView heading;
-    private final DateTimeFormatter day=DateTimeFormatter.ofPattern("d MMM uuuu",Locale.UK).withZone(ZoneId.systemDefault());
+    private final DateTimeFormatter day=DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm",Locale.UK).withZone(ZoneId.systemDefault());
     private RailExplorer data;
-    private RailCollection routes;
+    
     private RailStationOverlay overlay;
     private RoutePreviewView map;
     private ListView list;
@@ -32,7 +32,14 @@ final class RailExplorerDialog extends Dialog {
     private boolean closed;
     private AlertDialog stationDialog;
     private EditText search;
-    private Spinner filters;
+    private LinearLayout filters,tabs;
+    private boolean startMap;
+    private final String[] choices={"All stations","Visited","Passed through","Undiscovered","Awaiting confirmation"};
+    static void openMap(Activity owner) {
+        var dialog=new RailExplorerDialog(owner,false);
+        dialog.startMap=true;
+        dialog.show();
+    }
     private TextView resultInfo;
     private LinearLayout controls;
     private TextView key;
@@ -53,7 +60,7 @@ final class RailExplorerDialog extends Dialog {
         setContentView(root);
         LinearLayout bar=new LinearLayout(owner);
         bar.addView(label("Rail stations",22,WHITE,true),weight());
-        bar.addView(button("Close",this::dismiss));
+        bar.addView(RoadprintsDialog.closeControl(owner,this::dismiss));
         root.addView(bar);
         heading=label("Checking station history…",14,TEAL,true);
         root.addView(heading);
@@ -62,7 +69,6 @@ final class RailExplorerDialog extends Dialog {
             if(closed) return;
             if(snapshot==null) { heading.setText("Couldn’t load stations. Close and reopen to retry."); return; }
             data=snapshot.explorer();
-            routes=snapshot.routes();
             ready();
         });
     }
@@ -94,7 +100,8 @@ final class RailExplorerDialog extends Dialog {
     }
     private TextView button(String s,Runnable action) {
         var t=label(s,15,GOLD,true);
-        t.setBackgroundColor(PANEL);
+        t.setBackground(surface(PANEL));
+        t.setMinWidth(dp(48));
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(48));
         t.setFocusable(true);
@@ -103,13 +110,29 @@ final class RailExplorerDialog extends Dialog {
     }
     private String date(Event event) { return day.format(event.when()); }
 
+    private android.graphics.drawable.GradientDrawable surface(int color) {
+        var bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(16));
+        return bg;
+    }
+    private void highlight(LinearLayout group,int selected) {
+        for(int i=0;i<group.getChildCount();i++) {
+            TextView v=(TextView)group.getChildAt(i);
+            v.setSelected(i==selected);
+            v.setTextColor(i==selected?NAVY:WHITE);
+            v.setBackground(surface(i==selected?GOLD:0xff243e78));
+        }
+    }
     private void ready() {
-        LinearLayout tabs=new LinearLayout(owner);
+        tabs=new LinearLayout(owner);
         root.addView(tabs);
         heading.setVisibility(View.GONE);
         browser=column();
         root.addView(browser,new LinearLayout.LayoutParams(-1,0,1));
-        tabs.addView(button("Stations",()->browse(false)),weight());
+        var left=weight();
+        left.rightMargin=dp(6);
+        tabs.addView(button("Stations",()->browse(false)),left);
         tabs.addView(button("Map",()->browse(true)),weight());
         search=new EditText(owner);
         search.setHint("Search station or code");
@@ -121,11 +144,27 @@ final class RailExplorerDialog extends Dialog {
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable s) { query=s.toString().trim().toLowerCase(Locale.UK); filter(); }
         });
-        browser.addView(search);
-        filters=new Spinner(getContext());
-        filters.setAdapter(new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"All stations","Visited","Passed through","Undiscovered","Awaiting confirmation"}));
-        browser.addView(filters);
+        search.setBackground(surface(PANEL));
+        search.setPadding(dp(14),dp(10),dp(14),dp(10));
+        search.setMinHeight(dp(48));
+        var box=new LinearLayout.LayoutParams(-1,-2);
+        box.setMargins(0,dp(10),0,dp(8));
+        browser.addView(search,box);
+        var viewport=new HorizontalScrollView(owner);
+        filters=new LinearLayout(owner);
+        viewport.addView(filters);
+        viewport.setHorizontalScrollBarEnabled(false);
+        browser.addView(viewport);
+        for(int i=0;i<choices.length;i++) {
+            int index=i;
+            var params=new LinearLayout.LayoutParams(-2,-2);
+            params.rightMargin=dp(6);
+            filters.addView(button(choices[i],()->{mode=index;filter();}),params);
+        }
+        if(review) {
+            mode=4;
+            viewport.post(()->viewport.fullScroll(View.FOCUS_RIGHT));
+        }
         resultInfo=label("",13,TEAL,false);
         browser.addView(resultInfo);
         list=new ListView(owner);
@@ -136,22 +175,23 @@ final class RailExplorerDialog extends Dialog {
             public View getView(int i,View old,ViewGroup parent) {
                 Entry e=rows.get(i);
                 TextView v=old instanceof TextView?(TextView)old:label("",16,WHITE,false);
-                v.setText(e.title()+"\n"+e.status().label+(e.suggestions.isEmpty()?"":" · Check journey"));
+                v.setBackground(surface(PANEL));
+                v.setPadding(dp(14),dp(12),dp(14),dp(12));
+                v.setText(e.title()+"\n"+e.status().label+(e.suggestions.isEmpty()?"":" · "+e.suggestions.size()+" to review"));
                 v.setTextColor(e.status()==Status.VISITED?GOLD:e.status()==Status.PASSED?TEAL:WHITE);
                 return v;
             }
         });
         list.setOnItemClickListener((parent,v,i,id)->detail(rows.get(i)));
         browser.addView(list,new LinearLayout.LayoutParams(-1,0,1));
-        filters.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> parent,View v,int i,long id) { mode=i; filter(); }
-            public void onNothingSelected(AdapterView<?> parent){}
-        });
-        if(review) { mode=4; filters.setSelection(mode); }
+        list.setDivider(new android.graphics.drawable.ColorDrawable(NAVY));
+        list.setDividerHeight(dp(7));
+        browse(startMap);
         filter();
     }
 
     private void filter() {
+        highlight(filters,mode);
         rows.clear();
         for(Entry e:data.directory.values()) {
             if(mode==4?e.suggestions.isEmpty():mode!=0 && e.status().ordinal()!=mode-1) continue;
@@ -159,7 +199,10 @@ final class RailExplorerDialog extends Dialog {
             rows.add(e);
         }
         resultInfo.setVisibility(list.getVisibility()==View.VISIBLE || rows.isEmpty()?View.VISIBLE:View.GONE);
-        resultInfo.setText(rows.isEmpty()?"No stations match this search":rows.size()+" stations");
+        int checks=0;
+        for(var row:rows) checks+=row.suggestions.size();
+        resultInfo.setText(rows.isEmpty()?"No stations match this search":
+                rows.size()+(rows.size()==1?" station":" stations")+(mode==4?" · "+checks+" to review":""));
         ((BaseAdapter)list.getAdapter()).notifyDataSetChanged();
         list.setSelection(0);
         if(overlay!=null) {
@@ -171,27 +214,36 @@ final class RailExplorerDialog extends Dialog {
     }
 
     private void browse(boolean showMap) {
-        browser.setVisibility(View.VISIBLE);
+        highlight(tabs,showMap?1:0);
         if(showMap && map==null) {
             map=RoutePreviewView.overview(owner);
             map.setTrainOnly(true);
-            map.setRailSections(routes.map.lines);
-            if(routes.map.lines.isEmpty()) map.restoreCameraState(-2.5,54.4,5.5);
-            else map.fitRoadGeometry(routes.map.lines);
+            map.setRailCollectionSections(data.travelled.lines);
+            if(data.travelled.lines.isEmpty()) map.restoreCameraState(-2.5,54.4,5.5);
+            else map.fitRoadGeometry(data.travelled.lines);
             controls=new LinearLayout(owner);
             CheckBox remaining=new CheckBox(getContext());
-            remaining.setText("Remaining track");
+            remaining.setText("Remaining routes");
+            remaining.setTextColor(WHITE);
+            remaining.setChecked(true);
+            remaining.setButtonTintList(android.content.res.ColorStateList.valueOf(TEAL));
             controls.addView(remaining,weight());
-            controls.addView(button(" − ",map::zoomOut));
-            controls.addView(button(" + ",map::zoomIn));
+            var minus=button("−",map::zoomOut);
+            minus.setContentDescription("Zoom out");
+            var spacing=new LinearLayout.LayoutParams(-2,-2);
+            spacing.rightMargin=dp(6);
+            controls.addView(minus,spacing);
+            var plus=button("+",map::zoomIn);
+            plus.setContentDescription("Zoom in");
+            controls.addView(plus);
             browser.addView(controls);
             key=label("",12,WHITE,false);
             browser.addView(key);
             browser.addView(map,new LinearLayout.LayoutParams(-1,0,1));
             overlay=new RailStationOverlay(map,data,worker,this::detail,s->key.setText(
-                    "Gold · visited   Teal · passed   White · undiscovered"+(s.isEmpty()?"":"\n"+s)));
+                    "Green · explored routes and visited stations   Black · remaining"+(s.isEmpty()?"":"\n"+s)));
             map.stationOverlay=overlay;
-            overlay.toggle(false);
+            overlay.toggle(true);
             remaining.setOnCheckedChangeListener((v,on)->overlay.toggle(on));
             filter();
         }
@@ -212,14 +264,30 @@ final class RailExplorerDialog extends Dialog {
         history.addAll(e.passes);
         history.addAll(e.suggestions);
         history.sort(Comparator.comparing(Event::when).reversed());
-        String[] items=new String[history.size()];
-        for(int i=0;i<items.length;i++) items[i]=date(history.get(i))+" · "+history.get(i).kind();
-        String title=e.title()+"\n"+e.status().label;
-        if(!e.visits.isEmpty()) title+="\nFirst "+date(e.visits.get(e.visits.size()-1))+" · Latest "+date(e.visits.get(0));
-        stationDialog=new AlertDialog.Builder(getContext()).setTitle(title).setItems(items,(dialog,i)->{
-            dismiss();
-            owner.startActivity(new Intent(owner,JourneyListActivity.class).putExtra("service_journey_id",history.get(i).journey()));
-        }).setNeutralButton("Locate",(dialog,i)->{ browse(true); focus(e); })
-                .setNegativeButton("Close",null).show();
+        var body=column();
+        body.addView(label(e.status().label,16,TEAL,true));
+        if(!e.visits.isEmpty()) body.addView(label("First visit · "+date(e.visits.get(e.visits.size()-1))+
+                "\nLatest visit · "+date(e.visits.get(0)),14,WHITE,false));
+        if(!e.suggestions.isEmpty()) body.addView(label("Select a journey to confirm or exclude a visit.",14,WHITE,false));
+        for(boolean pending:new boolean[]{true,false}) {
+            boolean first=true;
+            for(var event:history) {
+                if(pending!=e.suggestions.contains(event)) continue;
+                if(first) body.addView(label(pending?"Awaiting confirmation":"Journey history",15,TEAL,true));
+                first=false;
+                var row=button(date(event)+"  ›\n"+event.kind(),()->{
+                    stationDialog.dismiss();
+                    dismiss();
+                    owner.startActivity(new Intent(owner,JourneyListActivity.class)
+                            .putExtra("service_journey_id",event.journey()));
+                });
+                row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+                var space=new LinearLayout.LayoutParams(-1,-2);
+                space.topMargin=dp(6);
+                body.addView(row,space);
+            }
+        }
+        stationDialog=RoadprintsDialog.show(owner,e.title(),"",body,"Locate on map",
+                ()->{browse(true);focus(e);},null,null);
     }
 }
