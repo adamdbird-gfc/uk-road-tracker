@@ -109,7 +109,11 @@ final class RailChallenges {
     }
 
     static RailChallenges read(InputStream stream,RailCorridors ledger) throws IOException {
-        var reader=new BufferedReader(new InputStreamReader(stream,StandardCharsets.US_ASCII));
+        java.security.MessageDigest hash;
+        try { hash=java.security.MessageDigest.getInstance("SHA-256"); }
+        catch(java.security.NoSuchAlgorithmException ex) { throw new IOException(ex); }
+        var reader=new BufferedReader(new InputStreamReader(
+                new java.security.DigestInputStream(stream,hash),StandardCharsets.US_ASCII));
         if(!RailCorridors.SOURCE.equals(reader.readLine())) throw new IOException("Unknown rail network");
         int[][] paths=new int[9][];
         for(int i=0;i<paths.length;i++) {
@@ -125,6 +129,11 @@ final class RailChallenges {
             }
         }
         if(reader.readLine()!=null) throw new IOException("Unexpected route");
+        String expected="3ac73ea6cc9dfebb49634ad7295534ccfc27cbf76a89032e0ba8f2db46053c1b";
+        byte[] actual=hash.digest();
+        for(int i=0;i<actual.length;i++)
+            if((actual[i]&255)!=Integer.parseInt(expected.substring(i*2,i*2+2),16))
+                throw new IOException("Rail route catalogue changed");
         return new RailChallenges(ledger,paths);
     }
 

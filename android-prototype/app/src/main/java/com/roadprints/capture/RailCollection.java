@@ -68,7 +68,9 @@ final class RailCollection {
                 boolean shown = false;
                 if (row != null && RailwayMileage.qualifies(row)) {
                     String path = row.optString("network_path_sha256");
-                    if (paths.contains(path) || result.map.add(row.optString("track_e6"))) {
+                    // The collection constructs its own layer from credited edges.
+                    // Avoid keeping a second, unverified display layer during assessment.
+                    if (explorer!=null || paths.contains(path) || result.map.add(row.optString("track_e6"))) {
                         paths.add(path);
                         result.mapped++;
                         result.travelled += row.getDouble("inferred_m");
@@ -81,7 +83,7 @@ final class RailCollection {
                     if ((source != null && "timeline_import".equals(source.optString("type")))
                             || (recorded && TimelineRailSections.missingEndpoint(row))) {
                         sections = display.sections(projections,file,recorded);
-                        if (sections != null && result.map.add(sections.optString("track_e6"))) result.partial++;
+                        if (sections != null && (explorer!=null || result.map.add(sections.optString("track_e6")))) result.partial++;
                     } else if (row == null) result.pending++;
                 }
                 if (filter != null || explorer==null && !(decisions.contains("from:"+id) || decisions.contains("to:"+id))) continue;

@@ -31,7 +31,7 @@ final class RailExplorerDialog extends Dialog {
     private int mode;
     private boolean closed;
     private long revision;
-    boolean changed;
+    private boolean changed;
     private AlertDialog stationDialog;
     private EditText search;
     private LinearLayout filters,tabs;
@@ -244,7 +244,9 @@ final class RailExplorerDialog extends Dialog {
             browser.addView(key);
             browser.addView(map,new LinearLayout.LayoutParams(-1,0,1));
             overlay=new RailStationOverlay(map,data,worker,this::detail,s->key.setText(
-                    "Green · explored routes and visited stations   Black · remaining"+(s.isEmpty()?"":"\n"+s)));
+                    "Green · explored routes and visited stations   Black · remaining"+
+                    (data.travelled.limited?"\nSome explored routes could not be drawn":"")+
+                    (s.isEmpty()?"":"\n"+s)));
             map.stationOverlay=overlay;
             overlay.toggle(true);
             remaining.setOnCheckedChangeListener((v,on)->overlay.toggle(on));
