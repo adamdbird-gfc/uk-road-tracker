@@ -88,7 +88,7 @@ final class RailStationProgress {
 
     private record Key(long archive,long assessments,Map<String,?> decisions) {}
     private record Cache(Key key, Summary summary, WeakReference<Snapshot> details) {}
-    record Snapshot(RailExplorer explorer,RailCollection routes) {}
+    record Snapshot(RailExplorer explorer,RailCollection routes,Summary summary) {}
     private static volatile Cache cache;
     private static Key key(Context app) {
         return new Key(JourneyStore.dataRevision(app),RailwayTrialWorker.assessmentRevision(),
@@ -110,7 +110,7 @@ final class RailStationProgress {
         var data=new RailExplorer(catalog,NationalRailwayCatalogue.displayGraph(app));
         try(var db=NationalRailwayCatalogue.open(app,Thread.currentThread()::isInterrupted)) {
             db.linkPlatforms(data);
-            try(var in=app.getAssets().open("railway/corridors-v1.gz")) {
+            try(var in=app.getAssets().open("railway/corridors-v1.gzip")) {
                 data.corridors=RailCorridors.read(in,db.sha256);
             } catch(java.io.IOException unavailable) {
                 PerformanceDiagnostics.timing("rail_corridors_unavailable",0,"index=v1");
@@ -118,11 +118,13 @@ final class RailStationProgress {
         }
         var routes=RailCollection.load(app,null,data);
         data.finish();
-        var result=new Snapshot(data,routes);
         var summary=summarise(data.directory.values(),routes.status()).withCoverage(data);
+        var result=new Snapshot(data,routes,summary);
         if(!Thread.currentThread().isInterrupted()) cache=new Cache(key,summary,new WeakReference<>(result));
         PerformanceDiagnostics.timing("rail_station_progress",SystemClock.elapsedRealtime()-started,
                 "trains="+routes.trains+" inferred="+routes.mapped+" partial="+routes.partial+" passed="+summary.passed+" recovered="+data.recovered+" automatic="+data.automatic+" unique_mm="+summary.coveredMm+" network_mm="+summary.networkMm+" held_parallel_mm="+(data.corridors==null?0:data.corridors.held));
+        // The map needs only explored bits. Release the national interval arrays.
+        data.corridors=null;
         return result;
     }
 
@@ -138,8 +140,7 @@ final class RailStationProgress {
             Key current=key(app);
             var prior=cache;
             if(prior!=null && prior.key.equals(current)) return prior.summary;
-            var snapshot=read(app,current);
-            return summarise(snapshot.explorer.directory.values(),snapshot.routes.status()).withCoverage(snapshot.explorer);
+            return read(app,current).summary;
         },callback);
     }
     void details(Activity owner,Consumer<Snapshot> callback) {

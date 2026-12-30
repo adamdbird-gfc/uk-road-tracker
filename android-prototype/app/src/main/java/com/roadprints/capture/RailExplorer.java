@@ -26,16 +26,27 @@ final class RailExplorer {
     final Map<String,Entry> directory=new LinkedHashMap<>();
     private final Map<String,List<Entry>> names=new HashMap<>();
     private final Map<Long,String> platforms=new HashMap<>();
+    private final Map<Integer,String> stationNodes=new HashMap<>();
     final BitSet explored=new BitSet();
     final NationalRailSections graph;
     final double total;
     double metres;
     int skipped, recovered, automatic;
     RailCorridors corridors;
-    private String current, firstPlatform, lastPlatform;
+    private String current;
+    private record Boundary(int edge,long point) {}
+    private Boundary firstPlatform,lastPlatform;
 
     boolean supported(String id,RailVisits.Candidate candidate) {
-        return id.equals(current) && candidate.code().equals(candidate.boarding()?firstPlatform:lastPlatform);
+        if(!id.equals(current)) return false;
+        var boundary=candidate.boarding()?firstPlatform:lastPlatform;
+        var entry=directory.get(candidate.code());
+        if(boundary==null || entry==null) return false;
+        var station=entry.station;
+        var fix=projected(boundary.point);
+        var centre=RailwayProjection.fix(station.longitude,station.latitude,0,0);
+        if(Math.hypot(fix.x()-centre.x(),fix.y()-centre.y())>station.radius) return false;
+        return candidate.code().equals(graph.endpointStation(boundary.edge,fix,stationNodes,station.radius));
     }
 
     void decide(String id,Instant time,RailVisits.Candidate candidate,boolean confirmed,boolean denied) {
@@ -74,6 +85,9 @@ final class RailExplorer {
             match=entry;
         }
         if(match==null) return;
+        int node=graph.platformNode(x,y);
+        if(node<0) return;
+        stationNodes.merge(node,match.station.code,(a,b)->a.equals(b)?a:"");
         platforms.merge(RailGeometry.pointKey(x,y),match.station.code,(a,b)->a.equals(b)?a:"");
         if(deadEnd) match.terminus=true;
     }
@@ -141,8 +155,8 @@ final class RailExplorer {
                 }
                 // Only the outer ends of supported runs at the actual start/end
                 // of the projection qualify. An intermediate platform is a pass.
-                if(data.position()==32) firstPlatform=platforms.get(previous);
-                if(!data.hasRemaining()) lastPlatform=platforms.get(b);
+                if(data.position()==32) firstPlatform=new Boundary(prior,previous);
+                if(!data.hasRemaining()) lastPlatform=new Boundary(p,b);
                 String code=platforms.get(a);
                 if(code!=null && !code.isEmpty()) passed.add(code);
             }

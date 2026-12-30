@@ -164,5 +164,5 @@ for(let j=0;j<lengths.length;j++){
 write(conflicts.length);
 for(const n of conflicts)write(n);
 console.log(conflicts.length);
-fs.writeFileSync(process.argv[3]||'android-prototype/app/src/main/assets/railway/corridors-v1.gz',zip.gzipSync(out.subarray(0,pos),{level:9}));
+fs.writeFileSync(process.argv[3]||'android-prototype/app/src/main/assets/railway/corridors-v1.gzip',zip.gzipSync(out.subarray(0,pos),{level:9}));
 console.log({edges:N,mapped:rows.size,intervals:lengths.length,refs:refs.length,totalMm:total});

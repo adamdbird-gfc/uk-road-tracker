@@ -4,7 +4,7 @@ import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
-/** Display only. Join observations through shared OSM nodes, never coordinate proximity alone. */
+/** Rail section projection. Join observations through shared OSM nodes, never coordinate proximity alone. */
 final class NationalRailSections {
     // Each endpoint has a directed index. XOR 1 crosses the edge. next walks
     // around a junction. Centimetres keep the national graph within a mobile heap.
@@ -388,6 +388,53 @@ final class NationalRailSections {
                 if(found!=-1) return -1;
                 found=p;
             }
+        }
+        return found;
+    }
+
+    // Reject co-located but disconnected nodes (e.g. stacked tracks).
+    int platformNode(double east,double north) {
+        long k=key(cell(east),cell(north));
+        int start=Arrays.binarySearch(cells,k),found=-1;
+        for(int i=start<0?~start:start;i<cells.length && cells[i]<=k+MASK;i++) {
+            int p=(int)cells[i]&MASK;
+            for(int j=p;j<=p+1;j++) if(Math.hypot(x[j]*.01-east,y[j]*.01-north)<.01) {
+                int id=node(j);
+                if(found!=-1 && found!=id) return -1;
+                found=id;
+            }
+        }
+        return found;
+    }
+
+    // Projection omits the boundary edge. Look for a uniquely named platform
+    // along connected track in the station area, never across a nearby line.
+    String endpointStation(int edge,RailwayMatcher.Fix end,Map<Integer,String> platforms,double limit) {
+        int start=samePoint(edge,end)?edge:edge^1;
+        if(!samePoint(start,end)) return null;
+        var queue=new PriorityQueue<Step>();
+        queue.add(new Step(node(start),0,null,-1));
+        var seen=new HashSet<Integer>();
+        String found=null;
+        while(!queue.isEmpty()) {
+            check();
+            Step step=queue.remove();
+            if(step.cost>limit) break;
+            if(!seen.add(step.node)) continue;
+            if(seen.size()>256) return null;
+            int p=step.node;
+            String code=platforms.get(p);
+            if(code!=null) {
+                if(code.isEmpty() || found!=null && !found.equals(code)) return null;
+                if(step.cost==0) return code;
+                found=code;
+            }
+            do {
+                int nextNode=node(p^1);
+                if(!seen.contains(nextNode) && step.cost+length(p)<=limit)
+                    queue.add(new Step(nextNode,step.cost+length(p),null,p));
+                p=next[p];
+            } while(p!=step.node);
         }
         return found;
     }

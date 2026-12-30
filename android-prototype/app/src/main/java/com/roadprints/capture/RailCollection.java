@@ -57,7 +57,11 @@ final class RailCollection {
                 result.trains++;
                 JSONObject row = RailwayTrialWorker.currentAssessment(app,id);
                 if(explorer!=null) {
-                    try { explorer.track(id,java.time.Instant.parse(summary.getString("started_at")),row); }
+                    try {
+                        var started=java.time.Instant.parse(summary.getString("started_at"));
+                        if(started.isBefore(java.time.Instant.parse(summary.getString("ended_at"))))
+                            explorer.track(id,started,row);
+                    }
                     catch(java.time.DateTimeException | org.json.JSONException invalid) { result.unreadable++; }
                 }
                 JSONObject sections=null;

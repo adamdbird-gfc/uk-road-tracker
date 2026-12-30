@@ -27,7 +27,7 @@ public class TimelineRailCorridorsTest {
 
     @Test public void packagedIndexHasOneDenominatorAndRejectsWrongReference() throws Exception {
         var assets=RuntimeEnvironment.getApplication().getAssets();
-        var c=RailCorridors.read(assets.open("railway/corridors-v1.gz"),RailCorridors.SOURCE);
+        var c=RailCorridors.read(assets.open("railway/corridors-v1.gzip"),RailCorridors.SOURCE);
         // National edge IDs are one-based. Opposite running lines on the Midland and HS1 controls.
         for(int[] pair:new int[][]{{246771,18320},{179166,132009}}) {
             c.credit(pair[0]-1);
@@ -37,9 +37,13 @@ public class TimelineRailCorridorsTest {
             assertEquals(first,c.covered);
         }
         for(int i=0;i<400969;i++) c.credit(i);
+        c.settle();
+        c.settle();
+        assertEquals(14960614819L,c.total);
+        assertEquals(534143834L,c.held);
         assertEquals(c.total,c.covered);
         try {
-            RailCorridors.read(assets.open("railway/corridors-v1.gz"),"wrong");
+            RailCorridors.read(assets.open("railway/corridors-v1.gzip"),"wrong");
             fail();
         } catch(java.io.IOException expected) {}
     }
@@ -73,6 +77,24 @@ public class TimelineRailCorridorsTest {
             assertEquals(connected?1:0,explorer.directory.get("BBB").passes.size());
             assertTrue(explorer.directory.get("BBB").visits.isEmpty());
         }
+    }
+
+    @Test public void boundaryCanReachPlatformOnlyAlongConnectedTrack() {
+        var origin=RailwayProjection.fix(-1,52,0,0);
+        double x=origin.x(),y=origin.y();
+        var g=new NationalRailSections(3,()->false);
+        g.add(1,2,x,y,x+100,y);
+        g.add(2,3,x+100,y,x+150,y);
+        g.add(4,5,x,y+2,x+150,y+2);
+        g.index();
+        var nodes=new java.util.HashMap<Integer,String>();
+        nodes.put(g.platformNode(x+150,y+2),"ABC");
+        assertNull(g.endpointStation(0,origin,nodes,250));
+        nodes.put(g.platformNode(x+150,y),"DEF");
+        assertEquals("DEF",g.endpointStation(0,origin,nodes,250));
+        assertNull(g.endpointStation(0,origin,nodes,130));
+        nodes.put(g.platformNode(x+100,y),"GHI");
+        assertNull(g.endpointStation(0,origin,nodes,250));
     }
 
     @Test public void exactThousandMilesAndRetrospectiveRemoval() {

@@ -9,7 +9,8 @@ final class RailCorridors {
     static final String SOURCE="cea7233a920bdc90130da19a4c2d5ac82e7e7001d4213c996d171c95abd4f48f";
     final int[] offsets, refs, lengths;
     private final BitSet used=new BitSet();
-    final long total;
+    private final long gross;
+    long total;
     long covered,held;
     private int[] conflicts=new int[0];
 
@@ -19,7 +20,7 @@ final class RailCorridors {
         this.lengths=lengths;
         long sum=0;
         for(int value:lengths) sum+=value;
-        total=sum;
+        gross=total=sum;
     }
 
     static RailCorridors read(InputStream stream,String digest) throws IOException {
@@ -46,10 +47,12 @@ final class RailCorridors {
             int count=in.readInt();
             if(count<0 || count>3000000) throw new IOException("Invalid conflict index");
             ledger.conflicts=new int[count];
+            long fullOverlap=0;
             for(int i=0;i<count;) {
                 int id=in.readInt(),mm=in.readInt(),n=in.readInt();
                 if(id<0 || id>=lengths.length || mm<=0 || mm>lengths[id] || n<1 || n>count-i-3)
                     throw new IOException("Invalid parallel span");
+                fullOverlap+=mm;
                 ledger.conflicts[i++]=id;
                 ledger.conflicts[i++]=mm;
                 ledger.conflicts[i++]=n;
@@ -59,7 +62,9 @@ final class RailCorridors {
                     ledger.conflicts[i++]=other;
                 }
             }
-            if(in.read()!=-1 || ledger.total!=15494758653L) throw new IOException("Unexpected network length");
+            // The full network undergoes precisely the same settlement as a trip union.
+            ledger.total=ledger.gross-fullOverlap;
+            if(in.read()!=-1 || ledger.total!=14960614819L) throw new IOException("Unexpected network length");
             return ledger;
         }
     }
@@ -80,8 +85,8 @@ final class RailCorridors {
         covered+=held;
         held=0;
         for(int i=0;i<conflicts.length;) {
-            int id=conflicts[i++],mm=conflicts[i++],end=i+1+conflicts[i];
-            i++;
+            int id=conflicts[i++],mm=conflicts[i++],count=conflicts[i++];
+            int end=i+count;
             if(used.get(id)) for(int j=i;j<end;j++) if(used.get(conflicts[j])) {
                 held+=mm;
                 break;
