@@ -171,6 +171,22 @@ public class ProgressActivity extends Activity {
     protected void onResume() {
         super.onResume();navigation.resume(this);if(loadedStats!=null&&!loadedStats.pending){navigation.frame(statisticsContent,"first_content", "cache=retained");if(!loadedStats.summaryOnly&&loadedRevision==JourneyStore.progressRevision(this))navigation.frame(statisticsContent,"ready","cache=retained");}
         RailwayTrialWorker.resume(this);
+        // Footer navigation retains this activity while Collections changes the installation.
+        boolean installed=RailStationProgress.installed(this);
+        if(installed!=progressJumpChips.containsKey(RailStationProgress.ID)) {
+            railSummary=null;
+            if(installed) {
+                addProgressJump((LinearLayout)jumpScroll.getChildAt(0),RailStationProgress.TITLE,RailStationProgress.ID);
+                if(findProgressSection(RailStationProgress.ID)==null) appendRailPanel(statisticsContent);
+            } else {
+                var chip=progressJumpChips.remove(RailStationProgress.ID);
+                ((LinearLayout)jumpScroll.getChildAt(0)).removeView(chip);
+                var panel=findProgressSection(RailStationProgress.ID);
+                if(panel!=null) statisticsContent.removeView(panel);
+                railPanel=null;
+            }
+            statisticsScroll.post(this::updateActiveProgressJump);
+        }
         if(RailStationProgress.installed(this)) {
             railFailed=false;
             railLoader.summary(this,result->{
@@ -651,15 +667,7 @@ public class ProgressActivity extends Activity {
         }
         NcnProgressUi.add(this,parent);
         railPanel=null;
-        if(RailStationProgress.installed(this)) {
-            LinearLayout section=statisticsPanel(RailStationProgress.TITLE);
-            section.setTag("progress:"+RailStationProgress.ID);
-            railPanel=new LinearLayout(this);
-            railPanel.setOrientation(LinearLayout.VERTICAL);
-            section.addView(railPanel);
-            parent.addView(section);
-            bindRailPanel();
-        }
+        if(RailStationProgress.installed(this)) appendRailPanel(parent);
         if (statisticsScroll != null) statisticsScroll.post(this::updateActiveProgressJump);
         }finally{PerformanceDiagnostics.timing("progress_bind",android.os.SystemClock.elapsedRealtime()-bindWall,"main_cpu_ms="+(android.os.Debug.threadCpuTimeNanos()-bindCpu)/1000000+" sections="+parent.getChildCount());}
 
@@ -693,6 +701,7 @@ public class ProgressActivity extends Activity {
 
     private void addProgressJump(LinearLayout row, String label, String section) {
         TextView chip = new TextView(this);
+        chip.setTag("progress-jump:"+section);
         chip.setText(label);chip.setMinHeight(dp(48));
         chip.setTextSize(12);
         chip.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -777,6 +786,16 @@ public class ProgressActivity extends Activity {
         heading.setPadding(0, 0, 0, dp(14));
         panel.addView(heading);
         return panel;
+    }
+
+    private void appendRailPanel(LinearLayout parent) {
+        LinearLayout section=statisticsPanel(RailStationProgress.TITLE);
+        section.setTag("progress:"+RailStationProgress.ID);
+        railPanel=new LinearLayout(this);
+        railPanel.setOrientation(LinearLayout.VERTICAL);
+        section.addView(railPanel);
+        parent.addView(section);
+        bindRailPanel();
     }
 
     private void bindRailPanel() {

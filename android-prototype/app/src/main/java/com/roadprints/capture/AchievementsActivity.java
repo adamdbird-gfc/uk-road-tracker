@@ -96,6 +96,10 @@ public class AchievementsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         celebrationHostResumed=true;
+        if(shownSnapshot!=null && RailStationProgress.installed(this)!=groupAnchors.containsKey(RailStationProgress.TITLE)) {
+            railSummary=null;
+            render(shownSnapshot);
+        }
         if(RailStationProgress.installed(this)) {
             railFailed=false;
             railLoader.summary(this,result->{

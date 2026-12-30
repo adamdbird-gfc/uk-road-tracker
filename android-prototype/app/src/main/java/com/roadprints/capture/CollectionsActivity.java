@@ -89,7 +89,9 @@ public class CollectionsActivity extends Activity {
             finish();
         });
         addAction(card,"View progress",()->{
-            startActivity(new Intent(this,ProgressActivity.class).putExtra("progress_section",RailStationProgress.ID));
+            startActivity(new Intent(this,ProgressActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("progress_section",RailStationProgress.ID));
             finish();
         });
         TextView remove = text("Remove collection",14,0xFFFF8A8A,false);

@@ -68,4 +68,70 @@ public class TimelineRailStationProgressTest {
             assertEquals(count>=RailExplorer.CAPITAL.size(),rows.get(3).unlocked);
         }
     }
+
+    private android.widget.TextView find(android.view.View view,String title) {
+        if(view instanceof android.widget.TextView label && title.contentEquals(label.getText())) return label;
+        if(view instanceof android.view.ViewGroup group) for(int i=0;i<group.getChildCount();i++) {
+            var found=find(group.getChildAt(i),title);
+            if(found!=null) return found;
+        }
+        return null;
+    }
+
+    @Test public void installedCollectionUsesNativeActionsAndProgressLink() {
+        var app=RuntimeEnvironment.getApplication();
+        app.getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",true).commit();
+        app.getSharedPreferences("roadprints_ncn_national_v2",0).edit().putBoolean("enabled",true).commit();
+        CollectionAccessStore.installForTesting(app,CollectionAccessStore.SPOONS);
+        var controller=org.robolectric.Robolectric.buildActivity(CollectionsActivity.class).create();
+        try {
+            var screen=controller.get();
+            var root=screen.getWindow().getDecorView();
+            assertNull(find(root,"Explore stations"));
+            assertNull(find(root,"View stations"));
+            assertNotNull(find(root.findViewWithTag("ncn_collection_card"),"View progress"));
+            android.view.View card=root.findViewWithTag("rail_collection_card");
+            assertNotNull(find(card,"Installed · beta access"));
+            assertNotNull(find(card,"Show on map"));
+            assertNotNull(find(card,"Remove collection"));
+            find(card,"View progress").performClick();
+            var intent=org.robolectric.Shadows.shadowOf(screen).getNextStartedActivity();
+            assertEquals(ProgressActivity.class.getName(),intent.getComponent().getClassName());
+            assertEquals("rail",intent.getStringExtra("progress_section"));
+        } finally { controller.destroy(); }
+    }
+
+    @Test public void nativeProgressAndAchievementJumpTargetsUseStationEvidence() throws Exception {
+        var app=RuntimeEnvironment.getApplication();
+        app.getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",true).commit();
+        var progress=org.robolectric.Robolectric.buildActivity(ProgressActivity.class).create();
+        try {
+            var root=progress.get().getWindow().getDecorView();
+            assertNotNull(root.findViewWithTag("progress-jump:rail"));
+            assertNotNull(find(root.findViewWithTag("progress:rail"),"View stations"));
+            assertNull(find(root,"All Aboard"));
+        } finally { progress.destroy(); }
+
+        var controller=org.robolectric.Robolectric.buildActivity(AchievementsActivity.class).create();
+        try {
+            var screen=controller.get();
+            var root=screen.getWindow().getDecorView();
+            var summary=AchievementsActivity.class.getDeclaredField("railSummary");
+            summary.setAccessible(true);
+            summary.set(screen,new RailStationProgress.Summary(2609,25,20,0,0,0,"","",""));
+            var render=AchievementsActivity.class.getDeclaredMethod("render",AchievementStore.Snapshot.class);
+            render.setAccessible(true);
+            var snapshot=new AchievementStore.Snapshot(new ArrayList<>(),new ArrayList<>(),0);
+            render.invoke(screen,snapshot);
+            assertNotNull(root.findViewWithTag("achievement-jump:Rail Explorer"));
+            for(String name:new String[]{"All Aboard","Station Collector","Century Express",
+                    "Capital Connections","End of the Line","Thousand Miler","ON HOLD"})
+                assertNotNull(name,find(root,name));
+            assertNull(find(root,"View stations"));
+            app.getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",false).commit();
+            render.invoke(screen,snapshot);
+            assertNull(root.findViewWithTag("achievement-jump:Rail Explorer"));
+            assertNull(find(root,"Thousand Miler"));
+        } finally { controller.destroy(); }
+    }
 }
