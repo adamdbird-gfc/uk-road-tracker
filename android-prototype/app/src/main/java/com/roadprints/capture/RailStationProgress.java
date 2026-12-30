@@ -19,15 +19,25 @@ final class RailStationProgress {
     }
 
     record Summary(int total,int visited,int passed,int checks,int capitals,int termini,
-                   String frequent,String recent,String routes,long coveredMm,long networkMm,int recovered,int automatic) {
+                   String frequent,String recent,String routes,long coveredMm,long networkMm,int recovered,int automatic,
+                   List<RailChallenges.Award> challenges,int reviewStations) {
+        Summary(int total,int visited,int passed,int checks,int capitals,int termini,String frequent,
+                String recent,String routes,long coveredMm,long networkMm,int recovered,int automatic) {
+            this(total,visited,passed,checks,capitals,termini,frequent,recent,routes,coveredMm,networkMm,
+                    recovered,automatic,Collections.emptyList(),0);
+        }
         Summary(int total,int visited,int passed,int checks,int capitals,int termini,String frequent,String recent,String routes) {
             this(total,visited,passed,checks,capitals,termini,frequent,recent,routes,0,0,0,0);
         }
 
         Summary withCoverage(RailExplorer data) {
             var c=data.corridors;
+            var awards=RailChallenges.stations(data.directory);
+            if(data.challenges!=null) awards.addAll(data.challenges.routes());
+            int pending=0;
+            for(var entry:data.directory.values()) if(!entry.suggestions.isEmpty()) pending++;
             return new Summary(total,visited,passed,checks,capitals,termini,frequent,recent,routes,
-                    c==null?0:c.covered,c==null?0:c.total,data.recovered,data.automatic);
+                    c==null?0:c.covered,c==null?0:c.total,data.recovered,data.automatic,awards,pending);
         }
         int remaining() { return total-visited-passed; }
 
@@ -41,6 +51,7 @@ final class RailStationProgress {
             rows.add(goal("terminal","End of the Line",termini,1,"Visit a station with a mapped track end"));
             if(networkMm>0) rows.add(goal("miles","Thousand Miler",(int)(coveredMm/1609344L),1000,
                     "Explore 1,000 miles of distinct railway routes"));
+            for(var award:challenges) rows.add(award.card());
             return rows;
         }
     }
@@ -52,7 +63,7 @@ final class RailStationProgress {
         return row;
     }
 
-    private static AchievementStore.Progress goal(String id,String title,int count,int target,String description) {
+    static AchievementStore.Progress goal(String id,String title,int count,int target,String description) {
         var definition=new AchievementStore.Definition("rail-"+id,"",title,description,"",
                 "rail-stations",target,null,0,0,0);
         definition.collectionId=ID;
@@ -116,6 +127,13 @@ final class RailStationProgress {
                 PerformanceDiagnostics.timing("rail_corridors_unavailable",0,"index=v1");
             }
         }
+        if(data.corridors!=null) {
+            try(var in=app.getAssets().open("railway/collection-v1.txt")) {
+                data.challenges=RailChallenges.read(in,data.corridors);
+            } catch(java.io.IOException | NumberFormatException unavailable) {
+                PerformanceDiagnostics.timing("rail_challenges_unavailable",0,"index=v1");
+            }
+        }
         var routes=RailCollection.load(app,null,data);
         data.travelled=data.graph.travelled(data.explored);
         data.finish();
@@ -125,6 +143,7 @@ final class RailStationProgress {
         PerformanceDiagnostics.timing("rail_station_progress",SystemClock.elapsedRealtime()-started,
                 "trains="+routes.trains+" inferred="+routes.mapped+" partial="+routes.partial+" passed="+summary.passed+" recovered="+data.recovered+" automatic="+data.automatic+" unique_mm="+summary.coveredMm+" network_mm="+summary.networkMm+" held_parallel_mm="+(data.corridors==null?0:data.corridors.held));
         // The map needs only explored bits. Release the national interval arrays.
+        data.challenges=null;
         data.corridors=null;
         return result;
     }

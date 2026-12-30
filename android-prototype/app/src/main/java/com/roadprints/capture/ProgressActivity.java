@@ -815,7 +815,7 @@ public class ProgressActivity extends Activity {
             addRoadSummaryRow(railPanel,"Undiscovered",summary.remaining());
             if(!summary.frequent().isEmpty()) railLine("Most visited · "+summary.frequent());
             if(!summary.recent().isEmpty()) railLine("Recent discoveries · "+summary.recent());
-            if(summary.checks()>0) railAction("Review "+formatCount(summary.checks())+" possible visits",true);
+            if(summary.checks()>0) railAction("Review "+formatCount(summary.checks())+" possible visits at "+formatCount(summary.reviewStations())+(summary.reviewStations()==1?" station":" stations"),true);
         }
         railAction("View stations",false);
     }

@@ -558,8 +558,17 @@ public class AchievementsActivity extends Activity {
             groupAnchors.put(RailStationProgress.TITLE,anchor);
             if(railSummary==null) content.addView(text(railFailed?"Station history unavailable. Reopen to retry.":
                     "Checking station history…",14,MUTED,false));
-            for(var item:visible) if(RailStationProgress.ID.equals(item.definition.collectionId))
+            String lastGroup="";
+            for(var item:visible) if(RailStationProgress.ID.equals(item.definition.collectionId)) {
+                String group=RailChallenges.group(item.definition.id);
+                if(!group.equals(lastGroup)) {
+                    TextView label=text(group,16,TEAL,true);
+                    label.setPadding(0,dp(16),0,dp(8));
+                    content.addView(label);
+                    lastGroup=group;
+                }
                 content.addView(achievementCard(item));
+            }
             // Keep this card visible, outside both the unlocked and available totals.
             if(railSummary!=null && railSummary.networkMm()==0) content.addView(achievementCard(RailStationProgress.heldMileage()));
         }

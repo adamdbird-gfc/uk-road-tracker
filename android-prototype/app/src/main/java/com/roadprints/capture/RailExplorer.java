@@ -34,6 +34,7 @@ final class RailExplorer {
     double metres;
     int skipped, recovered, automatic;
     RailCorridors corridors;
+    RailChallenges challenges;
     private String current;
     private record Boundary(int edge,long point) {}
     private Boundary firstPlatform,lastPlatform;
@@ -121,6 +122,7 @@ final class RailExplorer {
         if(p<0) return;
         metres+=graph.credit(explored,p);
         if(corridors!=null) corridors.credit(p>>1);
+        if(challenges!=null) challenges.credited(p>>1);
     }
 
     private void process(String id,Instant when,JSONObject receipt,boolean partial) {
@@ -134,6 +136,7 @@ final class RailExplorer {
         if(data.remaining()==0 || data.remaining()%16!=0 || data.remaining()>RailGeometry.MAX_EDGES*16) { skipped++; return; }
         while(data.hasRemaining()) if(!RailGeometry.Layer.valid(data.getLong())) { skipped++; return; }
         data.rewind();
+        if(challenges!=null) challenges.begin(id,when);
         Set<String> passed=new HashSet<>(),excluded=new HashSet<>();
         for(String end:receipt.optString("inferred_endpoints").split(" → ")) excluded.add(normal(end));
         long last=0,previous=0;
@@ -145,7 +148,9 @@ final class RailExplorer {
             int p=a==b?-1:graph.identify(projected(a),projected(b));
             if(p<0) incomplete=true;
             if(!partial) credit(p);
-            if(a!=last || b==previous || !graph.connected(prior,p,projected(a))) {
+            boolean linked=a==last && b!=previous && graph.connected(prior,p,projected(a));
+            if(challenges!=null) challenges.section(p>>1,linked);
+            if(!linked) {
                 exclude(excluded,a);
                 exclude(excluded,last);
             } else {
