@@ -91,6 +91,8 @@ final class RailChallenges {
 
     // The order of each span is significant. A reversal, a missing edge or a
     // journey boundary resets the match. Parallel Forth spans are alternatives.
+    // No dated passenger-service association is bundled in v1.
+    RailServiceHistory services;
     private final int[][] paths;
     private final RailCorridors ledger;
     private final Event[] crossings=new Event[4];
@@ -150,6 +152,7 @@ final class RailChallenges {
     void credited(int edge) {
         for(int i=ledger.offsets[edge];i<ledger.offsets[edge+1];i++) {
             int atom=ledger.refs[i];
+            if(services!=null) services.credit(atom,trip);
             if(scenicAtoms.get(atom)) observed.merge(atom,trip,RailChallenges::earlier);
         }
     }
@@ -171,7 +174,7 @@ final class RailChallenges {
                 completed.size(),4,completed.size()==4?last:null,completed));
         for(int i=0;i<4;i++) {
             BitSet seen=new BitSet();
-            long total=0,covered=0;
+            BitSet travelled=new BitSet();
             Event latest=null;
             int gaps=0;
             boolean gap=false;
@@ -183,13 +186,13 @@ final class RailChallenges {
                     int atom=ledger.refs[j];
                     if(seen.get(atom)) continue;
                     seen.set(atom);
-                    total+=ledger.lengths[atom];
                     Event proof=observed.get(atom);
                     if(proof==null) continue;
-                    covered+=ledger.lengths[atom];
+                    travelled.set(atom);
                     if(latest==null || ORDER.compare(latest,proof)<0) latest=proof;
                 }
             }
+            long covered=ledger.measure(travelled),total=ledger.measure(seen);
             boolean complete=gaps==0 && covered==total && total>0;
             int percent=complete?100:(int)Math.min(99,covered*100/Math.max(1,total));
             String detail=String.format(Locale.UK,"%.1f of %.1f mi · %d gaps",covered/1609344.0,total/1609344.0,gaps);

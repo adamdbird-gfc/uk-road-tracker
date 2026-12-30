@@ -23,6 +23,7 @@ final class RailExplorer {
         String title() { return station.name+" ("+station.code+")"; }
     }
     static final List<String> CAPITAL=Arrays.asList("CST","CHX","EUS","FST","KGX","LST","MYB","PAD","STP","VIC","WAT");
+    final Map<Event,RailVisits.Candidate> pendingDecisions=new IdentityHashMap<>();
     final Map<String,Entry> directory=new LinkedHashMap<>();
     private final Map<String,List<Entry>> names=new HashMap<>();
     private final Map<Long,String> platforms=new HashMap<>();
@@ -100,7 +101,11 @@ final class RailExplorer {
         if(confirmed) {
             e.passes.removeIf(event->event.journey.equals(id));
             e.visits.add(new Event(id,time,candidate.boarding()?"Boarded":"Alighted"));
-        } else e.suggestions.add(new Event(id,time,candidate.boarding()?"Check boarding":"Check alighting"));
+        } else {
+            Event event=new Event(id,time,candidate.boarding()?"Check boarding":"Check alighting");
+            e.suggestions.add(event);
+            pendingDecisions.put(event,candidate);
+        }
     }
 
     private static RailwayMatcher.Fix projected(long key) {

@@ -67,13 +67,21 @@ final class RailCorridors {
     // and paying its shared length. Child tables have already been evaluated.
     // Absent intervals can always be omitted for free. Adding an observation
     // therefore increases the minimum loss by at most the observed length.
-    private long loss(boolean entireNetwork) {
+    long measure(BitSet selection) {
+        long sum=0;
+        for(int i=selection.nextSetBit(0);i>=0;i=selection.nextSetBit(i+1)) sum+=lengths[i];
+        return sum-loss(false,selection);
+    }
+
+    private long loss(boolean entireNetwork) { return loss(entireNetwork,used); }
+
+    private long loss(boolean entireNetwork,BitSet selection) {
         int[] scores=new int[rows];
         int cursor=0,row=0;
         long loss=0;
         while(cursor<program.length) {
             int id=program[cursor++],count=program[cursor++];
-            int omit=entireNetwork || used.get(id)?lengths[id]:0;
+            int omit=entireNetwork || selection.get(id)?lengths[id]:0;
             for(int i=0;i<count;i++) {
                 int without=omit+program[cursor++],children=program[cursor++];
                 while(children-->0) without+=scores[program[cursor++]];

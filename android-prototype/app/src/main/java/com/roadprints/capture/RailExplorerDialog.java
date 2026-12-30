@@ -30,6 +30,8 @@ final class RailExplorerDialog extends Dialog {
     private String query="";
     private int mode;
     private boolean closed;
+    private long revision;
+    boolean changed;
     private AlertDialog stationDialog;
     private EditText search;
     private LinearLayout filters,tabs;
@@ -68,6 +70,7 @@ final class RailExplorerDialog extends Dialog {
         loader.details(owner,snapshot->{
             if(closed) return;
             if(snapshot==null) { heading.setText("Couldn’t load stations. Close and reopen to retry."); return; }
+            revision=snapshot.revision();
             data=snapshot.explorer();
             ready();
         });
@@ -259,16 +262,69 @@ final class RailExplorerDialog extends Dialog {
 
     private void focus(Entry e) { map.restoreCameraState(e.station.longitude,e.station.latitude,14); }
 
+    // Keep edits bound to the original endpoint evidence. A changed archive or
+    // a decision made elsewhere invalidates this sheet instead of overwriting it.
+    private void actions(LinearLayout body,RailVisits.Candidate candidate) {
+        var prefs=RailVisits.store(owner);
+        String original=prefs.getString(candidate.key(),null);
+        var choices=new LinearLayout(owner);
+        var receipt=label("",14,TEAL,true);
+        var undo=button("Undo",()->{});
+        var saved=new LinearLayout(owner);
+        saved.addView(receipt,weight());
+        saved.addView(undo);
+        saved.setVisibility(View.GONE);
+        for(boolean confirm:new boolean[]{true,false}) {
+            var action=button(confirm?"Confirm":"Exclude",()->{
+                if(revision!=JourneyStore.dataRevision(owner) ||
+                        !Objects.equals(original,prefs.getString(candidate.key(),null)) ||
+                        RailVisits.confirmed(prefs,candidate) || RailVisits.denied(prefs,candidate)) {
+                    choices.setVisibility(View.GONE);
+                    saved.setVisibility(View.VISIBLE);
+                    receipt.setText("Journey changed. Reopen to review.");
+                    undo.setVisibility(View.GONE);
+                    changed=true;
+                    return;
+                }
+                String decision=(confirm?"":"!")+candidate.evidence();
+                prefs.edit().putString(candidate.key(),decision).apply();
+                changed=true;
+                choices.setVisibility(View.GONE);
+                saved.setVisibility(View.VISIBLE);
+                receipt.setText(confirm?"Visit confirmed":"Visit excluded");
+                undo.setOnClickListener(view->{
+                    if(revision!=JourneyStore.dataRevision(owner) ||
+                            !decision.equals(prefs.getString(candidate.key(),null))) {
+                        receipt.setText("Journey changed. Reopen to review.");
+                        undo.setVisibility(View.GONE);
+                        return;
+                    }
+                    prefs.edit().putString(candidate.key(),original).apply();
+                    saved.setVisibility(View.GONE);
+                    choices.setVisibility(View.VISIBLE);
+                });
+            });
+            action.setBackground(surface(confirm?GOLD:0xff243e78));
+            action.setTextColor(confirm?NAVY:WHITE);
+            var params=weight();
+            if(confirm) params.rightMargin=dp(6);
+            choices.addView(action,params);
+        }
+        body.addView(choices);
+        body.addView(saved);
+    }
+
     private void detail(Entry e) {
         ArrayList<Event> history=new ArrayList<>(e.visits);
         history.addAll(e.passes);
         history.addAll(e.suggestions);
         history.sort(Comparator.comparing(Event::when).reversed());
+        changed=false;
         var body=column();
         body.addView(label(e.status().label,16,TEAL,true));
         if(!e.visits.isEmpty()) body.addView(label("First visit · "+date(e.visits.get(e.visits.size()-1))+
                 "\nLatest visit · "+date(e.visits.get(0)),14,WHITE,false));
-        if(!e.suggestions.isEmpty()) body.addView(label("Select a journey to confirm or exclude a visit.",14,WHITE,false));
+        if(!e.suggestions.isEmpty()) body.addView(label("Confirm only if you boarded or got off here. Tap a date to view the journey.",14,WHITE,false));
         for(boolean pending:new boolean[]{true,false}) {
             boolean first=true;
             for(var event:history) {
@@ -285,9 +341,36 @@ final class RailExplorerDialog extends Dialog {
                 var space=new LinearLayout.LayoutParams(-1,-2);
                 space.topMargin=dp(6);
                 body.addView(row,space);
+                if(pending && data.pendingDecisions.containsKey(event))
+                    actions(body,data.pendingDecisions.get(event));
             }
         }
         stationDialog=RoadprintsDialog.show(owner,e.title(),"",body,"Locate on map",
                 ()->{browse(true);focus(e);},null,null);
+        stationDialog.setOnDismissListener(dialog->{
+            if(!changed || closed) return;
+            // Re-read once per batch, never run an archive scan per tap.
+            browser.setVisibility(View.GONE);
+            tabs.setVisibility(View.GONE);
+            heading.setText("Updating station visits…");
+            heading.setVisibility(View.VISIBLE);
+            loader.details(owner,snapshot->{
+                if(closed) return;
+                if(snapshot==null) {
+                    heading.setText("Visits saved. Reopen to refresh.");
+                    return;
+                }
+                revision=snapshot.revision();
+                data=snapshot.explorer();
+                heading.setVisibility(View.GONE);
+                tabs.setVisibility(View.VISIBLE);
+                browser.setVisibility(View.VISIBLE);
+                filter();
+                if(overlay!=null) {
+                    overlay.replace(data);
+                    map.setRailCollectionSections(data.travelled.lines);
+                }
+            });
+        });
     }
 }

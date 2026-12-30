@@ -221,7 +221,7 @@ public class ProgressActivity extends Activity {
     @Override
     protected void onPause() {
         railLoader.stop();
-        if(stations!=null) stations.dismiss();
+        if(stations!=null) { stations.setOnDismissListener(null); stations.dismiss(); stations=null; }
         RailwayTrialWorker.pause();
         if (statisticsScroll != null) savedScrollY = statisticsScroll.getScrollY();
         stopLocalRoadProgressTicker();
@@ -815,6 +815,12 @@ public class ProgressActivity extends Activity {
             addRoadSummaryRow(railPanel,"Undiscovered",summary.remaining());
             if(!summary.frequent().isEmpty()) railLine("Most visited · "+summary.frequent());
             if(!summary.recent().isEmpty()) railLine("Recent discoveries · "+summary.recent());
+            if(!summary.operators().isEmpty()) {
+                railLine("Routes served by each operator. Shared routes can count towards several networks.");
+                for(var share:summary.operators()) railMeter(share.operator()+" · "+
+                        DistanceUnits.format(this,share.explored()/1000.0)+" of "+
+                        DistanceUnits.format(this,share.eligible()/1000.0),share.explored(),share.eligible());
+            }
             if(summary.checks()>0) railAction("Review "+formatCount(summary.checks())+" possible visits at "+formatCount(summary.reviewStations())+(summary.reviewStations()==1?" station":" stations"),true);
         }
         railAction("View stations",false);
@@ -859,7 +865,15 @@ public class ProgressActivity extends Activity {
         button.setOnClickListener(v->{
             if(stations!=null) return;
             stations=new RailExplorerDialog(this,review);
-            stations.setOnDismissListener(dialog->stations=null);
+            stations.setOnDismissListener(dialog->{
+                stations=null;
+                if(!isFinishing() && !isDestroyed() && RailStationProgress.installed(this))
+                    railLoader.summary(this,result->{
+                        railSummary=result;
+                        railFailed=result==null;
+                        bindRailPanel();
+                    });
+            });
             stations.show();
         });
         button.setGravity(Gravity.CENTER);

@@ -20,11 +20,11 @@ final class RailStationProgress {
 
     record Summary(int total,int visited,int passed,int checks,int capitals,int termini,
                    String frequent,String recent,String routes,long coveredMm,long networkMm,int recovered,int automatic,
-                   List<RailChallenges.Award> challenges,int reviewStations) {
+                   List<RailChallenges.Award> challenges,int reviewStations,List<RailServiceHistory.Share> operators) {
         Summary(int total,int visited,int passed,int checks,int capitals,int termini,String frequent,
                 String recent,String routes,long coveredMm,long networkMm,int recovered,int automatic) {
             this(total,visited,passed,checks,capitals,termini,frequent,recent,routes,coveredMm,networkMm,
-                    recovered,automatic,Collections.emptyList(),0);
+                    recovered,automatic,Collections.emptyList(),0,Collections.emptyList());
         }
         Summary(int total,int visited,int passed,int checks,int capitals,int termini,String frequent,String recent,String routes) {
             this(total,visited,passed,checks,capitals,termini,frequent,recent,routes,0,0,0,0);
@@ -34,10 +34,16 @@ final class RailStationProgress {
             var c=data.corridors;
             var awards=RailChallenges.stations(data.directory);
             if(data.challenges!=null) awards.addAll(data.challenges.routes());
+            List<RailServiceHistory.Share> shares=Collections.emptyList();
+            if(data.challenges!=null && data.challenges.services!=null) {
+                var services=data.challenges.services;
+                shares=services.shares();
+                awards.add(services.award(shares));
+            }
             int pending=0;
             for(var entry:data.directory.values()) if(!entry.suggestions.isEmpty()) pending++;
             return new Summary(total,visited,passed,checks,capitals,termini,frequent,recent,routes,
-                    c==null?0:c.covered,c==null?0:c.total,data.recovered,data.automatic,awards,pending);
+                    c==null?0:c.covered,c==null?0:c.total,data.recovered,data.automatic,awards,pending,shares);
         }
         int remaining() { return total-visited-passed; }
 
@@ -99,7 +105,7 @@ final class RailStationProgress {
 
     private record Key(long archive,long assessments,Map<String,?> decisions) {}
     private record Cache(Key key, Summary summary, WeakReference<Snapshot> details) {}
-    record Snapshot(RailExplorer explorer,RailCollection routes,Summary summary) {}
+    record Snapshot(RailExplorer explorer,long revision,Summary summary) {}
     private static volatile Cache cache;
     private static Key key(Context app) {
         return new Key(JourneyStore.dataRevision(app),RailwayTrialWorker.assessmentRevision(),
@@ -138,7 +144,7 @@ final class RailStationProgress {
         data.travelled=data.graph.travelled(data.explored);
         data.finish();
         var summary=summarise(data.directory.values(),routes.status()).withCoverage(data);
-        var result=new Snapshot(data,routes,summary);
+        var result=new Snapshot(data,key.archive,summary);
         if(!Thread.currentThread().isInterrupted()) cache=new Cache(key,summary,new WeakReference<>(result));
         PerformanceDiagnostics.timing("rail_station_progress",SystemClock.elapsedRealtime()-started,
                 "trains="+routes.trains+" inferred="+routes.mapped+" partial="+routes.partial+" passed="+summary.passed+" recovered="+data.recovered+" automatic="+data.automatic+" unique_mm="+summary.coveredMm+" network_mm="+summary.networkMm+" held_parallel_mm="+(data.corridors==null?0:data.corridors.held));

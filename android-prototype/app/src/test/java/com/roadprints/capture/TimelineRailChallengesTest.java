@@ -97,4 +97,59 @@ public class TimelineRailChallengesTest {
             assertEquals(1,awards.get(4).done());
         }
     }
+    @Test public void sharedServiceSectionCreditsOnlyEligibleDatesAndOncePerNetwork() {
+        int tenMiles=16093440;
+        var index=new RailCorridors(new int[]{0,1,2,3},new int[]{0,0,1},new int[]{tenMiles,tenMiles});
+        var day=Instant.EPOCH;
+        var history=new RailServiceHistory(index,RailCorridors.SOURCE,"fixture",Set.of("A","B"),List.of(
+                new RailServiceHistory.Period("A",day,day.plusSeconds(20),new int[]{0,1,2}),
+                new RailServiceHistory.Period("B",day.plusSeconds(10),day.plusSeconds(20),new int[]{1})));
+        history.credit(0,new Event("expired",day.plusSeconds(20),"Journey"));
+        history.credit(0,new Event("early",day,"Journey"));
+        assertFalse(history.award(history.shares()).card().unlocked);
+        assertEquals(0,history.shares().get(1).explored());
+        history.credit(0,new Event("shared",day.plusSeconds(10),"Journey"));
+        var shares=history.shares();
+        assertEquals(tenMiles,shares.get(0).explored());
+        assertEquals(tenMiles*2,shares.get(0).eligible());
+        assertEquals(tenMiles,shares.get(1).explored());
+        assertTrue(history.award(shares).card().unlocked);
+        assertEquals("shared",history.award(shares).proof().journey());
+        assertEquals(0,index.covered);
+    }
+
+    @Test public void reviewActionsAreBrandedAndReversible() throws Exception {
+        var controller=Robolectric.buildActivity(android.app.Activity.class).setup();
+        var activity=controller.get();
+        var prefs=RailVisits.store(activity);
+        var candidate=new RailVisits.Candidate("from:review-test","proof","BRI","Bristol",true);
+        prefs.edit().remove(candidate.key()).commit();
+        activity.getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",false).commit();
+        var dialog=new RailExplorerDialog(activity,true);
+        try {
+            var revision=RailExplorerDialog.class.getDeclaredField("revision");
+            revision.setAccessible(true);
+            revision.setLong(dialog,JourneyStore.dataRevision(activity));
+            var actions=RailExplorerDialog.class.getDeclaredMethod("actions",android.widget.LinearLayout.class,RailVisits.Candidate.class);
+            actions.setAccessible(true);
+            var body=new android.widget.LinearLayout(activity);
+            actions.invoke(dialog,body,candidate);
+            var options=(android.widget.LinearLayout)body.getChildAt(0);
+            var saved=(android.widget.LinearLayout)body.getChildAt(1);
+            options.getChildAt(0).performClick();
+            assertTrue(RailVisits.confirmed(prefs,candidate));
+            saved.getChildAt(1).performClick();
+            assertFalse(prefs.contains(candidate.key()));
+            options.getChildAt(1).performClick();
+            assertTrue(RailVisits.denied(prefs,candidate));
+            prefs.edit().putString(candidate.key(),"other").commit();
+            saved.getChildAt(1).performClick();
+            assertEquals("other",prefs.getString(candidate.key(),null));
+        } finally {
+            prefs.edit().remove(candidate.key()).commit();
+            activity.getSharedPreferences("rail-explorer",0).edit().remove("enabled").commit();
+            dialog.dismiss();
+            controller.pause().stop().destroy();
+        }
+    }
 }

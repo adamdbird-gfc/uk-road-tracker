@@ -760,7 +760,11 @@ public class OwnerUpgradeTest {
         assertNotNull(awardRoot.findViewWithTag("achievement-jump:Rail Explorer"));
         for(String name:new String[]{"All Aboard","Station Collector","Century Express","Capital Connections",
                 "End of the Line","Thousand Miler"}) assertNotNull(name,findLabel(awardRoot,name));
-        assertNotNull(findLabel(awardRoot,"ON HOLD"));
+        assertTrue(summary.networkMm()>0);
+        assertNull(findLabel(awardRoot,"ON HOLD"));
+        for(String name:new String[]{"The Great Railway Architects","Isambard, We Thank You!",
+                "Masters of Engineering","Across the Dales"})
+            assertNotNull(name,findLabel(awardRoot,name));
         var screen=(MapActivity)runner.startActivitySync(new Intent(ctx,MapActivity.class)
                 .putExtra("show_rail",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
         for(int i=0;i<600;i++) {

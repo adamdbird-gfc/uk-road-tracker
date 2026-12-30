@@ -11,7 +11,7 @@ final class RailStationOverlay {
     final Paint track=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pin=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RoutePreviewView view;
-    private final RailExplorer explorer;
+    private RailExplorer explorer;
     private final ExecutorService worker;
     private final Consumer<RailExplorer.Entry> select;
     private final Consumer<String> message;
@@ -37,6 +37,12 @@ final class RailStationOverlay {
         track.setStyle(Paint.Style.STROKE);
         track.setColor(0xff000000);
         track.setStrokeWidth(2*dp);
+    }
+
+    void replace(RailExplorer data) {
+        explorer=data;
+        toggle(enabled);
+        view.invalidate();
     }
 
     void filter(List<RailExplorer.Entry> entries) {
