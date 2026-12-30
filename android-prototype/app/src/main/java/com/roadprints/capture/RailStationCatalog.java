@@ -9,9 +9,13 @@ import java.util.List;
 /** Bundled public station data: lookup never transmits a device location. */
 final class RailStationCatalog {
     static final class Station {
-        final String code, name;
+        final String code, name, country;
         final double latitude, longitude, radius;
         Station(String code, String name, double latitude, double longitude) {
+            this(code,name,latitude,longitude,"");
+        }
+        Station(String code,String name,double latitude,double longitude,String country) {
+            this.country=country;
             this.code = code; this.name = name; this.latitude = latitude; this.longitude = longitude;
             // Large termini need to include the platform ends, not just the concourse.
             this.radius = "STP".equals(code) ? 650 : ("SHF".equals(code) ? 350 : 250);
@@ -30,7 +34,7 @@ final class RailStationCatalog {
             try {
                 double lat = Double.parseDouble(values.get(1)), lon = Double.parseDouble(values.get(2));
                 if (Double.isFinite(lat) && Double.isFinite(lon) && lat >= 49 && lat <= 61 && lon >= -9 && lon <= 3)
-                    catalog.stations.add(new Station(values.get(3), values.get(0), lat, lon));
+                    catalog.stations.add(new Station(values.get(3), values.get(0), lat, lon,values.size()>5?values.get(5):""));
             } catch (NumberFormatException ignored) { /* Skip invalid reference rows. */ }
         }
         if (catalog.stations.size() < 2000) throw new IOException("Incomplete rail station reference");

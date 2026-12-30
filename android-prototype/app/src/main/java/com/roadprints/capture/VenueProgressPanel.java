@@ -23,12 +23,37 @@ import java.util.TreeMap;
 final class VenueProgressPanel {
     private static final int TEAL=0xFF67D5CC,MUTED=0xFFB9C5D8,GOLD=0xFFF7C450;
     private VenueProgressPanel(){}
-    static void populate(Activity activity,String collection,LinearLayout panel,Set<String> expanded,Runnable changed){
-        populateFiltered(activity,collection,panel,expanded,changed,"","All",true);
+    private static final java.util.concurrent.ExecutorService LOAD=java.util.concurrent.Executors.newSingleThreadExecutor(
+            r->new Thread(r,"venue-progress"));
+    private record Snapshot(JSONArray venues,Set<String> completed,JSONArray records) {}
+    private static Snapshot read(android.content.Context app,String collection) {
+        return new Snapshot(VenueCollection.catalogue(app,collection),new HashSet<>(VenueCollection.completed(app,collection)),
+                VenueVisitStore.records(app,collection));
     }
-    private static void populateFiltered(Activity activity,String collection,LinearLayout panel,Set<String> expanded,Runnable changed,String query,String filter,boolean controls){
-        JSONArray all=VenueCollection.catalogue(activity,collection),pubs=new JSONArray();
-        Set<String> completed=VenueCollection.completed(activity,collection);
+    static void populateAsync(Activity activity,String collection,LinearLayout panel,Set<String> expanded,Runnable changed) {
+        var app=activity.getApplicationContext();
+        var loading=text(activity,"Loading visits…",13,MUTED,false);
+        panel.addView(loading);
+        LOAD.execute(()->{
+            Snapshot snapshot;
+            try { snapshot=read(app,collection); }
+            catch(RuntimeException failure) {
+                activity.runOnUiThread(()->loading.setText("Couldn’t load visits. Reopen Progress to retry."));
+                return;
+            }
+            activity.runOnUiThread(()->{
+                if(activity.isFinishing() || activity.isDestroyed() || panel.getParent()==null || loading.getParent()!=panel) return;
+                panel.removeView(loading);
+                populateFiltered(activity,collection,panel,expanded,changed,"","All",true,snapshot);
+            });
+        });
+    }
+    static void populate(Activity activity,String collection,LinearLayout panel,Set<String> expanded,Runnable changed){
+        populateFiltered(activity,collection,panel,expanded,changed,"","All",true,read(activity,collection));
+    }
+    private static void populateFiltered(Activity activity,String collection,LinearLayout panel,Set<String> expanded,Runnable changed,String query,String filter,boolean controls,Snapshot snapshot){
+        JSONArray all=snapshot.venues,pubs=new JSONArray();
+        Set<String> completed=snapshot.completed;
         for(int i=0;i<all.length();i++){
             JSONObject row=all.optJSONObject(i);if(row==null)continue;
             boolean visited=completed.contains(row.optString("id"));
@@ -67,14 +92,14 @@ final class VenueProgressPanel {
                 Button choice=button(activity,label);choice.setTag("venue_filter:"+collection+":"+label);choices.add(choice);
                 addCompactButton(activity,filters,choice,choices.size()==1?0:8);styleFilter(activity,choice,"All".equals(label));
                 choice.setOnClickListener(v->{selected[0]=label;for(Button item:choices)styleFilter(activity,item,label.contentEquals(item.getText()));
-                    results.removeAllViews();populateFiltered(activity,collection,results,expanded,changed,search.getText().toString().trim(),label,false);});
+                    results.removeAllViews();populateFiltered(activity,collection,results,expanded,changed,search.getText().toString().trim(),label,false,snapshot);});
             }
             panel.addView(filters);panel.addView(results);
             android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());Runnable[] refresh={null};
             search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){
-                if(refresh[0]!=null)handler.removeCallbacks(refresh[0]);refresh[0]=()->{results.removeAllViews();populateFiltered(activity,collection,results,expanded,changed,search.getText().toString().trim(),selected[0],false);};handler.postDelayed(refresh[0],200);
+                if(refresh[0]!=null)handler.removeCallbacks(refresh[0]);refresh[0]=()->{results.removeAllViews();populateFiltered(activity,collection,results,expanded,changed,search.getText().toString().trim(),selected[0],false,snapshot);};handler.postDelayed(refresh[0],200);
             }public void afterTextChanged(android.text.Editable e){}});
-            populateFiltered(activity,collection,results,expanded,changed,"","All",false);return;
+            populateFiltered(activity,collection,results,expanded,changed,"","All",false,snapshot);return;
         }
         Set<String> visited=completed;
         Map<String,Map<String,List<JSONObject>>> groups=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -112,7 +137,7 @@ final class VenueProgressPanel {
             });
         }
         Map<String,JSONObject> archived=new TreeMap<>();
-        JSONArray records=VenueVisitStore.records(activity,collection);
+        JSONArray records=snapshot.records;
         for(int i=0;i<records.length();i++){
             JSONObject record=records.optJSONObject(i);if(record==null||!"All".equals(filter)||!query.isEmpty()||PubVisitStore.find(all,record.optString("venue_id"))!=null)continue;
             try{archived.put(record.optString("venue_id"),new JSONObject().put("id",record.getString("venue_id"))

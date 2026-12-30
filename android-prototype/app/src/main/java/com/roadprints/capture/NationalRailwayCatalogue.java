@@ -153,5 +153,55 @@ final class NationalRailwayCatalogue implements NationalRailway.Graph, AutoClose
         return String.valueOf((int)Math.floor(metres/128));
     }
 
+    private static java.lang.ref.WeakReference<NationalRailSections> shared =
+            new java.lang.ref.WeakReference<>(null);
+
+    static synchronized NationalRailSections displayGraph(Context app) throws Exception {
+        var graph=shared.get();
+        if (graph!=null) return graph;
+        BooleanSupplier stop=()->Thread.currentThread().isInterrupted();
+        try (var catalogue=open(app,stop)) {
+            graph=catalogue.readSections(stop);
+            shared=new java.lang.ref.WeakReference<>(graph);
+            return graph;
+        }
+    }
+
+    NationalRailSections readSections(BooleanSupplier stop) {
+        int size=(int)android.database.DatabaseUtils.longForQuery(db,"SELECT count(*) FROM edge",null);
+        var graph=new NationalRailSections(size,stop);
+        // Keyset pages avoid Android cursor-window rescans on a national table.
+        long last=-1;
+        while (true) {
+            int rows=0;
+            try (Cursor c=db.rawQuery("SELECT id,a,b,ax,ay,bx,by FROM edge WHERE id>? ORDER BY id LIMIT 4096",
+                    new String[]{Long.toString(last)})) {
+                while (c.moveToNext()) {
+                    last=c.getLong(0);
+                    graph.add(c.getLong(1),c.getLong(2),c.getDouble(3),c.getDouble(4),c.getDouble(5),c.getDouble(6));
+                    rows++;
+                }
+            }
+            if (rows<4096) break;
+        }
+        graph.index();
+        return graph;
+    }
+
+    void linkPlatforms(RailExplorer explorer) {
+        String sql="SELECT s.name,s.x,s.y,"
+                +"coalesce((SELECT ax FROM edge WHERE a=t.node LIMIT 1),(SELECT bx FROM edge WHERE b=t.node LIMIT 1)),"
+                +"coalesce((SELECT ay FROM edge WHERE a=t.node LIMIT 1),(SELECT by FROM edge WHERE b=t.node LIMIT 1)),"
+                +"(SELECT count(*) FROM edge WHERE a=t.node)+(SELECT count(*) FROM edge WHERE b=t.node)"
+                +" FROM attachment t JOIN station s ON s.id=t.station";
+        try(Cursor c=db.rawQuery(sql,null)) {
+            while(c.moveToNext()) {
+                if(Thread.currentThread().isInterrupted()) throw new CancellationException();
+                if(!c.isNull(3) && !c.isNull(4))
+                    explorer.attach(c.getString(0),c.getDouble(1),c.getDouble(2),c.getDouble(3),c.getDouble(4),c.getInt(5)==1);
+            }
+        }
+    }
+
     @Override public void close() { db.close(); }
 }

@@ -27,6 +27,7 @@ final class MapLegendPanel {
         LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,-2);lineParams.topMargin=dp(activity,4);lineParams.bottomMargin=dp(activity,10);body.addView(lines,lineParams);
         for(MapLayerPreferences.Layer layer:MapLayerPreferences.Layer.values()){
             if(layer==MapLayerPreferences.Layer.BOUNDARIES&&!townMap)continue;
+            if(layer==MapLayerPreferences.Layer.RAIL&&townMap)continue;
             LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(activity,4),0,dp(activity,4));
             LinearLayout.LayoutParams sampleParams=new LinearLayout.LayoutParams(dp(activity,40),dp(activity,48));sampleParams.rightMargin=dp(activity,6);
             row.addView(new Sample(activity,layer.color,null,layer==MapLayerPreferences.Layer.BOUNDARIES),sampleParams);
@@ -76,6 +77,13 @@ final class MapLegendPanel {
                 RadioGroup activities=new RadioGroup(activity);
                 for(String m:new String[]{"combined","cycling","on_foot"}){RadioButton choice=new RadioButton(activity);choice.setId(View.generateViewId());choice.setText(NcnProgressUi.label(m));choice.setTextColor(Color.WHITE);choice.setMinHeight(dp(activity,48));choice.setButtonTintList(ColorStateList.valueOf(0xFF67D5CC));activities.addView(choice);if(m.equals(NcnProgressStore.mode(activity)))activities.check(choice.getId());choice.setOnClickListener(v->{NcnProgressStore.mode(activity,m);changed.run();});}ncn.addView(activities);
                 body.addView(ncn);
+            }
+            if(RailStationProgress.installed(activity)) {
+                TextView rail=text(activity,"UK Rail Network  ›",15,0xFFF7C450,true);
+                rail.setMinHeight(dp(activity,48));
+                rail.setGravity(Gravity.CENTER_VERTICAL);
+                rail.setOnClickListener(v->RailExplorerDialog.openMap(activity));
+                body.addView(rail);
             }
             TextView manage=text(activity,"Manage collections",15,0xFFF7C450,true);manage.setMinHeight(dp(activity,48));manage.setGravity(Gravity.CENTER_VERTICAL);
             manage.setOnClickListener(v->activity.startActivity(new Intent(activity,CollectionsActivity.class)));body.addView(manage);

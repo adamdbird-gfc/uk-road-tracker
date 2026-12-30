@@ -63,6 +63,25 @@ final class RailwayMileage {
         return true;
     }
 
+    static boolean reassessAmbiguity(JSONObject row) {
+        return "ambiguous".equals(row.optString("confidence"))
+                && NationalRailway.INFERENCE_VERSION.equals(row.optString("network_inference_version"))
+                && NationalRailwayCatalogue.VERSION.equals(row.optString("network_catalogue"))
+                && approvedCatalogue(row);
+    }
+
+    static boolean withdrawAmbiguous(JSONObject journey, JSONObject row) throws JSONException {
+        JSONObject previous = journey.optJSONObject(PROVENANCE);
+        if (!reassessAmbiguity(row) || previous == null || !"train".equals(journey.optString("mode"))
+                || !"national-search-r2".equals(previous.optString("network_inference_version"))
+                || !journey.getString("journey_id").equals(row.optString("journey_id"))
+                || !journey.getString("journey_id").equals(previous.optString("journey_id"))
+                || !row.optString("network_catalogue_sha256").equals(previous.optString("network_catalogue_sha256"))
+                || !Double.isFinite(previous.optDouble(ORIGINAL))
+                || journey.optDouble(DISTANCE) != previous.optDouble(DISTANCE)) return false;
+        return restore(journey);
+    }
+
     static boolean restore(JSONObject journey) throws JSONException {
         JSONObject provenance = journey.optJSONObject(PROVENANCE);
         if (provenance == null) return false;

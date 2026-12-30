@@ -13,7 +13,7 @@ final class NetworkFirstRailway {
     static final String VERSION = "north-kent-passenger-r1";
     static final String SHA256 = "80f4486253e94658b7128411b9c52b29e07e7dddd04c4f8392ae8af6afc5d340";
     private static final int CELL = 128;
-    private static final double SEARCH = 124;
+    static final double SEARCH = 124;
     private static final int MAX_ASSET_BYTES = 225006;
     private static final String[] BRANCHES = {"Sidcup", "Bexleyheath", "Woolwich and Greenwich"};
     private static final RailwayMatcher.Fix GRAVESEND = RailwayProjection.fix(.366990, 51.441029, 0, 0);
@@ -21,9 +21,16 @@ final class NetworkFirstRailway {
 
     record Outcome(String confidence, String reason, String branch, String alternatives,
                    double metres, int witnesses, String endpoints, String pathId,
-                   long candidateMs, long evidenceMs, int paths) {}
+                   long candidateMs, long evidenceMs, int paths, String geometry) {
+        Outcome(String confidence, String reason, String branch, String alternatives,
+                double metres, int witnesses, String endpoints, String pathId,
+                long candidateMs, long evidenceMs, int paths) {
+            this(confidence, reason, branch, alternatives, metres, witnesses, endpoints, pathId,
+                    candidateMs, evidenceMs, paths, "");
+        }
+    }
     private record Stop(long id, double x, double y) {}
-    private record Route(int branch, boolean qualified, int start, int end, short[] order,
+    private record Route(int branch, boolean qualified, int start, int end, short[] order, int[] sequence,
                          double[] offset, double metres, String pathId) {}
     private record Score(Route route, EvidenceScore evidence) {}
     record EvidenceScore(int contradictions, int progression, int witnesses,
@@ -90,12 +97,14 @@ final class NetworkFirstRailway {
                 throw new IOException("Railway path route");
             short[] order = new short[edges.length];
             Arrays.fill(order, (short) -1);
+            int[] sequence = new int[count];
             double[] offset = new double[count];
             double metres = 0;
             StringJoiner ids = new StringJoiner(",");
             for (int j = 0; j < count; j++) {
                 int index = input.readUnsignedShort();
                 if (index >= edges.length || order[index] != -1) throw new IOException("Railway path topology");
+                sequence[j] = index;
                 order[index] = (short) j;
                 offset[j] = metres;
                 metres += edges[index].length();
@@ -104,7 +113,7 @@ final class NetworkFirstRailway {
             if (metres > 55_000) throw new IOException("Railway path length");
             String id = RegionalRailwayCatalogue.hex(MessageDigest.getInstance("SHA-256")
                     .digest(ids.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
-            routes[i] = new Route(branch, qualified, first, last, order, offset, metres, id);
+            routes[i] = new Route(branch, qualified, first, last, order, sequence, offset, metres, id);
         }
         if (input.read() != -1) throw new IOException("Railway paths trailing data");
     }
@@ -209,9 +218,98 @@ final class NetworkFirstRailway {
         Score selected = reverse ? null : qualified[winner];
         if (selected == null) return new Outcome("partial", "network_catalogue_held", BRANCHES[winner], "",
                 0, plausible[winner].evidence.witnesses, endpoints, "", candidateMs, evidenceMs, hypotheses.length);
+        Route route = selected.route;
+        var ordered = new RailwayMatcher.Edge[route.offset.length];
+        for (int i = 0; i < route.order.length; i++)
+            if (route.order[i] >= 0) ordered[route.order[i]] = edges[i];
+        RailGeometry geometry = new RailGeometry(ordered.length);
+        for (var edge : ordered) geometry.append(edge, true);
         return new Outcome("inferred", "network_route_inferred", BRANCHES[winner], "",
                 selected.route.metres, selected.evidence.witnesses, endpoints, selected.route.pathId,
-                candidateMs, evidenceMs, hypotheses.length);
+                candidateMs, evidenceMs, hypotheses.length, geometry.encode());
+    }
+
+    boolean covers(RailwayMatcher.Fix point) {
+        for (int p:grid.getOrDefault(key(cell(point.x()),cell(point.y())),EMPTY))
+            if (edges[p].hit(point).residual()<=24) return true;
+        return false;
+    }
+
+    boolean extendsBeyondRegion(List<RailwayMatcher.Fix> fixes) {
+        int outside=0;
+        for (var fix:fixes) {
+            if (!grid.containsKey(key(cell(fix.x()),cell(fix.y()))) && ++outside>=3) return true;
+        }
+        return false;
+    }
+
+    // Untimed Timeline points are display evidence only. A triple must progress
+    // along a single route. Draw only interior edges shared by every viable
+    // alternative, never extend to a station, and never issue a mileage receipt.
+    String timelineSections(List<RailwayMatcher.Fix> points, BooleanSupplier stop) {
+        if (points.size() < 3 || points.size() > RailwayMatcher.MAX_FIXES) return "";
+        int[] previous = null, before = null;
+        BitSet supported = new BitSet(edges.length);
+        int[] order = new int[edges.length];
+        int used = 0;
+        for (var point : points) {
+            check(stop);
+            int[] current = new int[routes.length];
+            Arrays.fill(current,-1);
+            double[] nearest = new double[routes.length];
+            Arrays.fill(nearest,24);
+            for (int edge : grid.getOrDefault(key(cell(point.x()),cell(point.y())),EMPTY)) {
+                double residual = edges[edge].hit(point).residual();
+                if (residual > 24) continue;
+                for (int i=0; i<routes.length; i++) {
+                    int position = routes[i].order[edge];
+                    if (position < 0 || residual > nearest[i]) continue;
+                    nearest[i] = residual;
+                    current[i] = position;
+                }
+            }
+            if (before != null) {
+                BitSet common = null;
+                int[] first = null;
+                int from=0, to=0;
+                for (int i=0; i<routes.length; i++) {
+                    int a=before[i], b=previous[i], c=current[i];
+                    if (a<0 || b<0 || c<0 || !((a<b && b<c) || (a>b && b>c))) continue;
+                    int[] path = routes[i].sequence;
+                    if (first == null) {
+                        first=path;
+                        from=a;
+                        to=c;
+                        common=new BitSet(edges.length);
+                        for (int j=Math.min(a,c)+1; j<Math.max(a,c); j++) common.set(path[j]);
+                    } else {
+                        for (int e=common.nextSetBit(0); e>=0; e=common.nextSetBit(e+1)) {
+                            int j=routes[i].order[e];
+                            if (j<=Math.min(a,c) || j>=Math.max(a,c)) common.clear(e);
+                        }
+                    }
+                    if (common.isEmpty()) break;
+                }
+                if (first != null && !common.isEmpty()) {
+                    int step = from<to ? 1 : -1;
+                    for (int j=from+step; j!=to; j+=step) {
+                        int edge=first[j];
+                        if (common.get(edge) && !supported.get(edge)) {
+                            supported.set(edge);
+                            order[used++]=step*(edge+1);
+                        }
+                    }
+                }
+            }
+            before=previous;
+            previous=current;
+        }
+        RailGeometry geometry=new RailGeometry(used);
+        for (int i=0; i<used; i++) {
+            if ((i&63)==0) check(stop);
+            geometry.append(edges[Math.abs(order[i])-1],order[i]>0);
+        }
+        return geometry.encode();
     }
 
     private static long elapsed(long start) { return (System.nanoTime()-start)/1_000_000; }

@@ -400,6 +400,41 @@ public class RoutePreviewView extends View {
         invalidate();
     }
 
+    private final Paint railPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private List<JSONArray> railSections = Collections.emptyList();
+
+    RailStationOverlay stationOverlay;
+    private List<JSONArray> remainingTracks=Collections.emptyList();
+    void remainingTracks(List<JSONArray> tracks) {
+        renderGeometry.invalidateLayer(remainingTracks);
+        remainingTracks=tracks;
+        invalidate();
+    }
+    boolean hasRailSections() { return !railSections.isEmpty(); }
+    private boolean trainOnly;
+    void setTrainOnly(boolean enabled) {
+        if (trainOnly && !enabled) focusedFitGeometry=null;
+        trainOnly=enabled;
+        invalidate();
+    }
+
+    void setRailCollectionSections(List<JSONArray> lines) {
+        setRailSections(lines);
+        railPaint.setColor(0xff008343);
+    }
+
+    void setRailSections(List<JSONArray> lines) {
+        if (railSections == lines) return;
+        renderGeometry.invalidateLayer(railSections);
+        railSections = lines;
+        railPaint.setColor(MapLayerPreferences.Layer.RAIL.color);
+        railPaint.setStyle(Paint.Style.STROKE);
+        railPaint.setStrokeWidth(dp(4));
+        railPaint.setStrokeCap(Paint.Cap.ROUND);
+        railPaint.setStrokeJoin(Paint.Join.ROUND);
+        invalidate();
+    }
+
     public void setFerrySegments(List<JSONArray> routes) {
         renderGeometry.invalidateLayer(ferrySegments);
         ferrySegments.clear();
@@ -633,6 +668,7 @@ public class RoutePreviewView extends View {
                         tapNearestRouteEdge(event.getX(), event.getY());
                     return true;
                 }
+                if(stationOverlay!=null && stationOverlay.tap(event.getX(),event.getY())) return true;
                 if(tapMilepost(event.getX(),event.getY()))return true;
                 if (tapNcn(event.getX(),event.getY()))return true;
                 if (tapServiceStation(event.getX(), event.getY())) return true;
@@ -868,12 +904,15 @@ public class RoutePreviewView extends View {
                     drawEndpoint(canvas, endRoute, endRoute.length() - 1,
                             Color.rgb(190, 55, 55), "E");
             }
-        } else if (discoveryReplay == null) {
+        } else if (!trainOnly && discoveryReplay == null && railSections.isEmpty()) {
             if (showEmptyMessage) { if (!overviewLoading && ncnOverlay==null && mapLocation==null) drawEmptyMessage(canvas); }
             else drawMessage(canvas, "Not enough GPS points for a route preview");
         }
 
         if (roadsLayer >= 0) canvas.restoreToCount(roadsLayer);
+        if(stationOverlay!=null && !remainingTracks.isEmpty()) drawRoadLayer(canvas,remainingTracks,stationOverlay.track);
+        if (!railSections.isEmpty() && discoveryReplay == null) drawRoadLayer(canvas, railSections, railPaint);
+        if(stationOverlay!=null) stationOverlay.draw(canvas);
         long roadsFinished=android.os.SystemClock.elapsedRealtime();
         drawNcn(canvas);
         long ncnFinished=android.os.SystemClock.elapsedRealtime();
@@ -1719,13 +1758,13 @@ public class RoutePreviewView extends View {
         }
     }
 
-    private float screenX(double longitude) {
+    float screenX(double longitude) {
         double world = mapTileSize() * Math.pow(2.0, cameraZoom);
         return (float) (getWidth() / 2.0
                 + (longitudeToUnitX(longitude) - longitudeToUnitX(centerLongitude)) * world);
     }
 
-    private float screenY(double latitude) {
+    float screenY(double latitude) {
         double world = mapTileSize() * Math.pow(2.0, cameraZoom);
         return (float) (getHeight() / 2.0
                 + (latitudeToUnitY(clampLatitude(latitude))

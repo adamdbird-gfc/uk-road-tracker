@@ -106,14 +106,19 @@ final class LocalRoadCoverage implements AutoCloseable {
         return reference.statistics();
     }
 
-    // Reuse the exact same validated projection on a deferred read. Do not
-    // re-run attribution, charge the interval budget or add coverage twice.
+    static boolean needsAlignmentReview(JSONObject row) {
+        if (row == null || !row.has("spans") || row.optInt("alignmentRevision") >= 2) return false;
+        JSONObject reasons = row.optJSONObject("unresolvedLegs");
+        return reasons == null ? row.optLong("unresolvedMm", 1) > 0 : reasons.optInt("competing_alignment") > 0;
+    }
+
+    // A deferred read must never reinstate a superseded projection.
     Prepared cachedFoot(File source,String token) throws Exception {
         if(!token.equals(JourneyStore.fileToken(source))) return null;
         JSONObject manifest=cache.page(source,token,"index");
         if(manifest!=null)return paged(source,token,true,manifest,new JSONObject[1]).coverage;
         JSONObject row=cache.getRoad(source, ignored -> null, true);
-        return row==null || !row.has("spans") ? null : decodePrepared(row,true);
+        return row==null || needsAlignmentReview(row) || !row.has("spans") ? null : decodePrepared(row,true);
     }
 
     private static Prepared decodePrepared(JSONObject row,boolean onFoot) throws Exception {
@@ -179,28 +184,25 @@ final class LocalRoadCoverage implements AutoCloseable {
             CompactJourneyCache.Reader read=file->readAcceptedContribution(reference,file,cache,evidence);
             JSONObject row = cache.getRoad(record.source,read,onFoot);
             if (row == null || !record.token.equals(JourneyStore.fileToken(record.source))) return null;
-            boolean refreshedLegacyFootRow = false;
-            // Older disposable rows contain covered intervals but no reason
-            // breakdown. Reassess only on-foot rows to learn why saved paths
-            // remain invisible; do not invalidate the 660 driving contributions.
-            if (JourneyFilters.isFootMode(record.header.optString("mode"))
+            boolean refreshedLegacyRow = false;
+            // Rebuild ambiguous contributions once. Keep already resolved archive rows warm.
+            if (needsAlignmentReview(row) || (onFoot && row.has("spans")
                     && (!row.has("unresolvedLegs") || !row.has("majorSpans")
-                            || row.optInt("footResidualVersion", 0) < FootpathResidualGeometry.VERSION)
-                    && row.has("spans")) {
+                    || row.optInt("footResidualVersion", 0) < FootpathResidualGeometry.VERSION))) {
                 cache.invalidate(record.source);
-                refreshedLegacyFootRow = true;
+                refreshedLegacyRow = true;
                 row = cache.getRoad(record.source, read, onFoot);
-                if (row == null) return null;
+                if (row == null || !record.token.equals(JourneyStore.fileToken(record.source))) return null;
             }
             // Earlier builds incorrectly stored {} for a non-projectable route.
             // Reassess that legacy row once, then persist a typed hold marker.
             if (row.length() == 0) {
                 cache.invalidate(record.source);
-                refreshedLegacyFootRow = true;
+                refreshedLegacyRow = true;
                 row = cache.getRoad(record.source, read, onFoot);
-                if (row == null) return null;
+                if (row == null || !record.token.equals(JourneyStore.fileToken(record.source))) return null;
             }
-            boolean reusedRow = cache.hits != hits && !refreshedLegacyFootRow;
+            boolean reusedRow = cache.hits != hits && !refreshedLegacyRow;
             // A known, deterministic projection hold is itself a valid derived
             // result. Reuse it instead of repeatedly decoding thousands of
             // matched legs, but never grant road coverage for this source.
@@ -438,7 +440,7 @@ final class LocalRoadCoverage implements AutoCloseable {
                         return !nearby.isEmpty();
                     });
         }
-        JSONObject cached = new JSONObject().put("spans", spans).put("intervals", count)
+        JSONObject cached = new JSONObject().put("alignmentRevision", 2).put("spans", spans).put("intervals", count)
                 .put("majorSpans", majorSpans).put("majorIntervals", majorCount)
                 .put("residual", footResidual == null ? new JSONArray() : footResidual.lines())
                 .put("unresolvedMm", projection.unresolvedMm()).put("excludedMm", projection.excludedMm())
@@ -536,7 +538,7 @@ final class LocalRoadCoverage implements AutoCloseable {
         if(Thread.currentThread().isInterrupted())throw new CancellationException();
         String key=first+"-"+end;
         JSONObject row=cache.page(source,token,key);
-        if(row==null){
+        if(row==null || needsAlignmentReview(row)){
             if(input[0]==null)input[0]=readEvidence(source);
             var p=AcceptedRoadRoute.projectWindow(reference,input[0],foot,first,end);
             if(p==null)throw new java.io.IOException("Unprojectable interval page");

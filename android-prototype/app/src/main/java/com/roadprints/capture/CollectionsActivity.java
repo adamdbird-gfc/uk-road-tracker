@@ -53,7 +53,66 @@ public class CollectionsActivity extends Activity {
         body.removeAllViews();
         summary.setText("Choose the collections you want to explore. Beta access is free.");
         addNcnCollection();
+        addRailCollection();
         for(VenueCollection.Definition collection:VenueCollection.all())addCollection(collection.id,collection.description,collection.siteStop?R.drawable.ic_roadprints_fuel:R.drawable.ic_nav_collections);
+    }
+
+    private boolean railActive;
+
+    private boolean railEnabled() {
+        return RailStationProgress.installed(this);
+    }
+
+    private void addRailCollection() {
+        LinearLayout card = panel();
+        card.setTag("rail_collection_card");
+        collectionHeading(card,RailStationProgress.TITLE,R.drawable.ic_roadprints_train);
+        body.addView(card);
+        TextView railStatus = text("Explore saved train journeys and confirm where you boarded or got off.",14,MUTED,false);
+        railStatus.setPadding(0,dp(10),0,dp(14));
+        card.addView(railStatus);
+        if (!railEnabled()) {
+            addAction(card,"Enable Rail Explorer",()->{
+                getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",true).apply();
+                MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,true);
+                render();
+                startRail();
+            });
+            return;
+        }
+        TextView installed=text("Installed · beta access",13,TEAL,true);
+        installed.setPadding(0,0,0,dp(12));
+        card.addView(installed);
+        addAction(card,"Show on map",()->RailExplorerDialog.openMap(this));
+        addAction(card,"View progress",()->{
+            startActivity(new Intent(this,ProgressActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("progress_section",RailStationProgress.ID));
+            finish();
+        });
+        TextView remove = text("Remove collection",14,0xFFFF8A8A,false);
+        remove.setGravity(Gravity.CENTER);
+        remove.setMinHeight(dp(48));
+        remove.setOnClickListener(v->RoadprintsDialog.show(this,"Remove Rail Explorer?",
+                "Rail Explorer will be hidden. Your saved journeys and confirmed visits will be kept.",null,
+                "Remove collection",()->{
+            stopRail();
+            getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",false).apply();
+            MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,false);
+            render();
+        },"Cancel",null));
+        card.addView(remove);
+    }
+
+    private void startRail() {
+        if (!railEnabled() || railActive) return;
+        railActive=true;
+        RailwayTrialWorker.resume(this);
+    }
+
+    private void stopRail() {
+        if (railActive) RailwayTrialWorker.pause();
+        railActive=false;
     }
 
     private TextView ncnStatus;
@@ -62,8 +121,8 @@ public class CollectionsActivity extends Activity {
         if(ncnStatus!=null)ncnStatus.setText(NcnProgressStore.status());View retry=body.findViewWithTag("ncn_collection_retry");if(retry!=null)retry.setVisibility(NcnProgressStore.status().contains("could not")?View.VISIBLE:View.GONE);
         body.postDelayed(this,1000);
     }};
-    @Override protected void onResume(){super.onResume();if(body!=null){body.removeCallbacks(ncnRefresh);body.post(ncnRefresh);}}
-    @Override protected void onPause(){if(body!=null)body.removeCallbacks(ncnRefresh);super.onPause();}
+    @Override protected void onResume(){super.onResume();startRail();if(body!=null){body.removeCallbacks(ncnRefresh);body.post(ncnRefresh);}}
+    @Override protected void onPause(){stopRail();if(body!=null)body.removeCallbacks(ncnRefresh);super.onPause();}
     private void collectionHeading(LinearLayout card,String title,int drawable){
         LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
         ImageView icon=RoadprintsIcons.image(this,drawable,NAVY,null);
