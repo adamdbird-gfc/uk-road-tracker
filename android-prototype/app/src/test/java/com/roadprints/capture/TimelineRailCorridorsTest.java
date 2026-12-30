@@ -39,13 +39,30 @@ public class TimelineRailCorridorsTest {
         for(int i=0;i<400969;i++) c.credit(i);
         c.settle();
         c.settle();
-        assertEquals(14959686968L,c.total);
-        assertEquals(535071685L,c.held);
+        assertEquals(14965555473L,c.total);
+        assertEquals(529203180L,c.held);
         assertEquals(c.total,c.covered);
         try {
             RailCorridors.read(assets.open("railway/corridors-v1.gzip"),"wrong");
             fail();
         } catch(java.io.IOException expected) {}
+    }
+
+    @Test public void additionalParallelEvidenceCannotReduceEarnedMileage() throws Exception {
+        var assets=RuntimeEnvironment.getApplication().getAssets();
+        var c=RailCorridors.read(assets.open("railway/corridors-v1.gzip"),RailCorridors.SOURCE);
+        // One short interval competes with parts of several already-seen edges.
+        // Charging every pair separately used to remove 7,826 mm at the last step.
+        for(int id:new int[]{377576,28168,358714,377575,378533}) {
+            long before=c.covered;
+            c.credit(id-1);
+            c.settle();
+            assertTrue(c.covered>=before);
+        }
+        var reversed=RailCorridors.read(assets.open("railway/corridors-v1.gzip"),RailCorridors.SOURCE);
+        for(int id:new int[]{378533,377575,358714,28168,377576}) reversed.credit(id-1);
+        reversed.settle();
+        assertEquals(c.covered,reversed.covered);
     }
 
     @Test public void sameTunnelSharesOnlyItsOverlapAndDifferentLevelsRemainIndependent() throws Exception {

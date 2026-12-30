@@ -177,10 +177,69 @@ for(let i=1;i<=N;i++){
   if(other.length)conflicts.push(id,hi-lo,other.length,...other);
  }
 }
-const out=Buffer.alloc(16+32+4*(offsets.length+refs.length+lengths.length+conflicts.length));
+// Compute the minimum withheld length over subsets of the observed intervals.
+// Omitting an observed interval costs its length. Retaining conflicting intervals
+// costs exactly their common span once. Adding evidence can always retain the
+// old solution, so earned coverage cannot decrease. Min-degree elimination
+// compiles small tables offline; Android just executes the two choices per row.
+function compileSettlement(conflicts) {
+ const links=new Map(),factors=new Map(),program=[];
+ function add(scope,value) {
+  const f={scope,value};
+  for(const id of scope) {
+   if(!links.has(id)){links.set(id,new Set());factors.set(id,new Set());}
+   for(const j of scope)if(j!==id)links.get(id).add(j);
+   factors.get(id).add(f);
+  }
+ }
+ for(let i=0;i<conflicts.length;){
+  const id=conflicts[i++],mm=conflicts[i++],n=conflicts[i++];
+  add([id,...conflicts.slice(i,i+n)],mask=>({fee:(mask&1)&&mask>1?mm:0}));
+  i+=n;
+ }
+ const buckets=[];
+ function enqueue(id){(buckets[links.get(id).size]??=new Set()).add(id);}
+ for(const id of links.keys())enqueue(id);
+ let rows=0;
+ while(links.size){
+  const bucket=buckets.find(s=>s?.size);
+  const id=bucket.values().next().value;
+  bucket.delete(id);
+  const near=[...links.get(id)],inputs=[...factors.get(id)];
+  assert(near.length<=10);
+  const count=1<<near.length,base=rows;
+  program.push(id,count);
+  const order=[id,...near];
+  const positions=inputs.map(f=>f.scope.map(v=>order.indexOf(v)));
+  for(let mask=0;mask<2*count;mask++){
+   let fee=0;
+   const refs=[];
+   inputs.forEach((f,k)=>{
+    let index=0;
+    positions[k].forEach((p,j)=>{index|=((mask>>p)&1)<<j;});
+    const value=f.value(index);
+    if(value.ref===undefined)fee+=value.fee;
+    else refs.push(value.ref);
+   });
+   program.push(fee,refs.length,...refs);
+  }
+  rows+=count;
+  for(const j of near){
+   buckets[links.get(j).size].delete(j);
+   links.get(j).delete(id);
+   for(const f of inputs)factors.get(j).delete(f);
+  }
+  links.delete(id);factors.delete(id);
+  if(near.length)add(near,index=>({ref:base+index}));
+  for(const j of near)enqueue(j);
+ }
+ return [rows,...program];
+}
+const program=compileSettlement(conflicts);
+const out=Buffer.alloc(16+32+4*(offsets.length+refs.length+lengths.length+program.length));
 let pos=0;
 function write(v){out.writeInt32BE(v,pos);pos+=4;}
-write(0x52504331);write(N);write(lengths.length);write(refs.length);
+write(0x52504332);write(N);write(lengths.length);write(refs.length);
 Buffer.from(source,'hex').copy(out,pos);pos+=32;
 for(let i=0;i<N;i++) write(offsets[i+1]-offsets[i]);
 let prev=0;
@@ -189,8 +248,8 @@ let total=0;
 for(let j=0;j<lengths.length;j++){
  const value=lengths[j]*used[j];write(value);total+=value;
 }
-write(conflicts.length);
-for(const n of conflicts)write(n);
-console.log(conflicts.length);
+write(program.length);
+for(const n of program)write(n);
+console.log(program.length);
 fs.writeFileSync(process.argv[3]||'android-prototype/app/src/main/assets/railway/corridors-v1.gzip',zip.gzipSync(out.subarray(0,pos),{level:9}));
 console.log({edges:N,mapped:rows.size,intervals:lengths.length,refs:refs.length,totalMm:total});

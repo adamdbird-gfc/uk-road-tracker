@@ -12,7 +12,8 @@ final class RailCorridors {
     private final long gross;
     long total;
     long covered,held;
-    private int[] conflicts=new int[0];
+    private int[] program=new int[0];
+    private int rows;
 
     RailCorridors(int[] offsets,int[] refs,int[] lengths) {
         this.offsets=offsets;
@@ -25,7 +26,7 @@ final class RailCorridors {
 
     static RailCorridors read(InputStream stream,String digest) throws IOException {
         try(var in=new DataInputStream(new BufferedInputStream(new GZIPInputStream(stream)))) {
-            if(!SOURCE.equals(digest) || in.readInt()!=0x52504331 || in.readInt()!=400969
+            if(!SOURCE.equals(digest) || in.readInt()!=0x52504332 || in.readInt()!=400969
                     || in.readInt()!=749819 || in.readInt()!=1089146) throw new IOException("Unknown corridor catalogue");
             for(int i=0;i<64;i+=2) if(in.readUnsignedByte()!=Integer.parseInt(digest.substring(i,i+2),16))
                 throw new IOException("Different track network");
@@ -44,27 +45,9 @@ final class RailCorridors {
             }
             for(int i=0;i<lengths.length;i++) if((lengths[i]=in.readInt())<0) throw new IOException("Invalid distance");
             var ledger=new RailCorridors(offsets,refs,lengths);
-            int count=in.readInt();
-            if(count<0 || count>3000000) throw new IOException("Invalid conflict index");
-            ledger.conflicts=new int[count];
-            long fullOverlap=0;
-            for(int i=0;i<count;) {
-                int id=in.readInt(),mm=in.readInt(),n=in.readInt();
-                if(id<0 || id>=lengths.length || mm<=0 || mm>lengths[id] || n<1 || n>count-i-3)
-                    throw new IOException("Invalid parallel span");
-                fullOverlap+=mm;
-                ledger.conflicts[i++]=id;
-                ledger.conflicts[i++]=mm;
-                ledger.conflicts[i++]=n;
-                while(n-->0) {
-                    int other=in.readInt();
-                    if(other<0 || other>=id) throw new IOException("Invalid parallel alternative");
-                    ledger.conflicts[i++]=other;
-                }
-            }
-            // The full network undergoes precisely the same settlement as a trip union.
-            ledger.total=ledger.gross-fullOverlap;
-            if(in.read()!=-1 || ledger.total!=14959686968L) throw new IOException("Unexpected network length");
+            ledger.readProgram(in);
+            ledger.total=ledger.gross-ledger.loss(true);
+            if(in.read()!=-1 || ledger.total!=14965555473L) throw new IOException("Unexpected network length");
             return ledger;
         }
     }
@@ -79,20 +62,64 @@ final class RailCorridors {
         }
     }
 
-    // A conflict is not a proven alias. Withhold only the intersecting
-    // millimetres when both alternatives are present, irrespective of trip order.
+    // Each table removes one interval from a connected set of parallel
+    // alternatives. A row compares omitting that interval with retaining it
+    // and paying its shared length. Child tables have already been evaluated.
+    // Absent intervals can always be omitted for free. Adding an observation
+    // therefore increases the minimum loss by at most the observed length.
+    private long loss(boolean entireNetwork) {
+        int[] scores=new int[rows];
+        int cursor=0,row=0;
+        long loss=0;
+        while(cursor<program.length) {
+            int id=program[cursor++],count=program[cursor++];
+            int omit=entireNetwork || used.get(id)?lengths[id]:0;
+            for(int i=0;i<count;i++) {
+                int without=omit+program[cursor++],children=program[cursor++];
+                while(children-->0) without+=scores[program[cursor++]];
+                int with=program[cursor++];
+                children=program[cursor++];
+                while(children-->0) with+=scores[program[cursor++]];
+                int best=Math.min(without,with);
+                scores[row++]=best;
+                if(count==1) loss+=best;
+            }
+        }
+        return loss;
+    }
+
+    private void readProgram(DataInputStream in) throws IOException {
+        int size=in.readInt();
+        rows=in.readInt();
+        if(size!=558589 || rows!=88106) throw new IOException("Unexpected settlement program");
+        program=new int[size-1];
+        int row=0,p=0;
+        while(p<program.length) {
+            int id=in.readInt(),count=in.readInt();
+            if(id<0 || id>=lengths.length || count<=0 || count>rows-row || count>1024
+                    || (count&(count-1))!=0 || program.length-p<2+count*4)
+                throw new IOException("Invalid interval table");
+            program[p++]=id;
+            program[p++]=count;
+            for(int i=0;i<count*2;i++) {
+                int fee=in.readInt(),n=in.readInt();
+                if(fee<0 || n<0 || n>program.length-p-2) throw new IOException("Invalid interval cost");
+                program[p++]=fee;
+                program[p++]=n;
+                while(n-->0) {
+                    int child=in.readInt();
+                    if(child<0 || child>=row) throw new IOException("Invalid interval dependency");
+                    program[p++]=child;
+                }
+            }
+            row+=count;
+        }
+        if(row!=rows) throw new IOException("Incomplete interval tables");
+    }
+
     void settle() {
         covered+=held;
-        held=0;
-        for(int i=0;i<conflicts.length;) {
-            int id=conflicts[i++],mm=conflicts[i++],count=conflicts[i++];
-            int end=i+count;
-            if(used.get(id)) for(int j=i;j<end;j++) if(used.get(conflicts[j])) {
-                held+=mm;
-                break;
-            }
-            i=end;
-        }
+        held=loss(false);
         covered-=held;
     }
 
