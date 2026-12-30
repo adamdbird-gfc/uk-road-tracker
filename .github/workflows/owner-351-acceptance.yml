@@ -87,7 +87,6 @@ jobs:
           python3 - <<'PY'
           import os, pathlib, shutil, zipfile
           with zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP']) / 'installed-314.apk') as source:
-              assert digest(new.open('assets/railway/corridors-v1.gzip')).hex()=='d482c9bbcc059762456fa352b5158620877d71783c8a09f434c5fcbc834f1cf5'
               for asset in os.environ['REFERENCE_ASSETS'].split():
                   path = pathlib.Path('android-prototype/app/src/main/assets') / asset
                   path.parent.mkdir(parents=True, exist_ok=True)
@@ -173,6 +172,7 @@ jobs:
               return total.digest()
           temp = pathlib.Path(os.environ['RUNNER_TEMP'])
           with zipfile.ZipFile(temp / 'installed-314.apk') as old, zipfile.ZipFile(temp / os.environ['APK']) as new:
+              assert digest(new.open('assets/railway/corridors-v1.gzip')).hex()=='d482c9bbcc059762456fa352b5158620877d71783c8a09f434c5fcbc834f1cf5'
               for asset in os.environ['REFERENCE_ASSETS'].split():
                   with old.open('assets/' + asset) as a, new.open('assets/' + asset) as b:
                       assert digest(a) == digest(b), asset
