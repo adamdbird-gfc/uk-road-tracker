@@ -39,13 +39,28 @@ public class TimelineRailCorridorsTest {
         for(int i=0;i<400969;i++) c.credit(i);
         c.settle();
         c.settle();
-        assertEquals(14960614819L,c.total);
-        assertEquals(534143834L,c.held);
+        assertEquals(14959686968L,c.total);
+        assertEquals(535071685L,c.held);
         assertEquals(c.total,c.covered);
         try {
             RailCorridors.read(assets.open("railway/corridors-v1.gzip"),"wrong");
             fail();
         } catch(java.io.IOException expected) {}
+    }
+
+    @Test public void sameTunnelSharesOnlyItsOverlapAndDifferentLevelsRemainIndependent() throws Exception {
+        var assets=RuntimeEnvironment.getApplication().getAssets();
+        var c=RailCorridors.read(assets.open("railway/corridors-v1.gzip"),RailCorridors.SOURCE);
+        c.credit(27364-1);
+        c.credit(132210-1);
+        c.settle();
+        assertEquals(342926L,c.held);
+        assertEquals(345304L,c.covered);
+        // Public line reference alone cannot merge a platform on a different level.
+        c.credit(148221-1);
+        c.credit(154117-1);
+        c.settle();
+        assertEquals(342926L,c.held);
     }
 
     @Test public void partialRequiresRealJunctionAndOnlyOuterPlatformsAreVisitEvidence() throws Exception {

@@ -64,7 +64,7 @@ final class RailCorridors {
             }
             // The full network undergoes precisely the same settlement as a trip union.
             ledger.total=ledger.gross-fullOverlap;
-            if(in.read()!=-1 || ledger.total!=14960614819L) throw new IOException("Unexpected network length");
+            if(in.read()!=-1 || ledger.total!=14959686968L) throw new IOException("Unexpected network length");
             return ledger;
         }
     }

@@ -8,7 +8,7 @@ const code=fs.readFileSync(file,'utf8');
 assert.equal(require('node:crypto').createHash('sha256').update(code).digest('hex'),'06beddb0e939ab110a3f1e5df357d808bc8eba70ae2fc35a3eccd5707e36b54c');
 const compiled=new (require('node:module').Module)(file);
 compiled.filename=file;
-compiled._compile(code.replace('reconstruct, nationalCorridorSpans};','reconstruct, nationalCorridorSpans, parallelAlternatives, lineReference, compatibleService};'),file);
+compiled._compile(code.replace('reconstruct, nationalCorridorSpans};','reconstruct, nationalCorridorSpans, parallelAlternatives, lineReference, compatibleService, nearby, structurePair, point, metres};'),file);
 const Rail=compiled.exports;
 const base=path.join(lab,'reference-network');
 const source='cea7233a920bdc90130da19a4c2d5ac82e7e7001d4213c996d171c95abd4f48f';
@@ -108,6 +108,34 @@ for(let i=1;i<=N;i++){
 // Resolve only the portion shared by two surviving axes. As in r511's
 // eligibleRail, competing evidence is withheld, never assigned to a new line.
 // Sweep in stable graph order, independent of journey order.
+// The general 30 m conflict search misses twin bores where the spacing
+// varies. Use the r511 tunnel envelope only for a matching public line,
+// name and underground grade. This is a conflict, never an inferred path.
+function tunnelConflicts(edge) {
+ if(!edge.tunnel || edge.crossover || edge.length<35)return [];
+ const grade=graph.grades.get(edge.wayId);
+ const ref=Rail.lineReference(grade?.[2]);
+ if(!ref)return [];
+ const result=[];
+ const a=edge.a,b=edge.b,scale=Math.cos(a[1]*Math.PI/180);
+ const x=(b[0]-a[0])*scale,y=b[1]-a[1],den=x*x+y*y;
+ const along=p=>((p[0]-a[0])*scale*x+(p[1]-a[1])*y)/den;
+ for(const {edge:axis} of Rail.nearby(graph,Rail.point(a,b,.5),edge.length/2+36)){
+  if(!axis.tunnel || axis.crossover || axis.length<35 || axis.wayId===edge.wayId)continue;
+  const other=graph.grades.get(axis.wayId);
+  if(Rail.structurePair(grade,other,ref,Rail.lineReference(other?.[2]))!=='same-tunnel')continue;
+  const u=(axis.b[0]-axis.a[0])*scale,v=axis.b[1]-axis.a[1];
+  if(Math.abs(x*u+y*v)<.992*Math.sqrt(den)*Math.hypot(u,v))continue;
+  const p=along(axis.a),q=along(axis.b);
+  const start=Math.max(0,Math.min(p,q)),end=Math.min(1,Math.max(p,q));
+  if((end-start)*edge.length<35)continue;
+  const from=(start-p)/(q-p),to=(end-p)/(q-p);
+  const offsets=[Rail.metres(Rail.point(a,b,start),Rail.point(axis.a,axis.b,from)),
+                 Rail.metres(Rail.point(a,b,end),Rail.point(axis.a,axis.b,to))];
+  if(Math.max(...offsets)<=36 && Math.min(...offsets)>=.7)result.push({edge:axis,start,end,from,to});
+ }
+ return result;
+}
 const conflicts=[];
 const atom=(axis,t)=>{
  const [base,values]=boundaries.get(axis);
@@ -118,7 +146,7 @@ for(let i=1;i<=N;i++){
  const [base,values]=boundaries.get(i);
  if(!used.subarray(base,base+values.length-1).some(Boolean)) continue;
  const edge=graph.edges.get(-i);
- const options=Rail.parallelAlternatives(graph,edge,0,1);
+ const options=Rail.parallelAlternatives(graph,edge,0,1).concat(tunnelConflicts(edge));
  const cuts=new Set(values);
  const spans=[];
  for(const opt of options){
