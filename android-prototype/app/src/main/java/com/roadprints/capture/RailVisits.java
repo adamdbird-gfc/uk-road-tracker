@@ -6,7 +6,7 @@ import java.util.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Endpoint candidates require an explicit traveller decision. Never scan intermediate calls. */
+/** Endpoint candidates need independent platform evidence or a traveller decision. Never scan intermediate calls. */
 final class RailVisits {
     record Candidate(String key, String evidence, String code, String name, boolean boarding) {}
     static SharedPreferences store(Context context) {
@@ -58,6 +58,10 @@ final class RailVisits {
             result.add(new Candidate(key,evidence,candidate.code,candidate.name,boarding));
         }
         return result;
+    }
+
+    static boolean denied(SharedPreferences store,Candidate candidate) {
+        return ("!"+candidate.evidence).equals(store.getString(candidate.key,null));
     }
 
     static boolean confirmed(SharedPreferences store, Candidate candidate) {

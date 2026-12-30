@@ -19,7 +19,16 @@ final class RailStationProgress {
     }
 
     record Summary(int total,int visited,int passed,int checks,int capitals,int termini,
-                   String frequent,String recent,String routes) {
+                   String frequent,String recent,String routes,long coveredMm,long networkMm,int recovered,int automatic) {
+        Summary(int total,int visited,int passed,int checks,int capitals,int termini,String frequent,String recent,String routes) {
+            this(total,visited,passed,checks,capitals,termini,frequent,recent,routes,0,0,0,0);
+        }
+
+        Summary withCoverage(RailExplorer data) {
+            var c=data.corridors;
+            return new Summary(total,visited,passed,checks,capitals,termini,frequent,recent,routes,
+                    c==null?0:c.covered,c==null?0:c.total,data.recovered,data.automatic);
+        }
         int remaining() { return total-visited-passed; }
 
         List<AchievementStore.Progress> awards() {
@@ -30,11 +39,13 @@ final class RailStationProgress {
             rows.add(goal("capital","Capital Connections",capitals,RailExplorer.CAPITAL.size(),
                     "Visit the London termini · "+String.join(", ",RailExplorer.CAPITAL)));
             rows.add(goal("terminal","End of the Line",termini,1,"Visit a station with a mapped track end"));
+            if(networkMm>0) rows.add(goal("miles","Thousand Miler",(int)(coveredMm/1609344L),1000,
+                    "Explore 1,000 miles of distinct railway routes"));
             return rows;
         }
     }
 
-    // Physical track segments are for display only. No distance award until corridor acceptance.
+    // Keep mileage outside the totals if the matching index is unavailable.
     static AchievementStore.Progress heldMileage() {
         var row=goal("miles","Thousand Miler",0,1000,"Explore 1,000 miles of railway");
         row.display="1,000 miles of distinct railway routes · Mileage verification pending";
@@ -71,7 +82,7 @@ final class RailStationProgress {
         List<String> recent=new ArrayList<>();
         for(var e:discoveries.subList(0,Math.min(5,visits))) recent.add(e.station.name);
         return new Summary(entries.size(),visits,passed,checks,capitals,termini,
-                frequent==null?"":frequent.station.name+" · "+frequent.visits.size()+" confirmed events",
+                frequent==null?"":frequent.station.name+" · "+frequent.visits.size()+" visits",
                 String.join(", ",recent),routes);
     }
 
@@ -99,14 +110,19 @@ final class RailStationProgress {
         var data=new RailExplorer(catalog,NationalRailwayCatalogue.displayGraph(app));
         try(var db=NationalRailwayCatalogue.open(app,Thread.currentThread()::isInterrupted)) {
             db.linkPlatforms(data);
+            try(var in=app.getAssets().open("railway/corridors-v1.gz")) {
+                data.corridors=RailCorridors.read(in,db.sha256);
+            } catch(java.io.IOException unavailable) {
+                PerformanceDiagnostics.timing("rail_corridors_unavailable",0,"index=v1");
+            }
         }
         var routes=RailCollection.load(app,null,data);
         data.finish();
         var result=new Snapshot(data,routes);
-        var summary=summarise(data.directory.values(),routes.status());
+        var summary=summarise(data.directory.values(),routes.status()).withCoverage(data);
         if(!Thread.currentThread().isInterrupted()) cache=new Cache(key,summary,new WeakReference<>(result));
         PerformanceDiagnostics.timing("rail_station_progress",SystemClock.elapsedRealtime()-started,
-                "trains="+routes.trains+" inferred="+routes.mapped+" partial="+routes.partial+" passed="+summary.passed);
+                "trains="+routes.trains+" inferred="+routes.mapped+" partial="+routes.partial+" passed="+summary.passed+" recovered="+data.recovered+" automatic="+data.automatic+" unique_mm="+summary.coveredMm+" network_mm="+summary.networkMm+" held_parallel_mm="+(data.corridors==null?0:data.corridors.held));
         return result;
     }
 
@@ -123,7 +139,7 @@ final class RailStationProgress {
             var prior=cache;
             if(prior!=null && prior.key.equals(current)) return prior.summary;
             var snapshot=read(app,current);
-            return summarise(snapshot.explorer.directory.values(),snapshot.routes.status());
+            return summarise(snapshot.explorer.directory.values(),snapshot.routes.status()).withCoverage(snapshot.explorer);
         },callback);
     }
     void details(Activity owner,Consumer<Snapshot> callback) {

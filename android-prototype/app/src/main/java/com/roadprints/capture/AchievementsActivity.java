@@ -561,7 +561,7 @@ public class AchievementsActivity extends Activity {
             for(var item:visible) if(RailStationProgress.ID.equals(item.definition.collectionId))
                 content.addView(achievementCard(item));
             // Keep this card visible, outside both the unlocked and available totals.
-            content.addView(achievementCard(RailStationProgress.heldMileage()));
+            if(railSummary!=null && railSummary.networkMm()==0) content.addView(achievementCard(RailStationProgress.heldMileage()));
         }
         content.addView(text("Totals include imported and recorded travel. Coverage uses matched sections; road-name challenges update as town lookups complete.",
                 12,MUTED,false));
@@ -639,7 +639,7 @@ public class AchievementsActivity extends Activity {
         LinearLayout copy=new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
         copy.setPadding(dp(12),0,0,0);
-        boolean held="rail-miles".equals(progress.definition.id);
+        boolean held="rail-miles".equals(progress.definition.id) && (railSummary==null || railSummary.networkMm()==0);
         TextView status=text(held?"ON HOLD":progress.definition.levels!=null?"LEVEL "+progress.level+" / "+progress.definition.levels.length:(progress.unlocked?"UNLOCKED":"NEXT MILESTONE"),10,
                 progress.unlocked?GOLD:TEAL,true);
         TextView name=text(AchievementStore.titleFor(progress.definition,progress.level),16,Color.WHITE,true);

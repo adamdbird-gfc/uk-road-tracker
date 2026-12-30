@@ -1158,11 +1158,11 @@ public class JourneyListActivity extends Activity {
             String station = candidate.name()+" ("+candidate.code()+")";
             String role = candidate.boarding() ? "Boarded at " : "Alighted at ";
             Runnable refresh = () -> action.setText(RailVisits.confirmed(store,candidate)
-                    ? role+station+" · Undo" : "Confirm "+(candidate.boarding()?"boarding":"alighting")+" at "+station);
+                    ? role+station+" · Undo" : (RailVisits.denied(store,candidate)?"Excluded · Confirm ":"Confirm ")+(candidate.boarding()?"boarding":"alighting")+" at "+station);
             refresh.run();
             action.setOnClickListener(v -> {
                 if (RailVisits.confirmed(store,candidate)) {
-                    store.edit().remove(candidate.key()).apply();
+                    store.edit().putString(candidate.key(),"!"+candidate.evidence()).apply();
                     refresh.run();
                     return;
                 }
@@ -1174,6 +1174,16 @@ public class JourneyListActivity extends Activity {
                         }, "Cancel", null);
             });
             fields.addView(action);
+            TextView deny=new TextView(this);
+            deny.setTextColor(0xFFB9C5D8);
+            deny.setMinHeight(dp(48));
+            deny.setGravity(Gravity.CENTER_VERTICAL);
+            deny.setText("Exclude automatic "+(candidate.boarding()?"boarding":"alighting")+" at "+station);
+            deny.setOnClickListener(v -> {
+                store.edit().putString(candidate.key(),"!"+candidate.evidence()).apply();
+                refresh.run();
+            });
+            fields.addView(deny);
         }
     }
 

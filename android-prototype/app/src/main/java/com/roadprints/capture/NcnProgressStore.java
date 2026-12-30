@@ -41,7 +41,19 @@ final class NcnProgressStore {
         c.getSharedPreferences(PREFS,0).edit().putBoolean("enabled",value).putLong("epoch",c.getSharedPreferences(PREFS,0).getLong("epoch",0)+1).putLong("revision",revision(c)+1).commit();
         failedRevision=Long.MIN_VALUE;if(value)ensure(c);else{snapshot=null;status="Not activated";}
     }
-    static void ensure(Context context) { ensure(context, "screen_or_startup"); }
+    private static final java.util.concurrent.atomic.AtomicBoolean requested=new java.util.concurrent.atomic.AtomicBoolean();
+    static void ensure(Context context) {
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
+            ensure(context,"screen_or_startup");
+            return;
+        }
+        if(!requested.compareAndSet(false,true)) return;
+        Context app=context.getApplicationContext();
+        WORKER.execute(()->{
+            try { ensure(app,"screen_or_startup"); }
+            finally { requested.set(false); }
+        });
+    }
     private static synchronized void ensure(Context context, String trigger) {
         if (!enabled(context)) return;
         if (running) { coalesced++; return; }

@@ -30,7 +30,23 @@ final class RailExplorer {
     final NationalRailSections graph;
     final double total;
     double metres;
-    int skipped;
+    int skipped, recovered, automatic;
+    RailCorridors corridors;
+    private String current, firstPlatform, lastPlatform;
+
+    boolean supported(String id,RailVisits.Candidate candidate) {
+        return id.equals(current) && candidate.code().equals(candidate.boarding()?firstPlatform:lastPlatform);
+    }
+
+    void decide(String id,Instant time,RailVisits.Candidate candidate,boolean confirmed,boolean denied) {
+        if(denied) return;
+        if(!confirmed && supported(id,candidate)) {
+            Entry entry=directory.get(candidate.code());
+            entry.passes.removeIf(event->event.journey.equals(id));
+            entry.visits.add(new Event(id,time,(candidate.boarding()?"Boarded":"Alighted")+" · automatic"));
+            automatic++;
+        } else endpoint(id,time,candidate,confirmed);
+    }
     private static String normal(String name) {
         return name.toLowerCase(Locale.UK).replaceFirst("^london ","").replaceFirst(" international$","").replaceAll("[^a-z0-9]","");
     }
@@ -77,6 +93,24 @@ final class RailExplorer {
 
     void track(String id,Instant when,JSONObject receipt) {
         if(receipt==null || !RailwayMileage.qualifies(receipt)) return;
+        process(id,when,receipt,false);
+    }
+
+    // Only the current projection cache may supply these sections. Do not promote
+    // them to complete journey mileage or join gaps between disconnected runs.
+    void sections(String id,Instant when,JSONObject projection) {
+        process(id,when,projection,true);
+    }
+
+    private void credit(int p) {
+        if(p<0) return;
+        metres+=graph.credit(explored,p);
+        if(corridors!=null) corridors.credit(p>>1);
+    }
+
+    private void process(String id,Instant when,JSONObject receipt,boolean partial) {
+        current=id;
+        firstPlatform=lastPlatform=null;
         String encoded=receipt.optString("track_e6");
         if(encoded.isEmpty() || encoded.length()>RailGeometry.MAX_EDGES*16*4/3+4) { skipped++; return; }
         ByteBuffer data;
@@ -89,17 +123,26 @@ final class RailExplorer {
         for(String end:receipt.optString("inferred_endpoints").split(" → ")) excluded.add(normal(end));
         long last=0,previous=0;
         int prior=-1;
-        boolean incomplete=false;
+        boolean incomplete=false, connectedRun=false;
         while(data.hasRemaining()) {
             if(Thread.currentThread().isInterrupted()) throw new CancellationException();
             long a=data.getLong(),b=data.getLong();
             int p=a==b?-1:graph.identify(projected(a),projected(b));
             if(p<0) incomplete=true;
-            metres+=graph.credit(explored,p);
+            if(!partial) credit(p);
             if(a!=last || b==previous || !graph.connected(prior,p,projected(a))) {
                 exclude(excluded,a);
                 exclude(excluded,last);
             } else {
+                if(partial) {
+                    credit(prior);
+                    credit(p);
+                    connectedRun=true;
+                }
+                // Only the outer ends of supported runs at the actual start/end
+                // of the projection qualify. An intermediate platform is a pass.
+                if(data.position()==32) firstPlatform=platforms.get(previous);
+                if(!data.hasRemaining()) lastPlatform=platforms.get(b);
                 String code=platforms.get(a);
                 if(code!=null && !code.isEmpty()) passed.add(code);
             }
@@ -108,7 +151,11 @@ final class RailExplorer {
             prior=p;
         }
         exclude(excluded,last);
-        if(incomplete) skipped++;
+        if(incomplete) {
+            skipped++;
+            firstPlatform=lastPlatform=null;
+        }
+        if(connectedRun) recovered++;
         for(String code:passed) {
             var e=directory.get(code);
             if(!excluded.contains(normal(e.station.name))) e.passes.add(new Event(id,when,"Passed through · inferred"));
@@ -121,6 +168,9 @@ final class RailExplorer {
     }
 
     void finish() {
+        if(corridors!=null) corridors.settle();
+        if(corridors!=null) for(int i=0;i<corridors.offsets.length-1;i++)
+            if(corridors.full(i)) explored.set(i*2);
         Comparator<Event> latest=Comparator.comparing(Event::when).reversed().thenComparing(Event::journey);
         for(var e:directory.values()) {
             e.visits.sort(latest);

@@ -42,8 +42,8 @@ final class VenueCollection {
     }
     static double distance(JSONObject venue,double lat,double lng){return ServiceStationEvidence.distance(venue,lat,lng);}
     static java.util.Set<String> completed(Context context,String id){
-        java.util.Set<String> ids=VenueVisitStore.completed(context,id);
         if(CollectionAccessStore.SERVICES.equals(id))return ServiceStationStore.completed(context);
+        java.util.Set<String> ids=VenueVisitStore.completed(context,id);
         return ids;
     }
     static long revision(Context context,String id){return CollectionAccessStore.SERVICES.equals(id)?ServiceStationStore.revision(context):VenueVisitStore.revision(context,id);}

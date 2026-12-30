@@ -7,7 +7,7 @@ import java.util.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Read-only snapshot. Partial sections never supply distances or station awards. */
+/** Read-only snapshot. Partial sections never supply whole-trip distance. */
 final class RailCollection {
     final RailGeometry.Layer map;
     private RailCollection(int limit) { map = new RailGeometry.Layer(limit); }
@@ -60,6 +60,7 @@ final class RailCollection {
                     try { explorer.track(id,java.time.Instant.parse(summary.getString("started_at")),row); }
                     catch(java.time.DateTimeException | org.json.JSONException invalid) { result.unreadable++; }
                 }
+                JSONObject sections=null;
                 boolean shown = false;
                 if (row != null && RailwayMileage.qualifies(row)) {
                     String path = row.optString("network_path_sha256");
@@ -75,7 +76,7 @@ final class RailCollection {
                     boolean recorded=source!=null && "android_activity_capture".equals(source.optString("type"));
                     if ((source != null && "timeline_import".equals(source.optString("type")))
                             || (recorded && TimelineRailSections.missingEndpoint(row))) {
-                        JSONObject sections = display.sections(projections,file,recorded);
+                        sections = display.sections(projections,file,recorded);
                         if (sections != null && result.map.add(sections.optString("track_e6"))) result.partial++;
                     } else if (row == null) result.pending++;
                 }
@@ -88,10 +89,17 @@ final class RailCollection {
                 }
                 JSONObject journey=JourneyStore.readRailSource(file);
                 if(journey==null || !id.equals(journey.optString("journey_id"))) { result.unreadable++; continue; }
+                if(explorer!=null && sections!=null && (row==null || !RailwayMileage.qualifies(row))) {
+                    try {
+                        var start=java.time.Instant.parse(journey.optString("started_at"));
+                        if(start.isBefore(java.time.Instant.parse(journey.optString("ended_at"))))
+                            explorer.sections(id,start,sections);
+                    } catch(java.time.DateTimeException invalid) { result.unreadable++; }
+                }
                 for (var candidate : RailVisits.candidates(journey,catalog)) {
-                    if(explorer!=null) explorer.endpoint(id,java.time.Instant.parse(
+                    if(explorer!=null) explorer.decide(id,java.time.Instant.parse(
                             journey.optString(candidate.boarding()?"started_at":"ended_at")),candidate,
-                            RailVisits.confirmed(decisions,candidate));
+                            RailVisits.confirmed(decisions,candidate),RailVisits.denied(decisions,candidate));
                     if (!RailVisits.confirmed(decisions,candidate)) continue;
                     result.stations.put(candidate.code(),candidate.name());
                     result.events++;

@@ -663,7 +663,7 @@ public class ProgressActivity extends Activity {
         addARoadCoveragePanel(parent, stats);
         for(String collection:CollectionAccessStore.installed(this)){
             LinearLayout panel=statisticsPanel(CollectionAccessStore.name(collection));panel.setTag("progress:"+collection);
-            VenueProgressPanel.populate(this,collection,panel,expandedRoadCategories,this::refreshPubProgress);parent.addView(panel);
+            VenueProgressPanel.populateAsync(this,collection,panel,expandedRoadCategories,this::refreshPubProgress);parent.addView(panel);
         }
         NcnProgressUi.add(this,parent);
         railPanel=null;
@@ -757,7 +757,7 @@ public class ProgressActivity extends Activity {
     private String[] progressSections(){java.util.List<String> sections=new java.util.ArrayList<>(java.util.Arrays.asList("statistics","road_discovery","motorways","a_roads"));sections.addAll(CollectionAccessStore.installed(this));sections.add("ncn");if(RailStationProgress.installed(this))sections.add(RailStationProgress.ID);return sections.toArray(new String[0]);}
     private void addServiceStationPanel(LinearLayout parent){
         LinearLayout panel=statisticsPanel(CollectionAccessStore.name(CollectionAccessStore.SERVICES));
-        VenueProgressPanel.populate(this,CollectionAccessStore.SERVICES,panel,expandedRoadCategories,this::refreshPubProgress);
+        VenueProgressPanel.populateAsync(this,CollectionAccessStore.SERVICES,panel,expandedRoadCategories,this::refreshPubProgress);
         parent.addView(panel);
     }
 
@@ -816,8 +816,14 @@ public class ProgressActivity extends Activity {
             railLine(summary.visited()+" of "+formatCount(summary.total())+" GB stations visited");
             if(!summary.frequent().isEmpty()) railLine("Most frequent · "+summary.frequent());
             if(!summary.recent().isEmpty()) railLine("Recent discoveries · "+summary.recent());
+            if(summary.networkMm()>0) {
+                railLine(DistanceUnits.format(this,summary.coveredMm()/1000.0)+" explored · "+
+                        String.format(java.util.Locale.UK,"%.2f%% of the bundled GB rail network",
+                                100.0*summary.coveredMm()/summary.networkMm()));
+                railLine("Equivalent parallel tracks count once. Connected sections from "+summary.recovered()+" partial journeys included.");
+            } else railLine("Railway mileage unavailable for this network.");
             railLine(summary.routes());
-            railLine("Confirm boarding or alighting in journey details. Passing through a station doesn’t count as a visit.");
+            railLine(summary.automatic()+" automatic boardings or alightings. Confirm or exclude visits in journey details. Passing through doesn’t count.");
             if(summary.checks()>0) railAction("Review "+summary.checks()+" possible visits",true);
         }
         railAction("View stations",false);
