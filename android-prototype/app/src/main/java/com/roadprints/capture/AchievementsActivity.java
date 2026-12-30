@@ -61,6 +61,9 @@ public class AchievementsActivity extends Activity {
     private final List<AchievementCelebrations.Event> celebrationQueue=new ArrayList<>();
     private LinearLayout content;
     private ScrollView scroll;
+    private final RailStationProgress railLoader=new RailStationProgress();
+    private RailStationProgress.Summary railSummary;
+    private boolean railFailed;
     private LinearLayout jumpRow;
     private final java.util.Map<String,TextView> jumpChips=new java.util.LinkedHashMap<>();
     private final java.util.Map<String,View> groupAnchors=new java.util.LinkedHashMap<>();
@@ -93,6 +96,15 @@ public class AchievementsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         celebrationHostResumed=true;
+        if(RailStationProgress.installed(this)) {
+            railFailed=false;
+            railLoader.summary(this,result->{
+                if(result!=null && result.equals(railSummary)) return;
+                railSummary=result;
+                railFailed=result==null;
+                if(shownSnapshot!=null) render(shownSnapshot);
+            });
+        }
         mileposts.resume();
         loadAchievements();
         evidenceRefreshHandler.removeCallbacks(evidenceRefresh);
@@ -120,6 +132,7 @@ public class AchievementsActivity extends Activity {
     };
 
     @Override protected void onPause() {
+        railLoader.stop();
         celebrationHostResumed=false;
         synchronized(SNAPSHOT_CACHE_LOCK){waitingScreens.removeIf(r->r.get()==null||r.get()==this);}
         mileposts.pause();
@@ -469,6 +482,8 @@ public class AchievementsActivity extends Activity {
         if(live!=null)PerformanceDiagnostics.timing("service_visit_cards",0,
                 "goals="+live.values.size()+" refreshed="+refreshed);
         currentRows.addAll(NcnAchievements.rows(this));
+        boolean railInstalled=RailStationProgress.installed(this);
+        if(railInstalled && railSummary!=null) currentRows.addAll(railSummary.awards());
         for(AchievementStore.Progress item:currentRows) {
             if(!item.definition.collectionId.isEmpty()&&!collectionVisible(item.definition.collectionId))continue;
             if(!item.unlocked&&!VenueCompletion.available(this,item.definition))continue;
@@ -533,6 +548,17 @@ public class AchievementsActivity extends Activity {
 
             content.addView(text("Walking, running and cycling count towards National Cycle Network progress. A route is complete when you’ve covered all its open sections shown in Roadprints.",12,MUTED,false));
         }
+        if(railInstalled) {
+            View anchor=sectionHeading(RailStationProgress.TITLE);
+            content.addView(anchor);
+            groupAnchors.put(RailStationProgress.TITLE,anchor);
+            if(railSummary==null) content.addView(text(railFailed?"Station history unavailable. Reopen to retry.":
+                    "Checking station history…",14,MUTED,false));
+            for(var item:visible) if(RailStationProgress.ID.equals(item.definition.collectionId))
+                content.addView(achievementCard(item));
+            // Keep this card visible, outside both the unlocked and available totals.
+            content.addView(achievementCard(RailStationProgress.heldMileage()));
+        }
         content.addView(text("Totals include imported and recorded travel. Coverage uses matched sections; road-name challenges update as town lookups complete.",
                 12,MUTED,false));
         rebuildJumpMenu();
@@ -567,7 +593,7 @@ public class AchievementsActivity extends Activity {
         }
     }
 
-    private boolean collectionVisible(String id){return CollectionAccessStore.SERVICES.equals(id)?ServiceStationStore.unlocked(this):CollectionAccessStore.installed(this,id);}
+    private boolean collectionVisible(String id){if(RailStationProgress.ID.equals(id))return RailStationProgress.installed(this);return CollectionAccessStore.SERVICES.equals(id)?ServiceStationStore.unlocked(this):CollectionAccessStore.installed(this,id);}
     private static String achievementGroup(AchievementStore.Definition definition) {
         if(!definition.collectionId.isEmpty()) return "Collections";
         if("town-exploration".equals(definition.type))return "Town exploration";
@@ -609,7 +635,8 @@ public class AchievementsActivity extends Activity {
         LinearLayout copy=new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
         copy.setPadding(dp(12),0,0,0);
-        TextView status=text(progress.definition.levels!=null?"LEVEL "+progress.level+" / "+progress.definition.levels.length:(progress.unlocked?"UNLOCKED":"NEXT MILESTONE"),10,
+        boolean held="rail-miles".equals(progress.definition.id);
+        TextView status=text(held?"ON HOLD":progress.definition.levels!=null?"LEVEL "+progress.level+" / "+progress.definition.levels.length:(progress.unlocked?"UNLOCKED":"NEXT MILESTONE"),10,
                 progress.unlocked?GOLD:TEAL,true);
         TextView name=text(AchievementStore.titleFor(progress.definition,progress.level),16,Color.WHITE,true);
         String display="distance".equals(progress.definition.type)||progress.definition.levels!=null
@@ -671,7 +698,7 @@ public class AchievementsActivity extends Activity {
                 toggle.setText(open?"Hide crossing checklist  ▴":"View crossing checklist  ▾");
             });
             card.addView(toggle); card.addView(checklist);
-        } else if ("network-percent".equals(progress.definition.type)
+        } else if ((!held && RailStationProgress.ID.equals(progress.definition.collectionId)) || "network-percent".equals(progress.definition.type)
                 || "high-street-settlement".equals(progress.definition.type) || progress.definition.levels!=null || "road-count".equals(progress.definition.type) || "picasso".equals(progress.definition.id)) {
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             int maximum=1000;

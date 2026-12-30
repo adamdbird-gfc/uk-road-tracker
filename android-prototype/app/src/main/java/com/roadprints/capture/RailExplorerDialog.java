@@ -7,8 +7,6 @@ import android.graphics.Typeface;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -27,7 +25,6 @@ final class RailExplorerDialog extends Dialog {
     private RailStationOverlay overlay;
     private RoutePreviewView map;
     private ListView list;
-    private FrameLayout content;
     private LinearLayout browser;
     private final ArrayList<Entry> rows=new ArrayList<>();
     private String query="";
@@ -39,11 +36,13 @@ final class RailExplorerDialog extends Dialog {
     private TextView resultInfo;
     private LinearLayout controls;
     private TextView key;
-    private ScrollView progress;
+    private final RailStationProgress loader=new RailStationProgress();
+    private final boolean review;
 
-    RailExplorerDialog(Activity owner) {
+    RailExplorerDialog(Activity owner,boolean review) {
         super(owner,android.R.style.Theme_Material_NoActionBar);
         this.owner=owner;
+        this.review=review;
         root=column();
         root.setBackgroundColor(NAVY);
         root.setOnApplyWindowInsetsListener((v,i)->{
@@ -53,39 +52,24 @@ final class RailExplorerDialog extends Dialog {
         });
         setContentView(root);
         LinearLayout bar=new LinearLayout(owner);
-        bar.addView(label("Rail Explorer",22,WHITE,true),weight());
+        bar.addView(label("Rail stations",22,WHITE,true),weight());
         bar.addView(button("Close",this::dismiss));
         root.addView(bar);
         heading=label("Checking station history…",14,TEAL,true);
         root.addView(heading);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        worker.submit(()->{
-            try {
-                var app=owner.getApplicationContext();
-                RailStationCatalog catalog;
-                try(var in=new InputStreamReader(app.getAssets().open("rail-stations/stations.csv"),StandardCharsets.UTF_8)) {
-                    catalog=RailStationCatalog.read(in);
-                }
-                var snapshot=new RailExplorer(catalog,NationalRailwayCatalogue.displayGraph(app));
-                try(var db=NationalRailwayCatalogue.open(app,Thread.currentThread()::isInterrupted)) {
-                    db.linkPlatforms(snapshot);
-                }
-                RailCollection result=RailCollection.load(app,null,snapshot);
-                snapshot.finish();
-                owner.runOnUiThread(()->{
-                    if(closed || owner.isDestroyed() || owner.isFinishing()) return;
-                    data=snapshot;
-                    routes=result;
-                    ready();
-                });
-            } catch(Exception failed) {
-                owner.runOnUiThread(()->{ if(!closed) heading.setText("Couldn’t load stations. Close and reopen to retry."); });
-            }
+        loader.details(owner,snapshot->{
+            if(closed) return;
+            if(snapshot==null) { heading.setText("Couldn’t load stations. Close and reopen to retry."); return; }
+            data=snapshot.explorer();
+            routes=snapshot.routes();
+            ready();
         });
     }
 
     @Override protected void onStop() {
         closed=true;
+        loader.stop();
         if(stationDialog!=null) stationDialog.dismiss();
         if(overlay!=null) overlay.toggle(false);
         worker.shutdownNow();
@@ -122,19 +106,11 @@ final class RailExplorerDialog extends Dialog {
     private void ready() {
         LinearLayout tabs=new LinearLayout(owner);
         root.addView(tabs);
-        content=new FrameLayout(owner);
-        root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
-        progress=new ScrollView(owner);
-        LinearLayout stats=column();
-        progress.addView(stats);
-        content.addView(progress);
+        heading.setVisibility(View.GONE);
         browser=column();
-        content.addView(browser);
-        browser.setVisibility(View.GONE);
-        tabs.addView(button("Progress",()->{ browser.setVisibility(View.GONE); progress.setVisibility(View.VISIBLE); }),weight());
+        root.addView(browser,new LinearLayout.LayoutParams(-1,0,1));
         tabs.addView(button("Stations",()->browse(false)),weight());
         tabs.addView(button("Map",()->browse(true)),weight());
-        dashboard(stats);
         search=new EditText(owner);
         search.setHint("Search station or code");
         search.setHintTextColor(0xffb9c5d8);
@@ -171,58 +147,8 @@ final class RailExplorerDialog extends Dialog {
             public void onItemSelected(AdapterView<?> parent,View v,int i,long id) { mode=i; filter(); }
             public void onNothingSelected(AdapterView<?> parent){}
         });
+        if(review) { mode=4; filters.setSelection(mode); }
         filter();
-    }
-
-    private void dashboard(LinearLayout stats) {
-        var visited=new ArrayList<Entry>();
-        int passed=0,checks=0,capital=0;
-        boolean terminal=false;
-        for(Entry e:data.directory.values()) {
-            if(e.status()==Status.VISITED) {
-                visited.add(e);
-                terminal|=e.terminus;
-                if(CAPITAL.contains(e.station.code)) capital++;
-            } else if(e.status()==Status.PASSED) passed++;
-            checks+=e.suggestions.size();
-        }
-        int n=visited.size();
-        heading.setText(n+" visited · "+passed+" passed through · "+(data.directory.size()-n-passed)+" undiscovered");
-        stats.addView(label(n+" of "+data.directory.size()+" GB stations visited",20,WHITE,true));
-        ProgressBar bar=new ProgressBar(owner,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(data.directory.size()); bar.setProgress(n); stats.addView(bar);
-        stats.addView(label("Confirm boarding or alighting in journey details. At a change, either confirmed leg counts. A pass is inferred from the track and never counts as a visit.",14,WHITE,false));
-        if(checks>0) stats.addView(button("Review "+checks+" possible visits",()->{
-            filters.setSelection(4);
-            search.setText("");
-            browse(false);
-        }));
-        stats.addView(label(DistanceUnits.format(owner,data.metres)+" unique track · "+
-                String.format(Locale.UK,"%.2f%%",100*data.metres/data.total),19,TEAL,true));
-        stats.addView(label("Share of the bundled GB track network. Parallel tracks count separately. Partial routes are display only.\n"+routes.status()
-                +(data.skipped>0?"\n"+data.skipped+" routes have unrecognised sections.":"")
-                +(routes.map.limited?"\nMap preview limited.":"")
-                +"\nSnapshot on opening. Reopen after journey checks.",14,WHITE,false));
-        if(n>0) {
-            visited.sort(Comparator.comparingInt((Entry e)->e.visits.size()).reversed());
-            Entry top=visited.get(0);
-            stats.addView(label("Most frequent",16,TEAL,true));
-            stats.addView(button(top.title()+" · "+top.visits.size()+" confirmed events",()->detail(top)));
-            visited.sort(Comparator.comparing((Entry e)->e.visits.get(e.visits.size()-1).when()).reversed());
-            stats.addView(label("Recent discoveries",16,TEAL,true));
-            for(Entry e:visited.subList(0,Math.min(5,n))) stats.addView(button(e.title()+" · "+date(e.visits.get(e.visits.size()-1)),()->detail(e)));
-        }
-        stats.addView(label("Rail achievements",19,TEAL,true));
-        award(stats,"All Aboard","First station visit",n>0);
-        award(stats,"Station Collector","25 stations",n>=25);
-        award(stats,"Century Express","100 stations",n>=100);
-        award(stats,"Thousand Miler","1,000 unique track miles",data.metres>=1609344);
-        award(stats,"Capital Connections",capital+" of "+CAPITAL.size()+" London termini · "+String.join(", ",CAPITAL),capital==CAPITAL.size());
-        award(stats,"End of the Line","Visit a station with a mapped track end",terminal);
-    }
-
-    private void award(LinearLayout stats,String name,String goal,boolean earned) {
-        stats.addView(label((earned?"✓ Earned · ":"")+name+"\n"+goal,15,earned?GOLD:WHITE,earned));
     }
 
     private void filter() {
@@ -245,7 +171,6 @@ final class RailExplorerDialog extends Dialog {
     }
 
     private void browse(boolean showMap) {
-        progress.setVisibility(View.GONE);
         browser.setVisibility(View.VISIBLE);
         if(showMap && map==null) {
             map=RoutePreviewView.overview(owner);

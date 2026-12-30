@@ -53,7 +53,7 @@ final class RailwayTrialWorker {
     private static volatile String observedId;
     private static Consumer<JSONObject> observer;
     private static volatile boolean detailPending;
-    private static long assessmentRevision;
+    private static volatile long assessmentRevision;
     static long assessmentRevision() { return assessmentRevision; }
     private static long completedRevision = -1;
     private static volatile long scanRevision = -1;

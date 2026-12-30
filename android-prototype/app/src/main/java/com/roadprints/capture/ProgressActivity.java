@@ -50,6 +50,11 @@ public class ProgressActivity extends Activity {
     private LinearLayout statisticsContent;
     private ScrollView statisticsScroll;
     private final Map<String, TextView> progressJumpChips = new LinkedHashMap<>();
+    private final RailStationProgress railLoader=new RailStationProgress();
+    private RailStationProgress.Summary railSummary;
+    private RailExplorerDialog stations;
+    private LinearLayout railPanel;
+    private boolean railFailed;
     private boolean hasResumed;
     private String requestedProgressSection;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -166,6 +171,14 @@ public class ProgressActivity extends Activity {
     protected void onResume() {
         super.onResume();navigation.resume(this);if(loadedStats!=null&&!loadedStats.pending){navigation.frame(statisticsContent,"first_content", "cache=retained");if(!loadedStats.summaryOnly&&loadedRevision==JourneyStore.progressRevision(this))navigation.frame(statisticsContent,"ready","cache=retained");}
         RailwayTrialWorker.resume(this);
+        if(RailStationProgress.installed(this)) {
+            railFailed=false;
+            railLoader.summary(this,result->{
+                railSummary=result;
+                railFailed=result==null;
+                bindRailPanel();
+            });
+        }
         String checkinId=getIntent().getStringExtra("pub_checkin_id");
         if(checkinId!=null){
             getIntent().removeExtra("pub_checkin_id");
@@ -191,6 +204,8 @@ public class ProgressActivity extends Activity {
 
     @Override
     protected void onPause() {
+        railLoader.stop();
+        if(stations!=null) stations.dismiss();
         RailwayTrialWorker.pause();
         if (statisticsScroll != null) savedScrollY = statisticsScroll.getScrollY();
         stopLocalRoadProgressTicker();
@@ -635,6 +650,16 @@ public class ProgressActivity extends Activity {
             VenueProgressPanel.populate(this,collection,panel,expandedRoadCategories,this::refreshPubProgress);parent.addView(panel);
         }
         NcnProgressUi.add(this,parent);
+        railPanel=null;
+        if(RailStationProgress.installed(this)) {
+            LinearLayout section=statisticsPanel(RailStationProgress.TITLE);
+            section.setTag("progress:"+RailStationProgress.ID);
+            railPanel=new LinearLayout(this);
+            railPanel.setOrientation(LinearLayout.VERTICAL);
+            section.addView(railPanel);
+            parent.addView(section);
+            bindRailPanel();
+        }
         if (statisticsScroll != null) statisticsScroll.post(this::updateActiveProgressJump);
         }finally{PerformanceDiagnostics.timing("progress_bind",android.os.SystemClock.elapsedRealtime()-bindWall,"main_cpu_ms="+(android.os.Debug.threadCpuTimeNanos()-bindCpu)/1000000+" sections="+parent.getChildCount());}
 
@@ -656,6 +681,7 @@ public class ProgressActivity extends Activity {
         addProgressJump(row, "A Roads", "a_roads");
         for(String collection:CollectionAccessStore.installed(this))addProgressJump(row,VenueCollection.definition(collection).shortName,collection);
         addProgressJump(row,"National Cycle Network","ncn");
+        if(RailStationProgress.installed(this)) addProgressJump(row,RailStationProgress.TITLE,RailStationProgress.ID);
         scroll.addView(row);
         setActiveProgressJump("statistics");
         return scroll;
@@ -719,7 +745,7 @@ public class ProgressActivity extends Activity {
         }
     }
 
-    private String[] progressSections(){java.util.List<String> sections=new java.util.ArrayList<>(java.util.Arrays.asList("statistics","road_discovery","motorways","a_roads"));sections.addAll(CollectionAccessStore.installed(this));sections.add("ncn");return sections.toArray(new String[0]);}
+    private String[] progressSections(){java.util.List<String> sections=new java.util.ArrayList<>(java.util.Arrays.asList("statistics","road_discovery","motorways","a_roads"));sections.addAll(CollectionAccessStore.installed(this));sections.add("ncn");if(RailStationProgress.installed(this))sections.add(RailStationProgress.ID);return sections.toArray(new String[0]);}
     private void addServiceStationPanel(LinearLayout parent){
         LinearLayout panel=statisticsPanel(CollectionAccessStore.name(CollectionAccessStore.SERVICES));
         VenueProgressPanel.populate(this,CollectionAccessStore.SERVICES,panel,expandedRoadCategories,this::refreshPubProgress);
@@ -751,6 +777,57 @@ public class ProgressActivity extends Activity {
         heading.setPadding(0, 0, 0, dp(14));
         panel.addView(heading);
         return panel;
+    }
+
+    private void bindRailPanel() {
+        if(railPanel==null) return;
+        railPanel.removeAllViews();
+        var summary=railSummary;
+        if(summary==null) {
+            railLine(railFailed?"Couldn’t load station history. Reopen Progress to retry.":"Checking saved train journeys…");
+        } else {
+            addRoadSummaryRow(railPanel,"Stations visited",summary.visited());
+            addRoadSummaryRow(railPanel,"Passed through",summary.passed());
+            addRoadSummaryRow(railPanel,"Undiscovered",summary.remaining());
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(summary.total());
+            bar.setProgress(summary.visited());
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TEAL));
+            railPanel.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));
+            railLine(summary.visited()+" of "+formatCount(summary.total())+" GB stations visited");
+            if(!summary.frequent().isEmpty()) railLine("Most frequent · "+summary.frequent());
+            if(!summary.recent().isEmpty()) railLine("Recent discoveries · "+summary.recent());
+            railLine(summary.routes());
+            railLine("Confirm boarding or alighting in journey details. Passing through a station doesn’t count as a visit.");
+            if(summary.checks()>0) railAction("Review "+summary.checks()+" possible visits",true);
+        }
+        railAction("View stations",false);
+    }
+
+    private void railLine(String message) {
+        TextView line=new TextView(this);
+        line.setTextColor(MUTED);
+        line.setTextSize(14);
+        line.setText(message);
+        line.setPadding(0,dp(8),0,dp(4));
+        railPanel.addView(line);
+    }
+
+    private void railAction(String title,boolean review) {
+        TextView button=new TextView(this);
+        button.setText(title);
+        button.setTextColor(TEAL);
+        button.setTypeface(null,android.graphics.Typeface.BOLD);
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setMinHeight(dp(48));
+        button.setFocusable(true);
+        button.setOnClickListener(v->{
+            if(stations!=null) return;
+            stations=new RailExplorerDialog(this,review);
+            stations.setOnDismissListener(dialog->stations=null);
+            stations.show();
+        });
+        railPanel.addView(button);
     }
 
     private void addRoadSummaryRow(LinearLayout parent, String labelText, int value) {

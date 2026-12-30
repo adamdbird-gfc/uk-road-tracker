@@ -57,23 +57,18 @@ public class CollectionsActivity extends Activity {
         for(VenueCollection.Definition collection:VenueCollection.all())addCollection(collection.id,collection.description,collection.siteStop?R.drawable.ic_roadprints_fuel:R.drawable.ic_nav_collections);
     }
 
-    private java.util.concurrent.FutureTask<RailCollection> railTask;
-    private TextView railStatus, railStations;
     private boolean railActive;
-    private RailExplorerDialog explorer;
-    private long railRevision = -1;
 
     private boolean railEnabled() {
-        return getSharedPreferences("rail-explorer",0).getBoolean("enabled",
-                MapLayerPreferences.visible(this,MapLayerPreferences.Layer.RAIL));
+        return RailStationProgress.installed(this);
     }
 
     private void addRailCollection() {
         LinearLayout card = panel();
         card.setTag("rail_collection_card");
-        collectionHeading(card,"Rail Explorer",R.drawable.ic_nav_collections);
+        collectionHeading(card,RailStationProgress.TITLE,R.drawable.ic_roadprints_train);
         body.addView(card);
-        railStatus = text("Explore saved train journeys and confirm where you boarded or got off.",14,MUTED,false);
+        TextView railStatus = text("Explore saved train journeys and confirm where you boarded or got off.",14,MUTED,false);
         railStatus.setPadding(0,dp(10),0,dp(14));
         card.addView(railStatus);
         if (!railEnabled()) {
@@ -85,86 +80,47 @@ public class CollectionsActivity extends Activity {
             });
             return;
         }
-        railStatus.setText("Checking saved train journeys…");
-        railStations = text("",14,TEAL,true);
-        railStations.setPadding(0,0,0,dp(12));
-        card.addView(railStations);
-        addAction(card,"Explore stations",()->{
-            if(explorer!=null) return;
-            explorer=new RailExplorerDialog(this);
-            explorer.setOnDismissListener(dialog->explorer=null);
-            explorer.show();
-        });
+        TextView installed=text("Installed · beta access",13,TEAL,true);
+        installed.setPadding(0,0,0,dp(12));
+        card.addView(installed);
         addAction(card,"Show on map",()->{
             MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,true);
             startActivity(new Intent(this,MapActivity.class).putExtra("show_rail",true));
             finish();
         });
+        addAction(card,"View progress",()->{
+            startActivity(new Intent(this,ProgressActivity.class).putExtra("progress_section",RailStationProgress.ID));
+            finish();
+        });
         TextView remove = text("Remove collection",14,0xFFFF8A8A,false);
         remove.setGravity(Gravity.CENTER);
         remove.setMinHeight(dp(48));
-        remove.setOnClickListener(v->{
+        remove.setOnClickListener(v->RoadprintsDialog.show(this,"Remove Rail Explorer?",
+                "Rail Explorer will be hidden. Your saved journeys and confirmed visits will be kept.",null,
+                "Remove collection",()->{
             stopRail();
             getSharedPreferences("rail-explorer",0).edit().putBoolean("enabled",false).apply();
             MapLayerPreferences.set(this,MapLayerPreferences.Layer.RAIL,false);
             render();
-        });
+        },"Cancel",null));
         card.addView(remove);
-        if (railActive) refreshRailCard();
     }
 
     private void startRail() {
         if (!railEnabled() || railActive) return;
         railActive=true;
         RailwayTrialWorker.resume(this);
-        refreshRailCard();
     }
 
     private void stopRail() {
-        if(explorer!=null) explorer.dismiss();
         if (railActive) RailwayTrialWorker.pause();
         railActive=false;
-        if (railTask != null) railTask.cancel(true);
-        railTask=null;
-    }
-
-    private void refreshRailCard() {
-        if (!railActive || railTask != null) return;
-        railRevision = RailwayTrialWorker.assessmentRevision();
-        railTask = new java.util.concurrent.FutureTask<>(()->RailCollection.load(getApplicationContext())) {
-            @Override protected void done() {
-                runOnUiThread(()->{
-                    if (this != railTask || !railActive || isDestroyed() || isFinishing()) return;
-                    railTask=null;
-                    RailCollection result;
-                    try { result=get(); }
-                    catch (Exception failed) {
-                        railStatus.setText("Couldn’t read rail journeys. Tap to retry.");
-                        railStatus.setOnClickListener(v->refreshRailCard());
-                        return;
-                    }
-                    railStatus.setOnClickListener(null);
-                    String info=result.status();
-                    if (result.mapped>0) info+="\n"+DistanceUnits.format(CollectionsActivity.this,result.travelled)
-                            +" inferred travel including repeats";
-                    if (result.partial>0) info+="\nPartial tracks appear on the map and don’t count towards distance.";
-                    if (result.pending>0 && RailwayTrialWorker.activityMessage()!=null)
-                        info+="\n"+RailwayTrialWorker.activityMessage();
-                    railStatus.setText(info);
-                    int count=result.stations.size();
-                    railStations.setText(count+" stations visited · "+result.events+" confirmed events"
-                            +(count==0?"\nConfirm boarding or alighting in journey details.":""));
-                });
-            }
-        };
-        new Thread(railTask,"rail-collection").start();
     }
 
     private TextView ncnStatus;
     private final Runnable ncnRefresh=new Runnable(){public void run(){
         if(isFinishing()||isDestroyed())return;
         if(ncnStatus!=null)ncnStatus.setText(NcnProgressStore.status());View retry=body.findViewWithTag("ncn_collection_retry");if(retry!=null)retry.setVisibility(NcnProgressStore.status().contains("could not")?View.VISIBLE:View.GONE);
-        if (railActive && railRevision!=RailwayTrialWorker.assessmentRevision()) refreshRailCard();
         body.postDelayed(this,1000);
     }};
     @Override protected void onResume(){super.onResume();startRail();if(body!=null){body.removeCallbacks(ncnRefresh);body.post(ncnRefresh);}}
@@ -189,13 +145,7 @@ public class CollectionsActivity extends Activity {
             TextView installed=text("Installed · beta access",13,TEAL,true);installed.setPadding(0,0,0,dp(12));card.addView(installed);
             ncnStatus=text(NcnProgressStore.status(),13,MUTED,false);ncnStatus.setPadding(0,0,0,dp(12));card.addView(ncnStatus);
             TextView retry=text("Retry download or assessment",14,GOLD,true);retry.setTag("ncn_collection_retry");retry.setVisibility(NcnProgressStore.status().contains("could not")?View.VISIBLE:View.GONE);retry.setMinHeight(dp(48));retry.setGravity(Gravity.CENTER_VERTICAL);retry.setOnClickListener(v->NcnProgressStore.retry(this));card.addView(retry);
-            addAction(card,"Explore stations",()->{
-            if(explorer!=null) return;
-            explorer=new RailExplorerDialog(this);
-            explorer.setOnDismissListener(dialog->explorer=null);
-            explorer.show();
-        });
-        addAction(card,"Show on map",()->{CollectionAccessStore.select(this,CollectionAccessStore.NCN);startActivity(new Intent(this,MapActivity.class).putExtra("collection_id",CollectionAccessStore.NCN));finish();});
+            addAction(card,"Show on map",()->{CollectionAccessStore.select(this,CollectionAccessStore.NCN);startActivity(new Intent(this,MapActivity.class).putExtra("collection_id",CollectionAccessStore.NCN));finish();});
             addAction(card,"View progress",()->{startActivity(new Intent(this,ProgressActivity.class).putExtra("progress_section","ncn"));finish();});
             TextView remove=text("Remove collection",14,0xFFFF8A8A,false);remove.setTag("ncn_remove");remove.setGravity(Gravity.CENTER);remove.setMinHeight(dp(48));remove.setPadding(dp(12),dp(14),dp(12),dp(8));
             remove.setOnClickListener(v->RoadprintsDialog.show(this,"Remove National Cycle Network?","The collection will be hidden from your map and progress. Your journeys and downloaded catalogue will be kept.",null,"Remove collection",()->{NcnProgressStore.activate(this,false);render();},"Cancel",null));card.addView(remove);
@@ -219,13 +169,7 @@ public class CollectionsActivity extends Activity {
             });
         } else {
             TextView status=text("Installed · beta access",13,TEAL,true);status.setPadding(0,0,0,dp(12));card.addView(status);
-            addAction(card,"Explore stations",()->{
-            if(explorer!=null) return;
-            explorer=new RailExplorerDialog(this);
-            explorer.setOnDismissListener(dialog->explorer=null);
-            explorer.show();
-        });
-        addAction(card,"Show on map",()->{
+            addAction(card,"Show on map",()->{
                 CollectionAccessStore.select(this,id);
                 startActivity(new Intent(this,MapActivity.class).putExtra("collection_id",id));finish();
             });

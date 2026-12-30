@@ -718,15 +718,49 @@ public class OwnerUpgradeTest {
         MapLayerPreferences.set(app,MapLayerPreferences.Layer.RAIL,true);
         var collection=(CollectionsActivity)runner.startActivitySync(new Intent(ctx,CollectionsActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
-        for(int i=0;i<300;i++){
-            runner.waitForIdleSync();
-            var label=(android.widget.TextView)field(collection,"railStatus");
-            if(label!=null && label.getText().toString().contains("1 partial"))break;
-            Thread.sleep(100);
-        }
-        var label=(android.widget.TextView)field(collection,"railStatus");
-        assertTrue(label.getText().toString(),label.getText().toString().contains("1 partial"));
-        assertNotNull(collection.getWindow().getDecorView().findViewWithTag("rail_collection_card"));
+        runner.waitForIdleSync();
+        var root=collection.getWindow().getDecorView();
+        var card=root.findViewWithTag("rail_collection_card");
+        assertNotNull(card);
+        assertNull(findLabel(root,"Explore stations"));
+        assertNotNull(findLabel(card,"Show on map"));
+        assertNotNull(findLabel(card,"View progress"));
+        assertNotNull(findLabel(card,"Installed"));
+        var monitor=runner.addMonitor(ProgressActivity.class.getName(),null,false);
+        runner.runOnMainSync(()->findLabel(card,"View progress").performClick());
+        var progress=(ProgressActivity)monitor.waitForActivityWithTimeout(60000);
+        runner.removeMonitor(monitor);
+        assertNotNull(progress);
+        runner.waitForIdleSync();
+        android.view.View panel=progress.getWindow().getDecorView().findViewWithTag("progress:rail");
+        assertNotNull(panel);
+        assertNotNull(((java.util.Map<?,?>)field(progress,"progressJumpChips")).get("rail"));
+        for(int i=0;i<900 && field(progress,"railSummary")==null;i++) Thread.sleep(100);
+        var summary=(RailStationProgress.Summary)field(progress,"railSummary");
+        assertNotNull(summary);
+        assertTrue(summary.routes(),summary.routes().contains("1 partial"));
+        assertEquals(2609,summary.total());
+        runner.runOnMainSync(()->findLabel(progress.getWindow().getDecorView().findViewWithTag("progress:rail"),"View stations").performClick());
+        var dialog=(android.app.Dialog)field(progress,"stations");
+        assertNotNull(dialog);
+        for(int i=0;i<900 && field(dialog,"list")==null;i++) Thread.sleep(100);
+        runner.waitForIdleSync();
+        assertEquals(2609,((android.widget.ListView)field(dialog,"list")).getCount());
+        var directory=dialog.getWindow().getDecorView();
+        assertNull(findLabel(directory,"Thousand Miler"));
+        assertNull(findLabel(directory,"Progress"));
+        runner.runOnMainSync(()->findLabel(directory,"Map").performClick());
+        runner.waitForIdleSync();
+        assertTrue(((android.view.View)field(dialog,"map")).isShown());
+        runner.runOnMainSync(dialog::dismiss);
+        var awards=(AchievementsActivity)runner.startActivitySync(new Intent(ctx,AchievementsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        var awardRoot=awards.getWindow().getDecorView();
+        for(int i=0;i<900 && findLabel(awardRoot,"Century Express")==null;i++) Thread.sleep(100);
+        assertNotNull(awardRoot.findViewWithTag("achievement-jump:Rail Explorer"));
+        for(String name:new String[]{"All Aboard","Station Collector","Century Express","Capital Connections",
+                "End of the Line","Thousand Miler"}) assertNotNull(name,findLabel(awardRoot,name));
+        assertNotNull(findLabel(awardRoot,"ON HOLD"));
         var screen=(MapActivity)runner.startActivitySync(new Intent(ctx,MapActivity.class)
                 .putExtra("show_rail",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
         for(int i=0;i<600;i++) {
