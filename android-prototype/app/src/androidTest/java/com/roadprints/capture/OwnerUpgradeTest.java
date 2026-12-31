@@ -846,4 +846,66 @@ public class OwnerUpgradeTest {
         assertEquals(path,display.project(journey));
         assertFalse(journey.has("railway_distance"));
     }
+
+    // Exercise the actual graph packed in the signed app, using public station data only.
+    @Test public void adjacentStationReplay() throws Exception {
+        assertEquals(353,version());
+        RailStationCatalog cat;
+        try(var in=ctx.getAssets().open("rail-stations/stations.csv")) {
+            cat=RailStationCatalog.read(new InputStreamReader(in,"UTF-8"));
+        }
+        var graph=NationalRailwayCatalogue.displayGraph(ctx);
+        var data=new RailExplorer(cat,graph);
+        var at=java.time.Instant.parse("2026-01-01T10:00:00Z");
+        try(var db=NationalRailwayCatalogue.open(ctx,()->false)) {
+            db.linkPlatforms(data);
+            String[][] pairs={{"KGX","STP"},{"STP","KGX"},{"WAT","WAE"},{"WAE","WAT"},{"NFL","EBD"},{"EBD","NFL"}};
+            for(String[] pair:pairs) for(boolean out:new boolean[]{true,false}) {
+                var home=data.directory.get(pair[0]).station;
+                var other=data.directory.get(pair[1]).station;
+                var centre=RailwayProjection.fix(home.longitude,home.latitude,0,0);
+                String id="synthetic-"+pair[0]+out;
+                var mid=new JSONArray().put((home.longitude+other.longitude)/2).put((home.latitude+other.latitude)/2);
+                var away=new JSONArray().put(-1.093).put(53.958);
+                var points=new JSONArray().put(out?mid:away).put(out?away:mid);
+                var row=new JSONObject().put("mode","train").put("journey_id",id)
+                        .put("route_geometry",new JSONObject().put("coordinates",points))
+                        .put("started_at",at.toString()).put("ended_at",at.plusSeconds(7000).toString());
+                var choices=RailVisits.options(row,cat);
+                choices.removeIf(c->c.boarding()!=out);
+                assertTrue(id,choices.size()>=2);
+                var wanted=choices.stream().filter(c->home.code.equals(c.code())).findFirst().get();
+                boolean found=false;
+                search: for(var s:db.stations(centre,110)) {
+                    for(var first:db.adjacent(s.node())) {
+                        var a=first.edge();
+                        long next=a.a()==s.node()?a.b():a.a();
+                        for(var second:db.adjacent(next)) {
+                            var b=second.edge();
+                            if(a.id()==b.id()) continue;
+                            var geom=new RailGeometry(2);
+                            if(out) {
+                                geom.append(a,a.a()==s.node());
+                                geom.append(b,b.a()==next);
+                            } else {
+                                geom.append(b,b.b()==next);
+                                geom.append(a,a.b()==s.node());
+                            }
+                            data.sections(id,at,new JSONObject().put("track_e6",geom.encode()));
+                            if(!data.supported(id,wanted)) continue;
+                            int before=data.automatic;
+                            RailCollection.resolve(new RailCollection(1),data,RailVisits.store(ctx),id,at,choices);
+                            assertEquals(id,before+1,data.automatic);
+                            assertTrue(id,data.directory.get(home.code).visits.stream().anyMatch(e->id.equals(e.journey())));
+                            assertFalse(id,data.directory.get(other.code).visits.stream().anyMatch(e->id.equals(e.journey())));
+                            found=true;
+                            break search;
+                        }
+                    }
+                }
+                assertTrue("Connected station evidence "+id,found);
+            }
+        }
+        assertTrue(RailChallenges.stations(data.directory).stream().anyMatch(a->a.key().equals("icon-KGX") && a.done()==1));
+    }
 }
