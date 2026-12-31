@@ -288,7 +288,7 @@ final class RailExplorerDialog extends Dialog {
                     changed=true;
                     return;
                 }
-                String decision=(confirm?"":"!")+candidate.evidence();
+                String decision=RailVisits.decision(original,candidate,confirm);
                 prefs.edit().putString(candidate.key(),decision).apply();
                 changed=true;
                 choices.setVisibility(View.GONE);

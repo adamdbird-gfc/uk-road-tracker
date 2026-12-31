@@ -18,6 +18,14 @@ final class RailVisits {
     }
 
     static List<Candidate> candidates(JSONObject journey, RailStationCatalog catalog) {
+        var options=options(journey,catalog);
+        var unique=new ArrayList<Candidate>();
+        for(var c:options) if(options.stream().filter(o->o.key.equals(c.key)).count()==1) unique.add(c);
+        return unique;
+    }
+
+    // Keep the legacy single-choice API conservative for callers without a station review UI.
+    static List<Candidate> options(JSONObject journey, RailStationCatalog catalog) {
         List<Candidate> result = new ArrayList<>();
         if (catalog == null || journey == null || !"train".equals(journey.optString("mode"))) return result;
         String id = journey.optString("journey_id");
@@ -42,26 +50,33 @@ final class RailVisits {
         for (boolean boarding : new boolean[]{true,false}) {
             JSONArray p = boarding ? first : last;
             double lat = p.optDouble(1), lon = p.optDouble(0);
-            RailStationCatalog.Station candidate = null;
+            Set<String> seen = new HashSet<>();
             for (var station : catalog.stations) {
                 if (Math.abs(lat-station.latitude)>.01 || Math.abs(lon-station.longitude)>.02) continue;
                 if (!(RailStationCatalog.metres(lat,lon,station.latitude,station.longitude)<=station.radius)) continue;
-                if (candidate != null && !candidate.code.equals(station.code)) {
-                    candidate = null;
-                    break;
-                }
-                candidate = station;
+                if (!station.code.matches("[A-Z]{3}") || distance <= station.radius || !seen.add(station.code)) continue;
+                String key = (boarding ? "from:" : "to:")+id;
+                String evidence = start+"|"+end+"|"+station.code+"|"+lat+"|"+lon;
+                result.add(new Candidate(key,evidence,station.code,station.name,boarding));
             }
-            if (candidate == null || candidate.code.isEmpty() || distance <= candidate.radius) continue;
-            String key = (boarding ? "from:" : "to:")+id;
-            String evidence = start+"|"+end+"|"+candidate.code+"|"+lat+"|"+lon;
-            result.add(new Candidate(key,evidence,candidate.code,candidate.name,boarding));
         }
         return result;
     }
 
     static boolean denied(SharedPreferences store,Candidate candidate) {
-        return ("!"+candidate.evidence).equals(store.getString(candidate.key,null));
+        String saved=store.getString(candidate.key,"");
+        return Arrays.asList(saved.split("\\n")).contains("!"+candidate.evidence);
+    }
+
+    static String decision(String original,Candidate candidate,boolean confirm) {
+        if(confirm) return candidate.evidence;
+        // Multiple rejected neighbours share a single endpoint. Retain only current evidence.
+        StringBuilder saved=new StringBuilder();
+        if(original!=null) for(String row:original.split("\\n")) {
+            if(row.startsWith("!") && row.replaceFirst("\\|[A-Z]{3}\\|","|"+candidate.code+"|").equals("!"+candidate.evidence))
+                saved.append(row).append('\n');
+        }
+        return saved.append('!').append(candidate.evidence).toString();
     }
 
     static boolean confirmed(SharedPreferences store, Candidate candidate) {

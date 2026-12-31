@@ -10,7 +10,7 @@ import org.json.JSONObject;
 /** Read-only snapshot. Partial sections never supply whole-trip distance. */
 final class RailCollection {
     final RailGeometry.Layer map;
-    private RailCollection(int limit) { map = new RailGeometry.Layer(limit); }
+    RailCollection(int limit) { map = new RailGeometry.Layer(limit); }
     final Map<String,String> stations = new TreeMap<>();
     int trains, mapped, partial, pending, events, unreadable;
     double travelled;
@@ -102,16 +102,37 @@ final class RailCollection {
                             explorer.sections(id,start,sections);
                     } catch(java.time.DateTimeException invalid) { result.unreadable++; }
                 }
-                for (var candidate : RailVisits.candidates(journey,catalog)) {
-                    if(explorer!=null) explorer.decide(id,java.time.Instant.parse(
-                            journey.optString(candidate.boarding()?"started_at":"ended_at")),candidate,
-                            RailVisits.confirmed(decisions,candidate),RailVisits.denied(decisions,candidate));
-                    if (!RailVisits.confirmed(decisions,candidate)) continue;
-                    result.stations.put(candidate.code(),candidate.name());
-                    result.events++;
+                var options=RailVisits.options(journey,catalog);
+                for(boolean boarding:new boolean[]{true,false}) {
+                    var end=new ArrayList<RailVisits.Candidate>();
+                    for(var c:options) if(c.boarding()==boarding) end.add(c);
+                    if(end.isEmpty()) continue;
+                    var time=java.time.Instant.parse(journey.getString(boarding?"started_at":"ended_at"));
+                    resolve(result,explorer,decisions,id,time,end);
                 }
             }
         }
         return result;
+    }
+    // One boarding and one alighting at most. Never promote a neighbour by elimination.
+    static void resolve(RailCollection result,RailExplorer explorer,android.content.SharedPreferences decisions,
+                        String id,java.time.Instant time,List<RailVisits.Candidate> options) {
+        for(var c:options) if(RailVisits.confirmed(decisions,c)) {
+            if(explorer!=null) explorer.endpoint(id,time,c,true);
+            result.stations.put(c.code(),c.name());
+            result.events++;
+            return;
+        }
+        if(explorer==null) return;
+        RailVisits.Candidate match=null;
+        for(var c:options) if(explorer.supported(id,c)) {
+            if(match!=null) { match=null; break; }
+            match=c;
+        }
+        if(match!=null && !RailVisits.denied(decisions,match)) {
+            explorer.decide(id,time,match,false,false);
+            return;
+        }
+        for(var c:options) if(!RailVisits.denied(decisions,c)) explorer.endpoint(id,time,c,false);
     }
 }
