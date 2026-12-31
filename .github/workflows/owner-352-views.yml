@@ -106,6 +106,8 @@ jobs:
           umask 077
           printf '%s' "$ROADPRINTS_DEBUG_KEYSTORE_B64" | base64 --decode > "$ROADPRINTS_DEBUG_KEYSTORE"
           unset ROADPRINTS_DEBUG_KEYSTORE_B64
+          # Close the synthetic baseline celebration before navigating to the cards.
+          sed -i '/runner.runOnMainSync(()->awardRoot.findViewWithTag/i\        var closePopup=AchievementsActivity.class.getDeclaredMethod("closeCelebrations"); closePopup.setAccessible(true); runner.runOnMainSync(()->{try { closePopup.invoke(awards); } catch(Exception ex) { throw new AssertionError(ex); }}); runner.waitForIdleSync();' android-prototype/app/src/androidTest/java/com/roadprints/capture/OwnerUpgradeTest.java
           # Only the disposable upgrade driver targets the signed application.
           mkdir -p "$RUNNER_TEMP/sandbox-tests"
           find android-prototype/app/src/androidTest/java -name '*.java' ! -name OwnerUpgradeTest.java -exec mv {} "$RUNNER_TEMP/sandbox-tests/" \;
