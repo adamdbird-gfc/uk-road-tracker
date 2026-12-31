@@ -1,0 +1,33 @@
+name: Check GB station reference sources
+on:
+  push:
+    branches: [owner/rail-stations-353]
+    paths: [.github/workflows/rail-353-audit.yml, tools/rail/audit353.py]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          set -eu
+          curl -fsSL --retry 2 https://github.com/adamdbird-gfc/uk-road-tracker/releases/download/roadprints-0.25.306-352/Roadprints-0.25.306-352.apk -o /tmp/a.apk
+          echo '9ea6729cdf96be2b411a519b4dced38c272950a2a416499f70db648e63be9e24  /tmp/a.apk' | sha256sum -c -
+          unzip -p /tmp/a.apk assets/railway/national.sqlite.gzip | gzip -dc > /tmp/n.db
+          sqlite3 /tmp/n.db '.schema' | head -c 2200
+          python3 - <<'PY'
+          import re,urllib.request,urllib.parse
+          page='https://dataportal.orr.gov.uk/statistics/usage/estimates-of-station-usage/table-1410-passenger-entries-and-exits-and-interchanges-by-station-1/'
+          html=urllib.request.urlopen(page,timeout=40).read().decode()
+          for link in re.findall('href="([^"]+csv[^"]*)"',html):
+              print(link)
+              url=urllib.parse.urljoin(page,link)
+              if not url.startswith('https://dataportal.orr.gov.uk/media/'):continue
+              data=urllib.request.urlopen(url,timeout=40).read()
+              print(data[:1200])
+              open('/tmp/orr.csv','wb').write(data)
+          PY
+          if test -f tools/rail/audit353.py; then python3 tools/rail/audit353.py; fi
