@@ -67,7 +67,8 @@ url='https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv&atcoAreaCodes=
 data=urllib.request.urlopen(url,timeout=90).read()
 print('DFT',len(data),hashlib.sha256(data).hexdigest(),data[:600])
 import subprocess, sys
-subprocess.run([sys.executable,'-m','pip','install','--only-binary=:all:','pyproj==3.7.2'],check=True)
+subprocess.run([sys.executable,'-m','pip','install','--target','/tmp/railproj','--only-binary=:all:','pyproj==3.7.2'],check=True)
+sys.path.insert(0,"/tmp/railproj")
 from pyproj import Transformer
 osgb=Transformer.from_crs(27700,32630,always_xy=True)
 points=[]
@@ -89,4 +90,4 @@ with open('android-prototype/app/src/main/assets/rail-stations/stations.csv') as
         if norm(row['stationName'])!=norm(label.replace('Rail Station','').strip()): mismatch.append((code,label))
         if code in 'KGX STP WAT WAE SWM NFL EBD YRK'.split(): print('NODE',code,round(d),label)
 print('DISTANT',len(distant),distant)
-print('MISMATCH',len(mismatch),mismatch[:12])
+print('MISMATCH',len(mismatch),mismatch)
