@@ -60,3 +60,26 @@ for ax,ay,bx,by in db.execute('select ax,ay,bx,by from edge'):
                 best[code]=min(best[code],hypot(x-ax-t*dx,y-ay-t*dy))
 print('OUTSIDE',[(code,best[code]) for code,x,y,radius in far if best[code]>radius])
 print('OVER100',[(code,round(d)) for code,d in best.items() if 100<d<1000])
+
+# Independently check coordinates against DfT national railway station access nodes.
+import urllib.request, io
+url='https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv&atcoAreaCodes=910'
+data=urllib.request.urlopen(url,timeout=90).read()
+print('DFT',len(data),hashlib.sha256(data).hexdigest(),data[:600])
+points=[]
+for row in csv.DictReader(io.StringIO(data.decode('utf-8-sig'))):
+    if row['StopType']=='RLY' and row['Status'].lower()=='active':
+        points.append((*project(float(row['Longitude']),float(row['Latitude'])),row['CommonName']))
+print('NODES',len(points),points[:2])
+distant=[]
+mismatch=[]
+with open('android-prototype/app/src/main/assets/rail-stations/stations.csv') as f:
+    for row in csv.DictReader(f):
+        code=row['crsCode']
+        x,y=project(float(row['long']),float(row['lat']))
+        d,label=min((hypot(a-x,b-y),name) for a,b,name in points)
+        if d>{'STP':650,'SHF':350}.get(code,250): distant.append((code,round(d),label))
+        if norm(row['stationName'])!=norm(label.replace('Rail Station','').strip()): mismatch.append((code,label))
+        if code in 'KGX STP WAT WAE SWM NFL EBD YRK'.split(): print('NODE',code,round(d),label)
+print('DISTANT',len(distant),distant)
+print('MISMATCH',len(mismatch),mismatch[:12])
