@@ -1,0 +1,39 @@
+name: Publish verified Roadprints 352 owner prerelease
+on:
+  push:
+    branches: [owner/rail-stations-352]
+    paths: [.github/workflows/owner-352-public.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      SRC: 412b50c48be79b248653ae4a324ffbc4993f4323
+      TAG: roadprints-0.25.306-352
+      FILE: Roadprints-0.25.306-352.apk
+      SHA: 9ea6729cdf96be2b411a519b4dced38c272950a2a416499f70db648e63be9e24
+    steps:
+      - name: Check exact upgrade, visual review and release identity
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/52864770692" | jq -e --arg src "$SRC" '.head_sha==$src and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/52868205286" | jq -e '.head_sha=="6b336c2bfc0446bcccf9d90559c1eec040bfa7c7" and .conclusion=="success"'
+          gh api "repos/$GH_REPO/releases/504673852" | jq -e --arg tag "$TAG" --arg src "$SRC" --arg apk "$FILE" --arg hash "$SHA" '.target_commitish==$src and .tag_name==$tag and .draft and .prerelease and (.assets|length)==2 and any(.assets[]; .id==974805000 and .name==$apk and .digest==("sha256:"+$hash)) and any(.assets[]; .name==($apk+".sha256"))'
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg tag "$TAG" --arg src "$SRC" 'all(.[]; .ref!=("refs/tags/"+$tag) or .object.sha==$src)'
+          gh api --method PATCH "repos/$GH_REPO/releases/504673852" -F draft=false -F prerelease=true -f make_latest=false -f target_commitish="$SRC" --jq .html_url
+      - name: Confirm anonymous public asset bytes and tag
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" | jq -e --arg src "$SRC" '.object.sha==$src'
+          unset GH_TOKEN
+          url="https://github.com/$GH_REPO/releases/download/$TAG/$FILE"
+          curl -fsSL --retry 5 --retry-all-errors "$url" -o "$FILE"
+          echo "$SHA  $FILE" | sha256sum -c -
+          curl -fsSL --retry 5 --retry-all-errors "$url.sha256" -o "$FILE.sha256"
+          grep -Fx "$SHA  $FILE" "$FILE.sha256"
+          echo "$url"
