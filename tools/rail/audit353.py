@@ -66,10 +66,17 @@ import urllib.request, io
 url='https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv&atcoAreaCodes=910'
 data=urllib.request.urlopen(url,timeout=90).read()
 print('DFT',len(data),hashlib.sha256(data).hexdigest(),data[:600])
+import subprocess, sys
+subprocess.run([sys.executable,'-m','pip','install','--only-binary=:all:','pyproj==3.7.2'],check=True)
+from pyproj import Transformer
+osgb=Transformer.from_crs(27700,32630,always_xy=True)
 points=[]
 for row in csv.DictReader(io.StringIO(data.decode('utf-8-sig'))):
     if row['StopType']=='RLY' and row['Status'].lower()=='active':
-        points.append((*project(float(row['Longitude']),float(row['Latitude'])),row['CommonName']))
+        if row['Easting'] and row['Northing']:
+            points.append((*osgb.transform(float(row['Easting']),float(row['Northing'])),row['CommonName']))
+        elif row['Longitude'] and row['Latitude']:
+            points.append((*project(float(row['Longitude']),float(row['Latitude'])),row['CommonName']))
 print('NODES',len(points),points[:2])
 distant=[]
 mismatch=[]
