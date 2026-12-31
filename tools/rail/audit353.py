@@ -35,12 +35,28 @@ with open('android-prototype/app/src/main/assets/rail-stations/stations.csv') as
         x,y=project(float(row['long']),float(row['lat']))
         dist,near=min((hypot(a-x,b-y),n) for n,a,b in stations)
         radius={'STP':650,'SHF':350}.get(code,250)
-        if dist>radius: far.append((code,round(dist)))
+        if dist>radius: far.append((code,x,y,radius))
         if code not in official: missing.append(code)
         elif name!=official[code]: different.append((code,name,official[code]))
         if code in 'KGX STP WAT WAE SWM NFL EBD YRK'.split():
             print('FOCUS',code,round(dist),near,official.get(code))
 print('COUNTS',len(names),len(official),len(different),len(missing),len(far))
-print('MISSING',missing,'FAR',far)
+print('MISSING',missing)
 for code,name,target in different:
     print('LABEL',code,name,'=>',target)
+
+# Stations without platform links can still have valid track geometry.
+from collections import defaultdict
+bins=defaultdict(list)
+for code,x,y,radius in far:
+    bins[int(x//1000),int(y//1000)].append((code,x,y,radius))
+best={code:float('inf') for code,*_ in far}
+for ax,ay,bx,by in db.execute('select ax,ay,bx,by from edge'):
+    dx,dy=bx-ax,by-ay
+    for i in range(int((min(ax,bx)-650)//1000),int((max(ax,bx)+650)//1000)+1):
+        for j in range(int((min(ay,by)-650)//1000),int((max(ay,by)+650)//1000)+1):
+            for code,x,y,radius in bins.get((i,j),()):
+                t=max(0,min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy or 1)))
+                best[code]=min(best[code],hypot(x-ax-t*dx,y-ay-t*dy))
+print('OUTSIDE',[(code,best[code]) for code,x,y,radius in far if best[code]>radius])
+print('OVER100',[(code,round(d)) for code,d in best.items() if 100<d<1000])
