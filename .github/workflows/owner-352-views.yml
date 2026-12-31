@@ -109,6 +109,7 @@ jobs:
           # Close the synthetic baseline celebration before navigating to the cards.
           sed -i '/runner.runOnMainSync(()->awardRoot.findViewWithTag/i\        var closePopup=AchievementsActivity.class.getDeclaredMethod("closeCelebrations"); closePopup.setAccessible(true); runner.runOnMainSync(()->{try { closePopup.invoke(awards); } catch(Exception ex) { throw new AssertionError(ex); }}); runner.waitForIdleSync();' android-prototype/app/src/androidTest/java/com/roadprints/capture/OwnerUpgradeTest.java
           # Only the disposable upgrade driver targets the signed application.
+          sed -i '/railView("awards");/i\        Thread.sleep(2200); runner.waitForIdleSync(); runner.runOnMainSync(()->awardRoot.findViewWithTag("achievement-jump:Rail Explorer").performClick()); Thread.sleep(2500); assertTrue("Rail cards visible after jump",findLabel(awardRoot,"All Aboard").getGlobalVisibleRect(new android.graphics.Rect()));' android-prototype/app/src/androidTest/java/com/roadprints/capture/OwnerUpgradeTest.java
           mkdir -p "$RUNNER_TEMP/sandbox-tests"
           find android-prototype/app/src/androidTest/java -name '*.java' ! -name OwnerUpgradeTest.java -exec mv {} "$RUNNER_TEMP/sandbox-tests/" \;
           gradle --no-daemon -p android-prototype -Pandroid.builder.sdkDownload=false -PownerRehearsal=true :app:assembleDebug :app:assembleDebugAndroidTest
