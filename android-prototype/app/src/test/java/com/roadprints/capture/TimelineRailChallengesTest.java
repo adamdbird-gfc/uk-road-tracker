@@ -131,10 +131,10 @@ public class TimelineRailChallengesTest {
             var revision=RailExplorerDialog.class.getDeclaredField("revision");
             revision.setAccessible(true);
             revision.setLong(dialog,JourneyStore.dataRevision(activity));
-            var actions=RailExplorerDialog.class.getDeclaredMethod("actions",android.widget.LinearLayout.class,RailVisits.Candidate.class);
+            var actions=RailExplorerDialog.class.getDeclaredMethod("actions",android.widget.LinearLayout.class,RailVisits.Candidate.class,boolean.class,String.class);
             actions.setAccessible(true);
             var body=new android.widget.LinearLayout(activity);
-            actions.invoke(dialog,body,candidate);
+            actions.invoke(dialog,body,candidate,false,null);
             var options=(android.widget.LinearLayout)body.getChildAt(0);
             var saved=(android.widget.LinearLayout)body.getChildAt(1);
             options.getChildAt(0).performClick();

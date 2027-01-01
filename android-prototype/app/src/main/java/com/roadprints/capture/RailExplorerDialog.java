@@ -266,9 +266,8 @@ final class RailExplorerDialog extends Dialog {
 
     // Keep edits bound to the original endpoint evidence. A changed archive or
     // a decision made elsewhere invalidates this sheet instead of overwriting it.
-    private void actions(LinearLayout body,RailVisits.Candidate candidate,boolean credited) {
+    private void actions(LinearLayout body,RailVisits.Candidate candidate,boolean credited,String original) {
         var prefs=RailVisits.store(owner);
-        String original=data.reviewedValues.get(candidate.key());
         var choices=new LinearLayout(owner);
         var receipt=label("",14,TEAL,true);
         var undo=button("Undo",()->{});
@@ -345,7 +344,7 @@ final class RailExplorerDialog extends Dialog {
                 space.topMargin=dp(6);
                 body.addView(row,space);
                 var candidate=(pending?data.pendingDecisions:data.creditedDecisions).get(event);
-                if(candidate!=null) actions(body,candidate,!pending);
+                if(candidate!=null) actions(body,candidate,!pending,data.reviewedValues.get(candidate.key()));
             }
         }
         stationDialog=RoadprintsDialog.show(owner,e.title(),"",body,"Locate on map",

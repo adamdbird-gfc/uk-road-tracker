@@ -110,6 +110,9 @@ jobs:
           python3 - <<'PY'
           import glob,xml.etree.ElementTree as E
           suites=glob.glob('android-prototype/app/build/test-results/testDebugUnitTest/*TimelineRailOverlapTest.xml')
+          for path in glob.glob('android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml'):
+              for case in E.parse(path).iter('testcase'):
+                  if case.find('skipped') is not None: print('Skipped',case.get('classname'),case.get('name'))
           assert len(suites)==1
           root=E.parse(suites[0]).getroot()
           assert int(root.get('tests'))>=3 and int(root.get('skipped'))==0

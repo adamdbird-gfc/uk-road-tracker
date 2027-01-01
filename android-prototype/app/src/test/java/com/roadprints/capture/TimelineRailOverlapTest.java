@@ -87,6 +87,8 @@ public class TimelineRailOverlapTest {
             assertTrue(data.directory.get("STP").visits.isEmpty());
             assertTrue(data.pendingDecisions.isEmpty());
             assertTrue(RailChallenges.stations(data.directory).stream().anyMatch(a->a.key().equals("icon-KGX") && a.done()==1));
+            otherIcons(data);
+            assertTrue(unlocked(data,"architects"));
             String denied=RailVisits.decision(null,kgx,false);
             // Exercise the actual station sheet rather than writing the denial in the fixture.
             var owner=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup().get();
@@ -113,14 +115,21 @@ public class TimelineRailOverlapTest {
             assertEquals(1,rejected.pendingDecisions.size());
             assertFalse(unlocked(rejected,"KGX"));
             assertFalse(unlocked(rejected,"STP"));
+            otherIcons(rejected);
             assertFalse(unlocked(rejected,"architects"));
             rejected.endpoint("independent",time.plusSeconds(1),kgx,true);
             assertTrue(unlocked(rejected,"KGX"));
+            assertTrue(unlocked(rejected,"architects"));
             prefs.edit().putString(kgx.key(),RailVisits.decision(denied,stp,false)).apply();
             assertTrue(RailVisits.denied(prefs,kgx));
             assertTrue(RailVisits.denied(prefs,stp));
             prefs.edit().remove(kgx.key()).apply();
         }
+    }
+
+    private void otherIcons(RailExplorer data) {
+        for(String code:RailChallenges.ICONS) if(!code.equals("KGX"))
+            data.directory.get(code).visits.add(new RailExplorer.Event("other-"+code,time,"Boarded"));
     }
 
     private static boolean unlocked(RailExplorer data,String code) {
