@@ -69,17 +69,18 @@ final class RailVisits {
     }
 
     static String decision(String original,Candidate candidate,boolean confirm) {
-        if(confirm) return candidate.evidence;
         // Multiple rejected neighbours share a single endpoint. Retain only current evidence.
         StringBuilder saved=new StringBuilder();
         if(original!=null) for(String row:original.split("\\n")) {
-            if(row.startsWith("!") && row.replaceFirst("\\|[A-Z]{3}\\|","|"+candidate.code+"|").equals("!"+candidate.evidence))
+            if(!row.equals("!"+candidate.evidence) && row.startsWith("!") && row.replaceFirst("\\|[A-Z]{3}\\|","|"+candidate.code+"|").equals("!"+candidate.evidence))
                 saved.append(row).append('\n');
         }
-        return saved.append('!').append(candidate.evidence).toString();
+        if(!confirm) saved.append('!');
+        return saved.append(candidate.evidence).toString();
     }
 
     static boolean confirmed(SharedPreferences store, Candidate candidate) {
-        return candidate.evidence.equals(store.getString(candidate.key, null));
+        String saved=store.getString(candidate.key,"");
+        return candidate.evidence.equals(saved) || saved.endsWith("\n"+candidate.evidence);
     }
 }

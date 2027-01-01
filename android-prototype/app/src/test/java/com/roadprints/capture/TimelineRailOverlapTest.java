@@ -88,16 +88,104 @@ public class TimelineRailOverlapTest {
             assertTrue(data.pendingDecisions.isEmpty());
             assertTrue(RailChallenges.stations(data.directory).stream().anyMatch(a->a.key().equals("icon-KGX") && a.done()==1));
             String denied=RailVisits.decision(null,kgx,false);
-            prefs.edit().putString(kgx.key(),denied).apply();
+            // Exercise the actual station sheet rather than writing the denial in the fixture.
+            var owner=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup().get();
+            var sheet=new RailExplorerDialog(owner,false);
+            set(sheet,"data",data);
+            set(sheet,"revision",JourneyStore.dataRevision(owner));
+            var detail=RailExplorerDialog.class.getDeclaredMethod("detail",RailExplorer.Entry.class);
+            detail.setAccessible(true);
+            detail.invoke(sheet,data.directory.get("KGX"));
+            var dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            var root=dialog.getWindow().getDecorView();
+            click(root,"Exclude");
+            assertEquals(denied,prefs.getString(kgx.key(),null));
+            click(root,"Undo");
+            assertFalse(prefs.contains(kgx.key()));
+            click(root,"Exclude");
+            set(sheet,"closed",true);
+            dialog.dismiss();
             var rejected=new RailExplorer(cat,graph);
             rejected.attach("London King's Cross",x,y,x,y,true);
             rejected.sections("overlap",time,projection);
             RailCollection.resolve(new RailCollection(1),rejected,prefs,"overlap",time,choices);
             assertEquals(0,rejected.automatic);
             assertEquals(1,rejected.pendingDecisions.size());
+            assertFalse(unlocked(rejected,"KGX"));
+            assertFalse(unlocked(rejected,"STP"));
+            assertFalse(unlocked(rejected,"architects"));
+            rejected.endpoint("independent",time.plusSeconds(1),kgx,true);
+            assertTrue(unlocked(rejected,"KGX"));
             prefs.edit().putString(kgx.key(),RailVisits.decision(denied,stp,false)).apply();
             assertTrue(RailVisits.denied(prefs,kgx));
             assertTrue(RailVisits.denied(prefs,stp));
+            prefs.edit().remove(kgx.key()).apply();
+        }
+    }
+
+    private static boolean unlocked(RailExplorer data,String code) {
+        var summary=RailStationProgress.summarise(data.directory.values(),"").withCoverage(data);
+        String key=code.equals("architects")?code:"icon-"+code;
+        return summary.challenges().stream().filter(a->key.equals(a.key())).findFirst().get().card().unlocked;
+    }
+    private static void set(Object target,String name,Object value) throws Exception {
+        var field=target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target,value);
+    }
+    private static android.view.View find(android.view.View view,String label) {
+        if(view instanceof android.widget.TextView t && label.contentEquals(t.getText())) return view;
+        if(view instanceof android.view.ViewGroup g) for(int i=0;i<g.getChildCount();i++) {
+            var found=find(g.getChildAt(i),label);
+            if(found!=null) return found;
+        }
+        return null;
+    }
+    private static void click(android.view.View root,String label) {
+        var action=find(root,label);
+        assertNotNull(label,action);
+        assertTrue(action.performClick());
+    }
+
+    @Test public void journeyCanReplaceAutomaticCreditAndRetainExclusions() throws Exception {
+        var cat=catalog();
+        var owner=org.robolectric.Robolectric.buildActivity(JourneyListActivity.class).get();
+        var prefs=RailVisits.store(owner);
+        set(owner,"placeStationCatalog",cat);
+        var method=JourneyListActivity.class.getDeclaredMethod("stationActions",android.widget.LinearLayout.class,JSONObject.class);
+        method.setAccessible(true);
+        for(boolean boarding:new boolean[]{true,false}) {
+            var here=new JSONArray().put(-.123022).put(51.532395);
+            var away=new JSONArray().put(-1.093).put(53.958);
+            var journey=new JSONObject().put("journey_id","overlap").put("mode","train")
+                    .put("started_at",time.toString()).put("ended_at",time.plusSeconds(7000).toString())
+                    .put("route_geometry",new JSONObject().put("coordinates",
+                            new JSONArray().put(boarding?here:away).put(boarding?away:here)));
+            var choices=options(cat,-.123022,51.532395,boarding);
+            var kgx=choices.stream().filter(c->c.code().equals("KGX")).findFirst().get();
+            var stp=choices.stream().filter(c->c.code().equals("STP")).findFirst().get();
+            prefs.edit().remove(kgx.key()).apply();
+            var fields=new android.widget.LinearLayout(owner);
+            method.invoke(owner,fields,journey);
+            String role=boarding?"boarding":"alighting";
+            click(fields,"Exclude "+role+" at "+kgx.name()+" (KGX)");
+            assertTrue(RailVisits.denied(prefs,kgx));
+            click(fields,"Confirm "+role+" at "+stp.name()+" (STP)");
+            var dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            click(dialog.getWindow().getDecorView(),"Confirm");
+            assertTrue(RailVisits.confirmed(prefs,stp));
+            assertTrue(RailVisits.denied(prefs,kgx));
+            var graph=new NationalRailSections(1,()->false);
+            graph.add(1,2,10,10,20,20);
+            graph.index();
+            var corrected=new RailExplorer(cat,graph);
+            RailCollection.resolve(new RailCollection(1),corrected,prefs,"overlap",time,choices);
+            assertFalse(unlocked(corrected,"KGX"));
+            assertTrue(unlocked(corrected,"STP"));
+            assertTrue(corrected.pendingDecisions.isEmpty());
+            click(fields,(boarding?"Boarded at ":"Alighted at ")+stp.name()+" (STP) · Exclude");
+            assertTrue(RailVisits.denied(prefs,stp));
+            assertTrue(RailVisits.denied(prefs,kgx));
             prefs.edit().remove(kgx.key()).apply();
         }
     }

@@ -23,6 +23,8 @@ final class RailExplorer {
         String title() { return station.name+" ("+station.code+")"; }
     }
     static final List<String> CAPITAL=Arrays.asList("CST","CHX","EUS","FST","KGX","LST","MYB","PAD","STP","VIC","WAT");
+    final Map<String,String> reviewedValues=new HashMap<>();
+    final Map<Event,RailVisits.Candidate> creditedDecisions=new IdentityHashMap<>();
     final Map<Event,RailVisits.Candidate> pendingDecisions=new IdentityHashMap<>();
     final Map<String,Entry> directory=new LinkedHashMap<>();
     private final Map<String,List<Entry>> names=new HashMap<>();
@@ -57,7 +59,9 @@ final class RailExplorer {
         if(!confirmed && supported(id,candidate)) {
             Entry entry=directory.get(candidate.code());
             entry.passes.removeIf(event->event.journey.equals(id));
-            entry.visits.add(new Event(id,time,(candidate.boarding()?"Boarded":"Alighted")+" · automatic"));
+            var visit=new Event(id,time,(candidate.boarding()?"Boarded":"Alighted")+" · automatic");
+            entry.visits.add(visit);
+            creditedDecisions.put(visit,candidate);
             automatic++;
         } else endpoint(id,time,candidate,confirmed);
     }
@@ -100,7 +104,9 @@ final class RailExplorer {
         if(e==null) return;
         if(confirmed) {
             e.passes.removeIf(event->event.journey.equals(id));
-            e.visits.add(new Event(id,time,candidate.boarding()?"Boarded":"Alighted"));
+            var visit=new Event(id,time,candidate.boarding()?"Boarded":"Alighted");
+            e.visits.add(visit);
+            creditedDecisions.put(visit,candidate);
         } else {
             Event event=new Event(id,time,candidate.boarding()?"Check boarding":"Check alighting");
             e.suggestions.add(event);

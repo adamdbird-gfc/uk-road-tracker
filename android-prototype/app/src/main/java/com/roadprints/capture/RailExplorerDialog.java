@@ -266,9 +266,9 @@ final class RailExplorerDialog extends Dialog {
 
     // Keep edits bound to the original endpoint evidence. A changed archive or
     // a decision made elsewhere invalidates this sheet instead of overwriting it.
-    private void actions(LinearLayout body,RailVisits.Candidate candidate) {
+    private void actions(LinearLayout body,RailVisits.Candidate candidate,boolean credited) {
         var prefs=RailVisits.store(owner);
-        String original=prefs.getString(candidate.key(),null);
+        String original=data.reviewedValues.get(candidate.key());
         var choices=new LinearLayout(owner);
         var receipt=label("",14,TEAL,true);
         var undo=button("Undo",()->{});
@@ -277,10 +277,11 @@ final class RailExplorerDialog extends Dialog {
         saved.addView(undo);
         saved.setVisibility(View.GONE);
         for(boolean confirm:new boolean[]{true,false}) {
+            if(credited && confirm) continue;
             var action=button(confirm?"Confirm":"Exclude",()->{
                 if(revision!=JourneyStore.dataRevision(owner) ||
                         !Objects.equals(original,prefs.getString(candidate.key(),null)) ||
-                        RailVisits.confirmed(prefs,candidate) || RailVisits.denied(prefs,candidate)) {
+                        (!credited && RailVisits.confirmed(prefs,candidate)) || RailVisits.denied(prefs,candidate)) {
                     choices.setVisibility(View.GONE);
                     saved.setVisibility(View.VISIBLE);
                     receipt.setText("Journey changed. Reopen to review.");
@@ -343,8 +344,8 @@ final class RailExplorerDialog extends Dialog {
                 var space=new LinearLayout.LayoutParams(-1,-2);
                 space.topMargin=dp(6);
                 body.addView(row,space);
-                if(pending && data.pendingDecisions.containsKey(event))
-                    actions(body,data.pendingDecisions.get(event));
+                var candidate=(pending?data.pendingDecisions:data.creditedDecisions).get(event);
+                if(candidate!=null) actions(body,candidate,!pending);
             }
         }
         stationDialog=RoadprintsDialog.show(owner,e.title(),"",body,"Locate on map",

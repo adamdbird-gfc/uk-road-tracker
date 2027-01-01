@@ -1149,41 +1149,67 @@ public class JourneyListActivity extends Activity {
     }
 
     private void stationActions(LinearLayout fields, JSONObject journey) {
-        var store = RailVisits.store(this);
-        for (var candidate : RailVisits.candidates(journey, placeStationCatalog)) {
-            TextView action = new TextView(this);
-            action.setTextColor(0xFF67D5CC);
-            action.setMinHeight(dp(48));
-            action.setGravity(Gravity.CENTER_VERTICAL);
-            String station = candidate.name()+" ("+candidate.code()+")";
-            String role = candidate.boarding() ? "Boarded at " : "Alighted at ";
-            Runnable refresh = () -> action.setText(RailVisits.confirmed(store,candidate)
-                    ? role+station+" · Undo" : (RailVisits.denied(store,candidate)?"Excluded · Confirm ":"Confirm ")+(candidate.boarding()?"boarding":"alighting")+" at "+station);
-            refresh.run();
-            action.setOnClickListener(v -> {
-                if (RailVisits.confirmed(store,candidate)) {
-                    store.edit().putString(candidate.key(),"!"+candidate.evidence()).apply();
-                    refresh.run();
-                    return;
+        var options=RailVisits.options(journey,placeStationCatalog);
+        if(options.isEmpty()) return;
+        var store=RailVisits.store(this);
+        long revision=JourneyStore.dataRevision(this);
+        for(boolean boarding:new boolean[]{true,false}) {
+            var end=new ArrayList<RailVisits.Candidate>();
+            for(var c:options) if(c.boarding()==boarding) end.add(c);
+            if(end.isEmpty()) continue;
+            var group=new LinearLayout(this);
+            group.setOrientation(LinearLayout.VERTICAL);
+            fields.addView(group);
+            String key=end.get(0).key();
+            class Controls {
+                String expected=store.getString(key,null);
+                void save(RailVisits.Candidate candidate,boolean confirm,String original) {
+                    if(revision!=JourneyStore.dataRevision(JourneyListActivity.this) ||
+                            !java.util.Objects.equals(original,store.getString(key,null))) {
+                        group.removeAllViews();
+                        var warning=new TextView(JourneyListActivity.this);
+                        warning.setTextColor(0xFFB9C5D8);
+                        warning.setText("Journey changed. Reopen to review.");
+                        group.addView(warning);
+                        return;
+                    }
+                    expected=RailVisits.decision(original,candidate,confirm);
+                    store.edit().putString(key,expected).apply();
+                    render();
                 }
-                String question = "Did you "+(candidate.boarding()?"board":"get off")+" at "+station+"?";
-                RoadprintsDialog.show(this, question, "Only confirm if you used this station. Staying on the train does not count.",
-                        null, "Confirm", () -> {
-                            store.edit().putString(candidate.key(),candidate.evidence()).apply();
-                            refresh.run();
-                        }, "Cancel", null);
-            });
-            fields.addView(action);
-            TextView deny=new TextView(this);
-            deny.setTextColor(0xFFB9C5D8);
-            deny.setMinHeight(dp(48));
-            deny.setGravity(Gravity.CENTER_VERTICAL);
-            deny.setText("Exclude automatic "+(candidate.boarding()?"boarding":"alighting")+" at "+station);
-            deny.setOnClickListener(v -> {
-                store.edit().putString(candidate.key(),"!"+candidate.evidence()).apply();
-                refresh.run();
-            });
-            fields.addView(deny);
+                void add(String label,int colour,Runnable onClick) {
+                    var action=new TextView(JourneyListActivity.this);
+                    action.setTextColor(colour);
+                    action.setMinHeight(dp(48));
+                    action.setGravity(Gravity.CENTER_VERTICAL);
+                    action.setText(label);
+                    action.setOnClickListener(v->onClick.run());
+                    group.addView(action);
+                }
+                void render() {
+                    group.removeAllViews();
+                    String original=expected;
+                    boolean selected=end.stream().anyMatch(c->RailVisits.confirmed(store,c));
+                    String role=boarding?"boarding":"alighting";
+                    for(var c:end) {
+                        String station=c.name()+" ("+c.code()+")";
+                        if(RailVisits.confirmed(store,c)) {
+                            add((boarding?"Boarded at ":"Alighted at ")+station+" · Exclude",
+                                    0xFF67D5CC,()->save(c,false,original));
+                            continue;
+                        }
+                        boolean denied=RailVisits.denied(store,c);
+                        String label=(denied?"Excluded · ":"")+(selected?"Change "+role+" to ":"Confirm "+role+" at ");
+                        add(label+station,0xFF67D5CC,()->RoadprintsDialog.show(JourneyListActivity.this,
+                                "Did you "+(boarding?"board":"get off")+" at "+station+"?",
+                                "This replaces any other station for this "+role+". Staying on the train does not count.",
+                                null,"Confirm",()->save(c,true,original),"Cancel",null));
+                        if(!selected && !denied)
+                            add("Exclude "+role+" at "+station,0xFFB9C5D8,()->save(c,false,original));
+                    }
+                }
+            }
+            new Controls().render();
         }
     }
 

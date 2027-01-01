@@ -117,6 +117,10 @@ final class RailCollection {
     // One boarding and one alighting at most. Never promote a neighbour by elimination.
     static void resolve(RailCollection result,RailExplorer explorer,android.content.SharedPreferences decisions,
                         String id,java.time.Instant time,List<RailVisits.Candidate> options) {
+        if(explorer!=null && !options.isEmpty()) {
+            String key=options.get(0).key();
+            explorer.reviewedValues.put(key,decisions.getString(key,null));
+        }
         for(var c:options) if(RailVisits.confirmed(decisions,c)) {
             if(explorer!=null) explorer.endpoint(id,time,c,true);
             result.stations.put(c.code(),c.name());
