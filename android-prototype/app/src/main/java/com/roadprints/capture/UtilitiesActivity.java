@@ -43,7 +43,8 @@ public class UtilitiesActivity extends Activity {
         TextView eyebrow = text("ROADPRINTS", 13, TEAL, true);
         root.addView(eyebrow);
         root.addView(text("Utilities", 32, Color.WHITE, true));
-        TextView copy = text("Manage tracking, permissions and your saved data.", 16, MUTED, false);
+        TextView copy = text(ReleaseNotes.installedVersion(), 16, TEAL, true);
+        copy.setTextIsSelectable(true);
         copy.setPadding(0, dp(8), 0, dp(20));
         root.addView(copy);
 

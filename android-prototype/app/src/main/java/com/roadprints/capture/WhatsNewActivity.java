@@ -43,14 +43,21 @@ public class WhatsNewActivity extends Activity {
         TextView title = text("What's new", 32, Color.WHITE, true);
         ViewCompat.setAccessibilityHeading(title, true);
         root.addView(title);
-        TextView intro = text("The latest improvements to your Roadprints experience.", 16, MUTED, false);
+        TextView intro = text(ReleaseNotes.installedVersion(), 17, TEAL, true);
         intro.setPadding(0, dp(8), 0, dp(20));
+        intro.setTextIsSelectable(true);
         root.addView(intro);
         try {
             List<ReleaseNotes.Release> releases = ReleaseNotes.load(this);
-            for (ReleaseNotes.Release release : releases) addRelease(root, release);
+            int start = 0;
+            if (!releases.isEmpty() && releases.get(0).versionCode == BuildConfig.VERSION_CODE) {
+                addRelease(root, releases.get(0));
+                start = 1;
+            } else {
+                root.addView(text("No notes for this build.", 16, MUTED, false));
+            }
+            if (start < releases.size()) addHistory(root, releases.subList(start, releases.size()));
         } catch (IOException | JSONException error) {
-            root.addView(text("Release " + BuildConfig.VERSION_NAME, 21, Color.WHITE, true));
             TextView unavailable = text("Release notes aren't available right now. You can still contact Roadprints below.", 16, MUTED, false);
             unavailable.setPadding(0, dp(10), 0, dp(20));
             root.addView(unavailable);
@@ -79,9 +86,31 @@ public class WhatsNewActivity extends Activity {
         RoadprintsHeader.installUtilityPage(this, root, "BACK TO UTILITIES", this::finish);
     }
 
+    private void addHistory(LinearLayout root, List<ReleaseNotes.Release> older) {
+        LinearLayout history = new LinearLayout(this);
+        history.setOrientation(LinearLayout.VERTICAL);
+        root.addView(history);
+        Button more = new Button(this);
+        more.setAllCaps(false);
+        more.setText("Show earlier releases");
+        more.setTextColor(NAVY);
+        more.setBackgroundTintList(ColorStateList.valueOf(TEAL));
+        more.setMinHeight(dp(48));
+        more.setOnClickListener(view -> {
+            int from = history.getChildCount();
+            int end = Math.min(from + 5, older.size());
+            for (int i = from; i < end; i++) addRelease(history, older.get(i));
+            if (end == older.size()) more.setVisibility(android.view.View.GONE);
+            history.getChildAt(from).sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(20);
+        root.addView(more, params);
+    }
+
     private void addRelease(LinearLayout root, ReleaseNotes.Release release) {
         LinearLayout card = card(0xFF233B78);
-        TextView heading = text("Release " + release.versionName, 24, Color.WHITE, true);
+        TextView heading = text("Release " + release.versionName + " · Build " + release.versionCode, 21, Color.WHITE, true);
         ViewCompat.setAccessibilityHeading(heading, true);
         card.addView(heading);
         TextView date = text("Released " + release.date.format(DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.UK)), 15, TEAL, false);
@@ -106,7 +135,7 @@ public class WhatsNewActivity extends Activity {
 
     static void openContact(Activity activity) {
         Intent email = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + EMAIL
-                + "?subject=" + Uri.encode("Roadprints feedback (" + BuildConfig.VERSION_NAME + ")")));
+                + "?subject=" + Uri.encode("Roadprints feedback (" + ReleaseNotes.installedVersion() + ")")));
         try {
             activity.startActivity(email);
         } catch (ActivityNotFoundException error) {

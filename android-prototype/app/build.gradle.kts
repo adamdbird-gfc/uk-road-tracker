@@ -1,3 +1,6 @@
+import groovy.json.JsonSlurper
+import java.time.LocalDate
+
 plugins {
     id("com.android.application")
     id("com.google.gms.google-services")
@@ -92,3 +95,37 @@ dependencies {
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
+
+// Keep the offline history in step with the same version used by the Android package.
+val notesFile = layout.projectDirectory.file("src/main/assets/release-notes.json")
+val appCode = requireNotNull(android.defaultConfig.versionCode)
+val appName = requireNotNull(android.defaultConfig.versionName)
+val verifyReleaseNotes by tasks.registering {
+    group = "verification"
+    description = "Check the offline What's new log against the Android version."
+    inputs.file(notesFile)
+    inputs.property("versionCode", appCode)
+    inputs.property("versionName", appName)
+    doLast {
+        val document = JsonSlurper().parse(notesFile.asFile, "UTF-8") as Map<*, *>
+        check(document["schema_version"] == 1) { "Unsupported release-notes.json schema" }
+        val codes = mutableSetOf<Int>()
+        for (item in document["releases"] as List<*>) {
+            val row = item as Map<*, *>
+            val code = row["version_code"] as Int
+            check(code > 0 && codes.add(code)) { "Duplicate or invalid release code $code" }
+            val name = row["version_name"] as String
+            check(name.isNotBlank() && (code != appCode || name == appName)) {
+                "Expected release-notes.json version $appName for build $appCode"
+            }
+            LocalDate.parse(row["release_date"] as String)
+            val changes = row["changes"] as List<*>
+            check(changes.isNotEmpty() && changes.all { change ->
+                change is Map<*, *> && !((change["title"] as? String).isNullOrBlank()) &&
+                    !((change["description"] as? String).isNullOrBlank())
+            }) { "Add a title and description to release-notes.json for build $code" }
+        }
+        check(appCode in codes) { "Add release-notes.json entry for $appName (build $appCode) before packaging" }
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyReleaseNotes) }

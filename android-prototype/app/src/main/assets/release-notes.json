@@ -2,6 +2,450 @@
   "schema_version": 1,
   "releases": [
     {
+      "version_name": "0.25.307",
+      "version_code": 353,
+      "release_date": "2026-12-31",
+      "changes": [
+        {
+          "title": "Neighbouring stations",
+          "description": "Roadprints checks connected platforms when a journey starts or ends near several stations. Open Rail Explorer to review uncertain visits from saved journeys."
+        },
+        {
+          "title": "Station names",
+          "description": "Swanscombe and Northfleet now appear without nearby pub names. Langwith-Whaley Thorns also has its updated name."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.306",
+      "version_code": 352,
+      "release_date": "2026-12-31",
+      "changes": [
+        {
+          "title": "Railway challenges",
+          "description": "Track your progress on station, historic journey, bridge and scenic route achievements. Open a station’s history to see dates and review suggested visits."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.305",
+      "version_code": 351,
+      "release_date": "2026-12-30",
+      "changes": [
+        {
+          "title": "Automatic station visits",
+          "description": "Roadprints can recognise boarding and alighting from track evidence. Review automatic visits in journey details."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.304",
+      "version_code": 350,
+      "release_date": "2026-12-29",
+      "changes": [
+        {
+          "title": "Explore stations",
+          "description": "Browse stations in Rail Explorer and confirm where you boarded or got off."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.303",
+      "version_code": 349,
+      "release_date": "2026-12-29",
+      "changes": [
+        {
+          "title": "Arrivals and parking",
+          "description": "Improved parking detection, checks for driving detours and editing of matched routes."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.302",
+      "version_code": 348,
+      "release_date": "2026-12-28",
+      "changes": [
+        {
+          "title": "More reliable recording",
+          "description": "Improved driving recognition, changes of transport and recovery after GPS gaps. You can review eligible saved recordings in Matching."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.301",
+      "version_code": 347,
+      "release_date": "2026-12-24",
+      "changes": [
+        {
+          "title": "Train journeys through signal gaps",
+          "description": "More train routes stay connected when the railway layout supports the missing section. Uncertain gaps stay visible."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.300",
+      "version_code": 346,
+      "release_date": "2026-12-24",
+      "changes": [
+        {
+          "title": "Partial railway routes",
+          "description": "The map can show supported sections of imported and recorded train journeys even when an endpoint is missing."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.299",
+      "version_code": 345,
+      "release_date": "2026-12-24",
+      "changes": [
+        {
+          "title": "Train filters and Timeline",
+          "description": "Updated train filters and added previews for partial Timeline routes. Preview sections don’t add mileage or station visits."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.298",
+      "version_code": 344,
+      "release_date": "2026-12-24",
+      "changes": [
+        {
+          "title": "Rail Explorer",
+          "description": "Explore train journeys on a dedicated map layer and confirm the stations where you boarded and got off."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.297",
+      "version_code": 343,
+      "release_date": "2026-12-21",
+      "changes": [
+        {
+          "title": "Find a motorway service station",
+          "description": "Search by station or road, filter by visit status and open a linked journey."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.296",
+      "version_code": 342,
+      "release_date": "2026-12-21",
+      "changes": [
+        {
+          "title": "Browse service stations",
+          "description": "See which motorway services you’ve visited and which are still to go."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.295",
+      "version_code": 341,
+      "release_date": "2026-12-21",
+      "changes": [
+        {
+          "title": "Bends and short road sections",
+          "description": "Roadprints checks short stretches of A-road against the matched bend and refreshes service station achievements from saved visits."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.294",
+      "version_code": 340,
+      "release_date": "2026-12-21",
+      "changes": [
+        {
+          "title": "Retry walking journeys",
+          "description": "A retry can save a validated distance and route preview even when the walking search reaches its limit."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.293",
+      "version_code": 339,
+      "release_date": "2026-12-21",
+      "changes": [
+        {
+          "title": "From parking to walking",
+          "description": "Earlier parking observations help identify where a walk started. You can rematch eligible saved walks individually."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.292",
+      "version_code": 338,
+      "release_date": "2026-12-19",
+      "changes": [
+        {
+          "title": "Recovery build",
+          "description": "An alternative package for restoring earlier behaviour after Build 337."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.291",
+      "version_code": 337,
+      "release_date": "2026-12-19",
+      "changes": [
+        {
+          "title": "Stops along the way",
+          "description": "Roadprints can recognise intermediate service station visits. The map also shows more detail around bends."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.288",
+      "version_code": 334,
+      "release_date": "2026-12-17",
+      "changes": [
+        {
+          "title": "Recovery build",
+          "description": "An alternative package for restoring earlier behaviour after Build 333."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.287",
+      "version_code": 333,
+      "release_date": "2026-12-17",
+      "changes": [
+        {
+          "title": "Roads and pavements",
+          "description": "Improved alignment where a pavement follows the same road, reducing duplicate lines on the map."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.286",
+      "version_code": 332,
+      "release_date": "2026-12-17",
+      "changes": [
+        {
+          "title": "Recovery build",
+          "description": "An alternative package for restoring earlier behaviour after Build 331."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.285",
+      "version_code": 331,
+      "release_date": "2026-12-17",
+      "changes": [
+        {
+          "title": "One line for shared coverage",
+          "description": "Where a walk follows an A-road, supported sections can share the same green line as driving coverage."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.284",
+      "version_code": 330,
+      "release_date": "2026-12-16",
+      "changes": [
+        {
+          "title": "Recovery build",
+          "description": "An alternative package for restoring earlier behaviour after Build 329."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.283",
+      "version_code": 329,
+      "release_date": "2026-12-16",
+      "changes": [
+        {
+          "title": "Road continuity",
+          "description": "Improved how explored A-road sections join across map boundaries."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.282",
+      "version_code": 328,
+      "release_date": "2026-12-16",
+      "changes": [
+        {
+          "title": "Recovery build",
+          "description": "An alternative package for restoring earlier behaviour after Build 327."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.281",
+      "version_code": 327,
+      "release_date": "2026-12-16",
+      "changes": [
+        {
+          "title": "Cumulative walking map",
+          "description": "Updated how the map combines walking routes across your saved journeys."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.280",
+      "version_code": 326,
+      "release_date": "2026-12-15",
+      "changes": [
+        {
+          "title": "Recovery build",
+          "description": "An alternative package for restoring earlier behaviour after Build 325."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.279",
+      "version_code": 325,
+      "release_date": "2026-12-15",
+      "changes": [
+        {
+          "title": "Map loading fix",
+          "description": "Fixed a problem combining cached coordinates that could prevent the cumulative map from loading."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.277",
+      "version_code": 323,
+      "release_date": "2026-12-15",
+      "changes": [
+        {
+          "title": "Walking and running routes",
+          "description": "The cumulative map now uses the offline path network for eligible walks and runs."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.276",
+      "version_code": 322,
+      "release_date": "2026-12-14",
+      "changes": [
+        {
+          "title": "Connected pedestrian routes",
+          "description": "The map uses the order of your journey to distinguish supported paths from uncertain connections."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.275",
+      "version_code": 321,
+      "release_date": "2026-12-14",
+      "changes": [
+        {
+          "title": "Paths around bends",
+          "description": "Improved how connected walking paths follow bends without adding extra mileage."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.274",
+      "version_code": 320,
+      "release_date": "2026-12-14",
+      "changes": [
+        {
+          "title": "Missing path links",
+          "description": "The map can recover supported links from existing walking matches."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.273",
+      "version_code": 319,
+      "release_date": "2026-12-14",
+      "changes": [
+        {
+          "title": "More A-road detail",
+          "description": "More route coordinates fit in the available map memory."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.272",
+      "version_code": 318,
+      "release_date": "2026-12-14",
+      "changes": [
+        {
+          "title": "A-road coverage",
+          "description": "The map can display additional calculated sections when a large route exceeds the previous display limit."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.271",
+      "version_code": 317,
+      "release_date": "2026-12-14",
+      "changes": [
+        {
+          "title": "Long map updates",
+          "description": "Map updates can continue beyond three minutes while they’re still making progress."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.270",
+      "version_code": 316,
+      "release_date": "2026-12-13",
+      "changes": [
+        {
+          "title": "Overseas journeys",
+          "description": "Restored missing sections of matched routes abroad without changing exploration credit."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.269",
+      "version_code": 315,
+      "release_date": "2026-11-23",
+      "changes": [
+        {
+          "title": "Export journey diagnostics",
+          "description": "Export diagnostics for all your journeys from Utilities."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.268",
+      "version_code": 314,
+      "release_date": "2026-11-22",
+      "changes": [
+        {
+          "title": "Export map geometry",
+          "description": "A new Utilities option lets you save the geometry shown on the cumulative map."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.267",
+      "version_code": 313,
+      "release_date": "2026-11-20",
+      "changes": [
+        {
+          "title": "Faster map recovery",
+          "description": "Reduced unnecessary rebuilding of the cumulative map when journey details change."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.266",
+      "version_code": 312,
+      "release_date": "2026-11-20",
+      "changes": [
+        {
+          "title": "More journeys on one map",
+          "description": "View walking, running, driving, cycling, overseas and historical ferry routes together."
+        }
+      ]
+    },
+    {
+      "version_name": "0.25.265",
+      "version_code": 311,
+      "release_date": "2026-11-19",
+      "changes": [
+        {
+          "title": "Progressive map loading",
+          "description": "Roads start appearing as the map loads. The preview uses less detail when memory is limited."
+        }
+      ]
+    },
+    {
       "version_name": "0.25.264",
       "version_code": 310,
       "release_date": "2026-11-19",

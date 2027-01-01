@@ -41,6 +41,10 @@ final class ReleaseNotes {
         }
     }
 
+    static String installedVersion() {
+        return "Version " + BuildConfig.VERSION_NAME + " · Build " + BuildConfig.VERSION_CODE;
+    }
+
     static List<Release> load(Context context) throws IOException, JSONException {
         try (InputStream input = context.getAssets().open("release-notes.json");
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
@@ -48,17 +52,20 @@ final class ReleaseNotes {
             int count;
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             return parse(new String(output.toByteArray(), StandardCharsets.UTF_8),
-                    BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME);
+                    BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, false);
         }
     }
 
     static List<Release> parse(String raw, int installedCode, String installedName) throws JSONException {
+        return parse(raw, installedCode, installedName, true);
+    }
+
+    private static List<Release> parse(String raw, int installedCode, String installedName, boolean requireCurrent) throws JSONException {
         JSONObject document = new JSONObject(raw);
         if (document.getInt("schema_version") != 1) throw new JSONException("Unsupported release notes");
         JSONArray releases = document.getJSONArray("releases");
         Set<Integer> codes = new HashSet<>();
         List<Release> result = new ArrayList<>();
-        boolean currentFound = false;
         for (int i = 0; i < releases.length(); i++) {
             JSONObject row = releases.getJSONObject(i);
             int code = row.getInt("version_code");
@@ -74,13 +81,12 @@ final class ReleaseNotes {
                 changes.add(new Change(required(entry, "title"), required(entry, "description")));
             }
             if (changes.isEmpty()) throw new JSONException("Release has no notes");
-            if (code == installedCode) {
-                if (!installedName.equals(name)) throw new JSONException("Release version does not match app");
-                currentFound = true;
-            }
+            if (code == installedCode && !installedName.equals(name)) continue;
             if (code <= installedCode) result.add(new Release(name, code, date, row.optString("since", ""), changes));
         }
-        if (!currentFound) throw new JSONException("Installed release has no notes");
+
+        if (requireCurrent && result.stream().noneMatch(r -> r.versionCode == installedCode))
+            throw new JSONException("Installed release has no matching notes");
         Collections.sort(result, (a, b) -> Integer.compare(b.versionCode, a.versionCode));
         return Collections.unmodifiableList(result);
     }
