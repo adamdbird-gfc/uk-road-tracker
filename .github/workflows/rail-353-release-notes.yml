@@ -12,4 +12,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api 'repos/adamdbird-gfc/uk-road-tracker/releases?per_page=100' --jq '.[] | select(.draft==false and any(.assets[]; .name|endswith(".apk"))) | [.tag_name,.published_at,.name, (.body[:330])] | @json'
+          gh api 'repos/adamdbird-gfc/uk-road-tracker/releases?per_page=100' --jq '.[] | select(.draft==false and any(.assets[]; .name|endswith(".apk"))) | [.tag_name, [.assets[].name | select(endswith(".apk"))], (.body[300:680])] | @json'
