@@ -1,0 +1,66 @@
+name: Offline movement reference checks
+on:
+  push:
+    branches: [fix/automatic-drive-evidence]
+    paths: [.github/workflows/drive-reference-check.yml]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Prepare public reference cells for offline review
+        run: |
+          set -eu
+          curl -fsSL --retry 3 https://github.com/adamdbird-gfc/uk-road-tracker/releases/download/roadprints-0.25.307-353/Roadprints-0.25.307-353.apk -o app.apk
+          echo '559b29bdb8316672aed38482016961423b4fcc6c9b3de3cb32b452bcc97fd719  app.apk' | sha256sum -c -
+          unzip -p app.apk assets/uk-road-reference-v1.bin > roads
+          unzip -p app.apk assets/railway/national.sqlite.gzip | gzip -dc > rail
+          python3 - <<'PY'
+          import sqlite3,struct,gzip
+          # OSM contributors, ODbL. Only public packaged reference data, no recordings.
+          with open('roads','rb') as f:
+              magic,sha,n=struct.unpack('>8s32sI',f.read(44))
+              print(magic,n)
+              cells=list(struct.iter_unpack('>iiii',f.read(n*16)))
+              for x0 in [-2,-1,0,1]:
+                  with open('cell'+str(x0)+'.bin','wb') as out:
+                      for x,y,p,size in cells:
+                          if x//50==x0 and y//50==51:
+                              f.seek(p)
+                              out.write(struct.pack('>iii',x,y,size)+f.read(size))
+          with gzip.open('lines.gz','wb') as out:
+              for line in sqlite3.connect('rail').execute('select ax,ay,bx,by from edge'):
+                  out.write(struct.pack('>4d',*line))
+          PY
+          ls -lh cell* lines.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cell-2.bin
+          path: cell-2.bin
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cell-1.bin
+          path: cell-1.bin
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cell0.bin
+          path: cell0.bin
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cell1.bin
+          path: cell1.bin
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lines.gz
+          path: lines.gz
+          compression-level: 0
+          retention-days: 1
