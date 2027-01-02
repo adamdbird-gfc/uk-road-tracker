@@ -181,6 +181,17 @@ public final class MatchingCoordinator {
             catch(Exception unavailable){if(review)throw new IllegalStateException("Offline road data unavailable");}
             try(RoadReference network=opened){
             CaptureReview.Offline ref=network==null?null:new CaptureReview.Offline(app,network);
+            if(ref!=null && (review || journeyId!=null))try{
+                var changes=ParkingHandoff.review(app,journeyId,ref,()->pauseRequested);
+                repairedRecordings+=changes.size()*2;
+                if(!review)for(String id:changes){
+                    var updated=JourneyStore.get(app,id);
+                    if(updated!=null)enqueueIfMatchable(updated,road,foot,cycle,queuedModes,false);
+                }
+            }catch(Exception failure){
+                skippedReviews++;
+                android.util.Log.w("Roadprints","Parking review skipped: "+failure.getClass().getSimpleName());
+            }
             if (journeyId != null) {
                 // A per-journey request must not parse every large archived journey.
                 JSONObject journey = JourneyStore.get(app, journeyId);

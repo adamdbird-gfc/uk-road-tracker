@@ -191,7 +191,7 @@ final class CaptureReview {
 
     static boolean eligible(JSONObject j){
         JSONObject src=j.optJSONObject("source");
-        return src!=null&&"android_activity_capture".equals(src.optString("type"))
+        return !j.has("parking_handoff")&&src!=null&&"android_activity_capture".equals(src.optString("type"))
                 &&"automatic".equals(j.optString("capture_intent"))&&!j.has("journey_corrections")
                 &&!j.has("ferry_recovery")&&!j.has("capture_review")&&!j.has("transport_changes")
                 &&!"confirmed".equals(j.optString("transport_confirmation"))&&!j.has("processing_result")

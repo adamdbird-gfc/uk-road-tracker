@@ -2,6 +2,29 @@
   "schema_version": 1,
   "releases": [
     {
+      "version_name": "0.25.308",
+      "version_code": 354,
+      "release_date": "2027-01-02",
+      "changes": [
+        {
+          "title": "Automatic driving",
+          "description": "Roadprints now checks recent vehicle activity against sustained movement and offline roads when a recording starts in motion."
+        },
+        {
+          "title": "Leaving a car park",
+          "description": "When a walk ends at your parked car, Roadprints can move a slow exit onto the drive. Use Review saved recordings in Matching to check older journeys."
+        },
+        {
+          "title": "Station corrections",
+          "description": "Review automatic station visits and correct overlapping stations. Rail achievements update when the evidence changes."
+        },
+        {
+          "title": "Installed version",
+          "description": "Utilities and What’s new now show the version and build installed on this device."
+        }
+      ]
+    },
+    {
       "version_name": "0.25.307",
       "version_code": 353,
       "release_date": "2026-12-31",
