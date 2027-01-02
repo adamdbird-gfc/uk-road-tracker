@@ -1604,6 +1604,21 @@ public class CaptureService extends Service {
                 journey.put("route_geometry", new JSONObject()
                         .put("type", "LineString")
                         .put("coordinates", coordinates(routePoints)));
+                if(savedAutomatic && "unknown".equals(savedMode) && "unknown".equals(persistedMode)
+                        && !savedRecoveringFinish && savedNextMode==null && quality.optBoolean("resolved")) {
+                    JSONObject audit=new JSONObject();
+                    try(RoadReference roads=RoadContinuity.open(getApplicationContext())) {
+                        var check=new CaptureReview.Offline(getApplicationContext(),roads);
+                        boolean drive=CaptureReview.classifyAtSave(journey,check);
+                        if(drive)persistedMode="driving";
+                        audit.put("checked",check.checked).put("supported",check.hits)
+                                .put("result",drive?"driving":check.lowMemory?"memory_hold":
+                                        check.checked==0?"evidence_hold":"alignment_hold");
+                    } catch(Exception unavailable) {
+                        audit.put("result","unavailable").put("error",unavailable.getClass().getSimpleName());
+                    }
+                    journey.getJSONObject("capture_decisions").put("drive_review",audit);
+                }
                 journey.put("processing", new JSONObject()
                         .put("import", "complete")
                         .put("road_matching", roadMode(persistedMode) ? "pending" : "not_required")
@@ -1615,7 +1630,7 @@ public class CaptureService extends Service {
                 measurement.putLong("gps_points", savedGpsPointCount);
                 BetaMeasurement.event(getApplicationContext(), "capture_saved", measurement);
                 MovementDiagnostics.recordEvent(getApplicationContext(), "journey_saved",
-                        "Mode: " + savedMode + "; GPS points: " + savedGpsPointCount
+                        "Mode: " + persistedMode + "; GPS points: " + savedGpsPointCount
                                 + "; distance_m: " + Math.round(routeDistance));
                 if ("unknown".equals(persistedMode) || roadMode(persistedMode) || "walking".equals(persistedMode) || "running".equals(persistedMode) || MatchingCoordinator.isCycle(persistedMode)) {
                     MatchingCoordinator.get(getApplicationContext()).startCaptured(savedJourneyId);

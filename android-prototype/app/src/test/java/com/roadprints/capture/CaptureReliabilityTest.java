@@ -72,6 +72,64 @@ public class CaptureReliabilityTest {
         j.remove("station_evidence");
         assertFalse(CaptureReview.eligible(j.put("transport_confirmation","confirmed")));
     }
+    private static JSONObject motorway(int leadSeconds)throws Exception{
+        var j=sampleJourney().put("transport_confirmation","required")
+                .put("recording_quality",new JSONObject().put("resolved",true))
+                .put("ended_at",Instant.ofEpochMilli(1240000).toString())
+                .put("capture_decisions",new JSONObject().put("mode_at_save","unknown").put("ended_reason","arrival_gps_dwell"));
+        j.getJSONArray("activity_recognition_history").getJSONObject(0)
+                .put("at_utc",Instant.ofEpochMilli(1000000L-leadSeconds*1000L).toString());
+        for(int i=0;i<=24;i++)j.getJSONArray("raw_capture_samples").put(fix(i*120,i*10,12));
+        return j;
+    }
+
+    @Test public void inferBeforeSaveWithoutChangingGpsOrIncludingArrivalDwell()throws Exception{
+        for(int lead:new int[]{-2,194}) {
+            var j=motorway(lead);
+            var raw=j.getJSONArray("raw_capture_samples");
+            raw.put(fix(2880,260,0)).put(fix(2880,310,0));
+            String before=raw.toString();
+            int[] checks={0};
+            assertTrue(CaptureReview.classifyAtSave(j,(a,b)->++checks[0]<=22));
+            assertEquals(24,checks[0]);
+            assertEquals("driving",j.getString("mode"));
+            assertEquals("inferred",j.getString("transport_confirmation"));
+            assertEquals("driving",j.getJSONObject("capture_decisions").getString("mode_at_save"));
+            assertEquals(before,j.getJSONArray("raw_capture_samples").toString());
+            var retry=motorway(lead).put("raw_capture_samples",raw);
+            var corrected=CaptureReview.derive(retry,(a,b)->true).getJSONObject(0);
+            assertEquals(25,corrected.getJSONArray("capture_route_samples").length());
+            assertEquals(27,corrected.getJSONArray("raw_capture_samples").length());
+        }
+    }
+
+    @Test public void staleOrContradictedVehicleEventsStayUnclassified()throws Exception{
+        assertFalse(CaptureReview.classifyAtSave(motorway(301),(a,b)->true));
+        for(String activity:new String[]{"walking","still","cycling","train","bus","running","in a vehicle"}) {
+            var j=motorway(194);
+            j.getJSONArray("activity_recognition_history").put(new JSONObject().put("activity",activity)
+                    .put("entering",!"in a vehicle".equals(activity)).put("at_utc",Instant.ofEpochMilli(920000).toString()));
+            assertFalse(activity,CaptureReview.classifyAtSave(j,(a,b)->true));
+        }
+        var slow=motorway(194);
+        slow.getJSONArray("raw_capture_samples").getJSONArray(0).put(4,0);
+        assertFalse(CaptureReview.classifyAtSave(slow,(a,b)->true));
+        assertFalse(CaptureReview.classifyAtSave(motorway(194),(a,b)->false));
+        int[] n={0};
+        assertFalse(CaptureReview.classifyAtSave(motorway(194),(a,b)->++n[0]<=19));
+    }
+
+    @Test public void saveReviewProtectsManualChoicesAndCompetingEvidence()throws Exception{
+        for(String key:new String[]{"station_evidence","transport_changes","journey_corrections","ferry_recovery"}) {
+            var j=motorway(194).put(key,new JSONObject());
+            assertFalse(CaptureReview.classifyAtSave(j,(a,b)->true));
+        }
+        assertFalse(CaptureReview.classifyAtSave(motorway(194).put("transport_confirmation","confirmed"),(a,b)->true));
+        assertFalse(CaptureReview.classifyAtSave(motorway(194).put("capture_intent","manual"),(a,b)->true));
+        assertFalse(CaptureReview.classifyAtSave(motorway(-2).put("context_evidence",
+                new JSONObject().put("reason","rail_departure")),(a,b)->true));
+    }
+
     @Test public void spikesAndRealBreaksStayDistinct()throws Exception{
         JSONArray points=new JSONArray();
         for(int i=0;i<8;i++)points.put(fix(i==3?174:i*2,i*2,1));

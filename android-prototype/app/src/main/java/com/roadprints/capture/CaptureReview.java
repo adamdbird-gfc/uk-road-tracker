@@ -18,15 +18,20 @@ final class CaptureReview {
         final Context app;
         final RoadReference ref;
         NationalRailSections rail;
+        int checked,hits;
+        boolean lowMemory;
         Offline(Context app,RoadReference ref){this.app=app;this.ref=ref;}
         public boolean aligned(Sample a,Sample b)throws Exception{
+            checked++;
             if(!CaptureReview.aligned(ref,a,b))return false;
             if(rail==null){
                 Runtime heap=Runtime.getRuntime();
-                if(heap.maxMemory()-heap.totalMemory()+heap.freeMemory()<48L*1024*1024)return false;
+                if(heap.maxMemory()-heap.totalMemory()+heap.freeMemory()<48L*1024*1024){lowMemory=true;return false;}
                 rail=NationalRailwayCatalogue.displayGraph(app);
             }
-            return !rail.nearTrack(RailwayProjection.fix(b.lon,b.lat,b.accuracy,b.time));
+            if(rail.nearTrack(RailwayProjection.fix(b.lon,b.lat,b.accuracy,b.time)))return false;
+            hits++;
+            return true;
         }
     }
 
@@ -71,6 +76,27 @@ final class CaptureReview {
         return -1;
     }
 
+    // An Android vehicle ENTER can arrive before the first usable GPS fix.
+    // Carry it forward only for an already moving, unclassified recording.
+    // A later transition (including STILL or an exit) cancels that evidence.
+    private static long priorVehicle(JSONObject j,List<Sample> fixes,JSONArray history) throws Exception {
+        if(!"unknown".equals(j.optString("mode"))) return 0;
+        Sample first=fixes.get(0);
+        if(first.accuracy>25 || !(first.speed>=9) || !CaptureMovementEvidence.hasVehicleMovement(fixes)) return 0;
+        long latest=0;
+        boolean active=false;
+        for(int i=0;i<history.length();i++) {
+            JSONObject e=history.getJSONObject(i);
+            long time=Instant.parse(e.getString("at_utc")).toEpochMilli();
+            if(time>first.time && time<=fixes.get(fixes.size()-1).time && e.optBoolean("entering")
+                    && !"still".equals(e.optString("activity")))return 0;
+            if(time>first.time || time<first.time-300_000 || time<latest) continue;
+            latest=time;
+            active=e.optBoolean("entering") && "in a vehicle".equals(e.optString("activity"));
+        }
+        return active?latest:0;
+    }
+
     static Plan infer(JSONObject j,List<Sample> fixes,Roads roads)throws Exception{
         JSONArray history=j.optJSONArray("activity_recognition_history");
         if(history==null||fixes.size()<4||j.has("station_evidence"))return null;
@@ -86,7 +112,11 @@ final class CaptureReview {
                 case "on a bicycle": case "cycling": case "train": case "bus": return null;
             }
         }
-        if(vehicle==0)return null;
+        boolean carried=vehicle==0;
+        if(carried) {
+            vehicle=priorVehicle(j,fixes,history);
+            if(vehicle==0) return null;
+        }
         // A stationary spell alone cannot establish an on-foot leg.
         if(j.has("context_evidence")&&j.getJSONObject("context_evidence").optString("reason").contains("rail"))return null;
         boolean foot="walking".equals(j.optString("mode"));
@@ -119,6 +149,7 @@ final class CaptureReview {
             peak=Math.max(peak,b.speed);
             moving.add(i);
         }
+        if(carried && (path<1000 || fast<5 || end-start<60_000))return null;
         if(peak>58||path<200||fast<2||moving.size()<3)return null;
         // Sample across the whole drive. Dense GPS bursts must not dominate the vote.
         int count=Math.min(24,moving.size());
@@ -127,10 +158,35 @@ final class CaptureReview {
             if(roads.aligned(fixes.get(i-1),fixes.get(i)))hits++;
             checked++;
         }
+        if(carried && hits*10<checked*8)return null;
         if(hits<3||hits*10<checked*7)return null;
         if(prefix)return new Plan(departure,true);
         if(suffix)return new Plan(arrival,false);
         return "unknown".equals(j.optString("mode"))?new Plan(-1,false):null;
+    }
+
+    // Called on the existing capture I/O thread. A single-mode decision
+    // changes classification only. Leave split legs to the archive transaction.
+    static boolean classifyAtSave(JSONObject j,Roads roads) throws Exception {
+        if(!eligible(j) || !"unknown".equals(j.optString("mode")) || JourneySizeGuard.requiresReview(j))return false;
+        JSONObject decisions=j.optJSONObject("capture_decisions");
+        JSONObject quality=j.optJSONObject("recording_quality");
+        if(decisions==null || quality==null || !quality.optBoolean("resolved")
+                || !"unknown".equals(decisions.optString("mode_at_save")))return false;
+        String reason=decisions.optString("ended_reason");
+        if(reason.startsWith("context_mode_") || reason.equals("mode_change_confirmed"))return false;
+        JSONArray raw=j.getJSONArray("raw_capture_samples");
+        if(FerryJourneyEvidence.inspect(raw).hasMarineEvidence())return false;
+        List<Sample> fixes=samples(raw);
+        long end=Instant.parse(j.getString("ended_at")).toEpochMilli();
+        while(!fixes.isEmpty() && fixes.get(fixes.size()-1).time>end)fixes.remove(fixes.size()-1);
+        if(fixes.isEmpty() || CaptureMovementEvidence.hasInitialFootLeg(fixes))return false;
+        Plan plan=infer(j,fixes,roads);
+        if(plan==null || plan.boundary()>=0)return false;
+        j.put("mode","driving").put("transport_confirmation","inferred");
+        decisions.put("mode_at_save","driving").put("mode_source","activity_motion_and_offline_roads")
+                .put("confidence","inferred").put("classified_at_utc",Instant.now().toString());
+        return true;
     }
 
     static boolean eligible(JSONObject j){
@@ -165,6 +221,11 @@ final class CaptureReview {
         }
         if(FerryJourneyEvidence.inspect(raw).hasMarineEvidence())return null;
         List<Sample> fixes=samples(raw);
+        // Arrival dwell belongs in the raw evidence, outside the travelled route.
+        if("arrival_gps_dwell".equals(reason) && source.has("ended_at")) {
+            long end=Instant.parse(source.getString("ended_at")).toEpochMilli();
+            while(!fixes.isEmpty() && fixes.get(fixes.size()-1).time>end)fixes.remove(fixes.size()-1);
+        }
         Plan plan=infer(source,fixes,roads);
         if(plan==null)return null;
         String id=source.getString("journey_id");

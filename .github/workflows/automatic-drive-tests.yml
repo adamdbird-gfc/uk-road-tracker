@@ -1,0 +1,134 @@
+name: Automatic driving evidence tests
+on:
+  push:
+    branches: [fix/automatic-drive-evidence]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      CERT_SHA256: 5b7cdba0abd0cb41d570cdc348e3ca9bb8e2312cb7adf568bb536ce8577cc031
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 57930373ebf7bbb6268f1161262d386c4d3f870b
+          path: pinned
+          sparse-checkout: |
+            map-laboratory/reference-network/v1
+            map-laboratory/reference-network/confidence-v1
+          persist-credentials: false
+      - name: Assemble pinned offline LAB assets
+        run: |
+          set -euo pipefail
+          dest="$PWD/android-prototype/app/src/main/assets/lab511"
+          cd pinned/map-laboratory
+          cp route-first.js logical-corridors.js exploration-first.js reference-confidence.js independent-road-network.js road-mileage.js rail-transition.js roadside-centreline.js canonical-coverage.js route-led-coverage.js unified-coverage.js rail-transport.js "$dest/"
+          cp --parents reference-network/logical-corridors-v1.json.gz reference-network/{v1/r9-index.json,confidence-v1/index.json} reference-network/v1/station-*.json "$dest/"
+          for index in reference-network/{v1/r9-index.json,confidence-v1/index.json}; do
+            jq -er '.tiles[]' "$index" | while read -r tile; do
+              [[ "$tile" =~ ^-?[0-9]+_-?[0-9]+$ ]]
+              cp --parents "$(dirname "$index")/$tile.json.gz" "$dest/"
+            done
+          done
+          find "$dest/reference-network" -name '*.gz' -print0 | while IFS= read -r -d '' part; do
+            gzip -dc "$part" > "$part.bin"
+            rm "$part"
+          done
+          du -sh "$dest"
+          python3 "$GITHUB_WORKSPACE/android-prototype/tools/pack_classified.py"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Load the verified Build 314 reference assets
+        run: |
+          set -euo pipefail
+          sdkmanager_path="${ANDROID_HOME:?Android SDK is required}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager_path" ]]; then sdkmanager_path="$(command -v sdkmanager)"; fi
+          "$sdkmanager_path" --install "platforms;android-35" "build-tools;35.0.0"
+          gh release download roadprints-0.25.268-314 --pattern Roadprints-0.25.268-314.apk --output "$RUNNER_TEMP/installed-314.apk"
+          echo "e91f83346adfe0f37e78c4cdc4af7f9e8b0d9886467446dbbe965e153612e4a0  $RUNNER_TEMP/installed-314.apk" | sha256sum -c -
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$RUNNER_TEMP/installed-314.apk" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          export REFERENCE_ASSETS='historic-counties/boundaries.bin railway/national.json railway/national.sqlite.gzip uk-road-reference-v1.bin'
+          echo "REFERENCE_ASSETS=$REFERENCE_ASSETS" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os, pathlib, shutil, zipfile
+          with zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP']) / 'installed-314.apk') as source:
+              for asset in os.environ['REFERENCE_ASSETS'].split():
+                  path = pathlib.Path('android-prototype/app/src/main/assets') / asset
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with source.open('assets/' + asset) as inp, path.open('wb') as out:
+                      shutil.copyfileobj(inp, out)
+          PY
+          python3 android-prototype/tools/pack_classified.py
+          test -s android-prototype/app/src/main/assets/lab511/physical/A226.bin
+          du -sh android-prototype/app/src/main/assets/lab511/{physical,classified.bin}
+      - name: Resolve the three required Robolectric test fixtures before isolation
+        run: |
+          mkdir -p "$RUNNER_TEMP/robolectric-offline"
+          cat > "$RUNNER_TEMP/robolectric-fixtures.init.gradle" <<'GRADLE'
+          gradle.projectsEvaluated {
+              def app = gradle.rootProject.project(':app')
+              // Resolve each SDK separately; one configuration would select only the newest version.
+              def sdks = [
+                  'org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7',
+                  'org.robolectric:android-all-instrumented:13-robolectric-9030017-i7',
+                  'org.robolectric:android-all-instrumented:15-robolectric-12650502-i7'
+              ].collect { coordinate ->
+                  def files = app.configurations.detachedConfiguration(app.dependencies.create(coordinate))
+                  files.transitive = false
+                  files
+              }
+              app.tasks.register('prepareRobolectricOffline', Copy) {
+                  from(sdks)
+                  into(new File(System.getenv('RUNNER_TEMP'), 'robolectric-offline'))
+              }
+          }
+          GRADLE
+          for attempt in 1 2 3; do
+            gradle --no-daemon --stacktrace -p android-prototype -Pandroid.builder.sdkDownload=false --init-script "$RUNNER_TEMP/robolectric-fixtures.init.gradle" :app:prepareRobolectricOffline && break
+            sleep 10
+          done
+          test "$(find "$RUNNER_TEMP/robolectric-offline" -name '*.jar' | wc -l)" = 3
+      - name: Check movement, venue and matching controls
+        run: |
+          echo "allprojects { tasks.withType(Test).configureEach { maxHeapSize = '3g' } }" > "$RUNNER_TEMP/map-test-heap.gradle"
+          gradle --no-daemon -I "$RUNNER_TEMP/map-test-heap.gradle" -p android-prototype -Drobolectric.offline=true -Drobolectric.dependency.dir="$RUNNER_TEMP/robolectric-offline" :app:testDebugUnitTest --tests '*TimelineReleaseHistoryTest' --tests '*TimelineRailOverlapTest' --tests '*TimelineRailChallengesTest' --tests '*RailExplorerTest' --tests '*TimelineRailCorridorsTest' --tests '*TimelineRailStationProgressTest' --tests '*TimelineRailExplorerTest' --tests '*TimelineNationalRailTest' --tests '*NationalRailwayTest' --tests '*NetworkFirstRailwayTest' --tests '*RailwayMileageTest' --tests '*ARoadProgressCalculatorTest' --tests '*Venue*Test' --tests '*DrivingJourneyPreparationTest' --tests '*RoadShapeTest' --tests '*MatchingCoordinator*Test' --tests '*MatchFailure*Test' --tests '*IntermediateVisit*' --tests '*ServiceStation*' --tests '*Walking*' --tests '*CaptureMovement*' --tests '*CaptureReliabilityTest' --tests '*ArrivalAndAlignmentTest' --tests '*VehicleDeparture*'
+          python3 -c 'import glob,xml.etree.ElementTree as E; n=sum(int(E.parse(f).getroot().get("tests"))-int(E.parse(f).getroot().get("skipped","0")) for f in glob.glob("android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml")); print("Passed",n); assert n>0'
+          python3 - <<'PY'
+          import glob,xml.etree.ElementTree as E
+          capture=glob.glob('android-prototype/app/build/test-results/testDebugUnitTest/*CaptureReliabilityTest.xml')
+          assert len(capture)==1
+          assert all(case.find('skipped') is None for case in E.parse(capture[0]).iter('testcase'))
+          print("Capture reliability", E.parse(capture[0]).getroot().get("tests"))
+          history=glob.glob('android-prototype/app/build/test-results/testDebugUnitTest/*TimelineReleaseHistoryTest.xml')
+          assert len(history)==1 and E.parse(history[0]).getroot().get("tests")=="2" and E.parse(history[0]).getroot().get("skipped")=="0"
+          suites=glob.glob('android-prototype/app/build/test-results/testDebugUnitTest/*TimelineRailOverlapTest.xml')
+          for path in glob.glob('android-prototype/app/build/test-results/testDebugUnitTest/TEST-*.xml'):
+              for case in E.parse(path).iter('testcase'):
+                  if case.find('skipped') is not None: print('Skipped',case.get('classname'),case.get('name'))
+          assert len(suites)==1
+          root=E.parse(suites[0]).getroot()
+          assert int(root.get('tests'))>=3 and int(root.get('skipped'))==0
+          PY
+      - name: Report test failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob,xml.etree.ElementTree as E
+          for path in glob.glob('android-prototype/app/build/test-results/testDebugUnitTest/*.xml'):
+              for failure in E.parse(path).iter('failure'):
+                  print((failure.text or '')[:1600])
+          PY
