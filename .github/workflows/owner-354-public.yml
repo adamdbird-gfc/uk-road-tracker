@@ -1,0 +1,38 @@
+name: Publish verified Roadprints 354 owner prerelease
+on:
+  push:
+    branches: [owner/road-354]
+    paths: [.github/workflows/owner-354-public.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: adamdbird-gfc/uk-road-tracker
+      SRC: ca31a1d4c63dc3073ec3d0d61524fafa3c22cd7c
+      TAG: roadprints-0.25.308-354
+      FILE: Roadprints-0.25.308-354.apk
+      SHA: b9fa4e0bc73d93af502b2c1860e6acf0c01adf14cc0da7b23fbb69dbf8d23c59
+    steps:
+      - name: Check exact upgrade, visual review and release identity
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/53287864271" | jq -e --arg src "$SRC" '.head_sha==$src and .conclusion=="success"'
+          gh api "repos/$GH_REPO/releases/507521701" | jq -e --arg tag "$TAG" --arg src "$SRC" --arg apk "$FILE" --arg hash "$SHA" '.target_commitish==$src and .tag_name==$tag and .draft and .prerelease and (.assets|length)==2 and any(.assets[]; .id==989187550 and .name==$apk and .digest==("sha256:"+$hash)) and any(.assets[]; .name==($apk+".sha256"))'
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg tag "$TAG" --arg src "$SRC" 'all(.[]; .ref!=("refs/tags/"+$tag) or .object.sha==$src)'
+          gh api --method PATCH "repos/$GH_REPO/releases/507521701" -F draft=false -F prerelease=true -f make_latest=false -f target_commitish="$SRC" --jq .html_url
+      - name: Confirm anonymous public asset bytes and tag
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" | jq -e --arg src "$SRC" '.object.sha==$src'
+          unset GH_TOKEN
+          url="https://github.com/$GH_REPO/releases/download/$TAG/$FILE"
+          curl -fsSL --retry 5 --retry-all-errors "$url" -o "$FILE"
+          echo "$SHA  $FILE" | sha256sum -c -
+          curl -fsSL --retry 5 --retry-all-errors "$url.sha256" -o "$FILE.sha256"
+          grep -Fx "$SHA  $FILE" "$FILE.sha256"
+          echo "$url"
